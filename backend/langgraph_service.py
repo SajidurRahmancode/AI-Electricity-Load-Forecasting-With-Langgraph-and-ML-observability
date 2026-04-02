@@ -154,26 +154,8 @@ class LangGraphWeatherService:
         else:
             logger.warning("⚠️ LangGraph not available - service disabled")
 
-
-class LangGraphForecastService(LangGraphWeatherService):
-    """Electricity load forecasting variant of the LangGraph service.
-
-    For now this is a thin alias over LangGraphWeatherService so that
-    /api/forecast/* routes and load-centric orchestration can use
-    forecast-oriented naming without changing the underlying workflow
-    implementation. Future iterations can specialise prompts and
-    post-processing here.
-    """
-
-    pass
-
     def _lmstudio_or_groq_available(self) -> bool:
-        """Return True if LM Studio or its Groq fallback can serve requests.
-
-        This treats the LMStudioService as a unified backend: when the local
-        LM Studio server is down (available=False) but the Groq fallback is
-        configured, we still consider an AI backend to be available.
-        """
+        """Return True if LM Studio or its Groq fallback can serve requests."""
         svc = self.lm_studio_service
         if not svc:
             return False
@@ -186,11 +168,7 @@ class LangGraphForecastService(LangGraphWeatherService):
             return False
 
     def _gemini_available(self) -> bool:
-        """Return True if the primary Gemini/LangChain LLM is usable.
-
-        We delegate to WeatherPredictionService.llm and treat any successful
-        lazy initialization as evidence that a cloud LLM backend is present.
-        """
+        """Return True if the primary Gemini/LangChain LLM is usable."""
         if not self.weather_service:
             return False
         try:
@@ -228,24 +206,6 @@ class LangGraphForecastService(LangGraphWeatherService):
             )
     
     def _initialize_graphs(self):
-        """Initialize all LangGraph workflows"""
-        try:
-            # Create main prediction workflow
-            self.prediction_graph = self._create_prediction_workflow()
-            
-            # Create service selection workflow
-            self.service_selection_graph = self._create_service_selection_workflow()
-            
-            # Create quality validation workflow
-            self.quality_validation_graph = self._create_quality_validation_workflow()
-            
-            logger.info("✅ All LangGraph workflows initialized")
-            
-        except Exception as e:
-            logger.error(f"❌ LangGraph workflow initialization failed: {e}")
-            self.available = False
-    
-    def _create_prediction_workflow(self):
         """Create the main multi-agent weather prediction workflow"""
         
         def data_collection_agent(state: WeatherAnalysisState) -> WeatherAnalysisState:
@@ -1362,3 +1322,14 @@ def get_langgraph_service(weather_service=None, rag_service=None, langchain_serv
             logger.warning("⚠️ LangGraph service initialization failed")
     
     return langgraph_service
+
+class LangGraphForecastService(LangGraphWeatherService):
+    """Electricity load forecasting variant of the LangGraph service.
+
+    For now this is a thin alias over LangGraphWeatherService so that
+    /api/forecast/* routes and load-centric orchestration can use
+    forecast-oriented naming without changing the underlying workflow
+    implementation. Future iterations can specialise prompts and
+    post-processing here.
+    """
+    pass

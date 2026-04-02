@@ -305,12 +305,14 @@ async function handleWeatherForecastSubmit(event) {
         prediction_days: days,
     };
 
-    let endpoint = '/api/forecast/predict-ensemble';
+    let endpoint = '/api/forecast/predict-langgraph';
     if (method === 'langchain_rag') {
         endpoint = '/api/forecast/predict-multiquery-rag';
     } else if (method === 'hybrid') {
         // Hybrid currently has no /api/forecast/* alias; keep weather path.
         endpoint = '/api/weather/predict-hybrid';
+    } else if (method === 'ensemble') {
+        endpoint = '/api/forecast/predict-ensemble';
     }
 
     setLoading('weatherLoading', 'weatherSubmitBtn', true);
