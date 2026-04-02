@@ -221,33 +221,15 @@ class WeatherPredictionService:
                 self.lm_studio_service = None
             if not hasattr(self, 'langchain_rag_service'):
                 self.langchain_rag_service = None
+            if not hasattr(self, 'langgraph_service'):
+                self.langgraph_service = None
+            if not hasattr(self, 'ensemble_service'):
+                self.ensemble_service = None
             if not hasattr(self, 'gemini_available'):
                 self.gemini_available = False
-            elif not LANGCHAIN_RAG_AVAILABLE:
-                logger.info("⚠️ LangChain + RAG not available - install langchain for advanced features")
-            else:
-                logger.info("⚠️ LangChain + RAG requires both LM Studio and RAG services")
             
             logger.info(f"✅ Weather service initialized successfully with {len(self.data) if self.data is not None else 0} records")
-            
-        except Exception as e:
-            logger.error(f"❌ Error initializing weather service: {str(e)}")
-            raise
 
-
-class LoadForecastService(WeatherPredictionService):
-    """Electricity load forecast orchestration service.
-
-    This is currently a thin alias over WeatherPredictionService so existing
-    weather-centric pipelines continue to work while /api/forecast/* routes
-    adopt load-focused naming. Future iterations can override prompts and
-    output shaping here without breaking callers that still use
-    WeatherPredictionService.
-    """
-
-    # For now we inherit all behavior; customization can be added later.
-    pass
-    
     def load_data(self):
         """Load and prepare the CSV data"""
         try:
@@ -265,6 +247,36 @@ class LoadForecastService(WeatherPredictionService):
             print(f"Error loading CSV data: {e}")
             self.data = None
             raise
+
+    def get_langgraph_status(self):
+        """Return LangGraph service status for API endpoints."""
+        if self.langgraph_service:
+            return {
+                'available': self.langgraph_service.available,
+                'agent_count': 5,
+                'agent_configs': {
+                    'data_collector': {'description': 'Gathers weather data', 'confidence_threshold': 0.8},
+                    'pattern_analyzer': {'description': 'Analyzes weather patterns', 'confidence_threshold': 0.7},
+                    'meteorologist': {'description': 'Applies meteorological science', 'confidence_threshold': 0.9},
+                    'confidence_assessor': {'description': 'Evaluates reliability', 'confidence_threshold': 0.6},
+                    'prediction_generator': {'description': 'Synthesises structured day-card forecasts', 'confidence_threshold': 0.8},
+                }
+            }
+        return {'available': False, 'agent_count': 0, 'agent_configs': {}}
+
+
+class LoadForecastService(WeatherPredictionService):
+    """Electricity load forecast orchestration service.
+
+    This is currently a thin alias over WeatherPredictionService so existing
+    weather-centric pipelines continue to work while /api/forecast/* routes
+    adopt load-focused naming. Future iterations can override prompts and
+    output shaping here without breaking callers that still use
+    WeatherPredictionService.
+    """
+
+    # For now we inherit all behavior; customization can be added later.
+    pass
     
     def get_recent_weather_data(self, days=7):
         """Get recent weather data for analysis"""
