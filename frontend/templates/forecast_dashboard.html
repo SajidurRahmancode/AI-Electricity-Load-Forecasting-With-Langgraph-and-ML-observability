@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+
+{% block title %}AI Forecasts – Weather & Electricity{% endblock %}
+
+{% block extra_css %}
+<style>
+.forecast-header {
+    background: linear-gradient(135deg, #6c5ce7 0%, #0984e3 50%, #00b894 100%);
+    color: white;
+    border-radius: 15px;
+    padding: 2rem;
+    margin-bottom: 2rem;
+    position: relative;
+    overflow: hidden;
+}
+
+.forecast-header h1 {
+    font-weight: 700;
+}
+
+.forecast-tabs .nav-link {
+    border-radius: 20px;
+    padding: 0.5rem 1rem;
+}
+
+.forecast-tabs .nav-link.active {
+    background: linear-gradient(135deg, #6c5ce7 0%, #0984e3 100%);
+    color: white;
+}
+
+.forecast-card {
+    background: white;
+    border-radius: 15px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.forecast-loading {
+    display: none;
+}
+
+.forecast-results-placeholder {
+    text-align: center;
+    color: #6c757d;
+    padding: 2rem 1rem;
+}
+
+.badge-experimental {
+    background: linear-gradient(135deg, #ff9f43 0%, #ff6b6b 100%);
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="forecast-header mb-4">
+        <h1 class="display-6 mb-2">
+            <i class="fas fa-chart-line me-2"></i>AI Forecasts
+        </h1>
+        <p class="mb-0">Unified dashboard for advanced <strong>weather</strong> and <strong>electricity</strong> forecasting.
+            Weather is powered by your LangGraph multi-agent system, and electricity will use your improved
+            load models when they are ready.</p>
+    </div>
+
+    <!-- Tabs: Weather vs Electricity -->
+    <ul class="nav nav-pills mb-4 forecast-tabs" id="forecastTab" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="weather-tab" data-bs-toggle="pill" data-bs-target="#weather-panel" type="button" role="tab" aria-controls="weather-panel" aria-selected="true">
+                <i class="fas fa-cloud-sun me-1"></i>Weather
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="electricity-tab" data-bs-toggle="pill" data-bs-target="#electricity-panel" type="button" role="tab" aria-controls="electricity-panel" aria-selected="false">
+                <i class="fas fa-bolt me-1"></i>Electricity
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="forecastTabContent">
+        <!-- Weather Forecast Panel -->
+        <div class="tab-pane fade show active" id="weather-panel" role="tabpanel" aria-labelledby="weather-tab">
+            <div class="row">
+                <div class="col-lg-4">
+                    <div class="forecast-card electricity-card">
+                        <h5 class="mb-3">
+                            <i class="fas fa-sliders-h me-2 text-primary"></i>Weather Controls
+                        </h5>
+                        <form id="weatherForecastForm">
+                            <div class="mb-3">
+                                <label for="weather_location" class="form-label fw-bold">Location</label>
+                                <input type="text" class="form-control" id="weather_location" name="location" value="Tokyo, Japan" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="weather_days" class="form-label fw-bold">Forecast Period</label>
+                                <select class="form-select" id="weather_days" name="prediction_days">
+                                    <option value="3" selected>3 Days</option>
+                                    <option value="5">5 Days</option>
+                                    <option value="7">7 Days</option>
+                                    <option value="10">10 Days</option>
+                                    <option value="14">14 Days</option>
+                                </select>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Method</label>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="weather_method" id="weather_langgraph" value="langgraph" checked>
+                                    <label class="form-check-label" for="weather_langgraph">
+                                        🌟 LangGraph Multi-Agent Ensemble
+                                    </label>
+                                </div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="weather_method" id="weather_langchain" value="langchain_rag">
+                                    <label class="form-check-label" for="weather_langchain">
+                                        🚀 LangChain + RAG
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="weather_method" id="weather_hybrid" value="hybrid">
+                                    <label class="form-check-label" for="weather_hybrid">
+                                        🔄 Hybrid Smart Fallback
+                                    </label>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100" id="weatherSubmitBtn">
+                                <i class="fas fa-brain me-1"></i>Run Weather Forecast
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-lg-8">
+                    <div id="weatherLoading" class="forecast-loading text-center mb-3">
+                        <div class="forecast-card">
+                            <div class="spinner-border text-primary mb-2" role="status">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                            <p class="mb-0">Running weather forecast...</p>
+                        </div>
+                    </div>
+                    <div class="forecast-card" id="weatherResultsCard">
+                        <h5 class="mb-3"><i class="fas fa-chart-line me-2 text-success"></i>Weather Results</h5>
+                        <div id="weatherResults" class="forecast-results-placeholder">
+                            <i class="fas fa-cloud-sun" style="font-size: 2.5rem; opacity: 0.4;"></i>
+                            <p class="mt-2 mb-0">Run a forecast to see multi-agent weather predictions here.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Electricity Forecast Panel -->
+        <div class="tab-pane fade" id="electricity-panel" role="tabpanel" aria-labelledby="electricity-tab">
+            <div class="row">
+                <div class="col-lg-4">
+                    <div class="forecast-card">
+                        <h5 class="mb-3">
+                            <i class="fas fa-sliders-h me-2 text-warning"></i>Electricity Controls
+                        </h5>
+                        <form id="electricityForecastForm">
+                            <div class="mb-3">
+                                <label for="electricity_region" class="form-label fw-bold">Region</label>
+                                <input type="text" class="form-control" id="electricity_region" name="region" value="Tokyo" required>
+                                <div class="form-text">Match the region your load model is trained on.</div>
+                            </div>
+                            <div class="mb-3">
+                                <label for="electricity_horizon" class="form-label fw-bold">Forecast Horizon</label>
+                                <select class="form-select" id="electricity_horizon" name="horizon_hours">
+                                    <option value="24" selected>Next 24 hours</option>
+                                    <option value="48">Next 48 hours</option>
+                                    <option value="72">Next 72 hours</option>
+                                </select>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Mode</label>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="radio" name="electricity_mode" id="electricity_baseline" value="baseline" checked>
+                                    <label class="form-check-label" for="electricity_baseline">
+                                        🔌 Current Model (RandomForest)
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="electricity_mode" id="electricity_experimental" value="experimental">
+                                    <label class="form-check-label" for="electricity_experimental">
+                                        🧪 Legacy GradientBoosting (Backup)
+                                    </label>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-warning w-100" id="electricitySubmitBtn">
+                                <i class="fas fa-bolt me-1"></i>Run Electricity Forecast
+                            </button>
+                            <div class="mt-2 small text-muted">
+                                The main endpoint now uses the RandomForest model trained on the
+                                multi-year experiments dataset. The legacy GradientBoosting model
+                                remains available as a backup mode for comparison.
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-lg-8">
+                    <div id="electricityLoading" class="forecast-loading text-center mb-3">
+                        <div class="forecast-card">
+                            <div class="spinner-border text-warning mb-2" role="status">
+                                <span class="visually-hidden">Loading...</span>
+                            </div>
+                            <p class="mb-0">Running electricity load forecast...</p>
+                        </div>
+                    </div>
+                    <div class="forecast-card electricity-card" id="electricityResultsCard">
+                        <h5 class="mb-3"><i class="fas fa-bolt me-2 text-warning"></i>Electricity Results</h5>
+                        <div id="electricityResults" class="forecast-results-placeholder">
+                            <i class="fas fa-bolt" style="font-size: 2.5rem; opacity: 0.4;"></i>
+                            <p class="mt-2 mb-0">Run a forecast to see predicted demand and summary metrics here.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/forecast.js') }}"></script>
+{% endblock %}

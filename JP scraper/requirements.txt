@@ -1,0 +1,61 @@
+# JMA Weather Scraper Requirements
+# Core dependencies for web scraping and data processing
+
+# Web scraping
+requests>=2.31.0
+beautifulsoup4>=4.12.2
+lxml>=4.9.3
+
+# Data processing and analysis
+pandas>=2.1.0
+numpy>=1.24.0
+
+# Scheduling and automation
+schedule>=1.2.0
+
+# Datetime handling (built into Python 3.7+, but ensure compatibility)
+# datetime is built-in
+
+# JSON handling (built-in)
+# json is built-in
+
+# Regular expressions (built-in)
+# re is built-in
+
+# Logging (built-in)
+# logging is built-in
+
+# Operating system interface (built-in)
+# os is built-in
+
+# Path handling (built-in in Python 3.4+)
+# pathlib is built-in
+
+# System-specific parameters (built-in)
+# sys is built-in
+
+# Time handling (built-in)
+# time is built-in
+
+# Subprocess management (built-in)
+# subprocess is built-in
+
+# File operations (built-in)
+# glob is built-in
+
+# Optional: For enhanced data analysis and ML features
+scikit-learn>=1.3.0
+matplotlib>=3.7.0
+seaborn>=0.12.0
+
+# Optional: For Jupyter notebook support
+jupyter>=1.0.0
+ipykernel>=6.25.0
+
+# Optional: For enhanced HTTP handling
+urllib3>=1.26.0
+
+# Development and testing (optional)
+pytest>=7.4.0
+black>=23.0.0
+flake8>=6.0.0
