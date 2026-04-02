@@ -1,0 +1,281 @@
+# Convert Weather Prediction App → Electricity Load Forecasting Project
+
+## Background
+
+The current codebase is a **Weather Prediction App** disguised with an "Electricity Load Forecasting" project title and a `.tex` report that already describes an electricity load forecasting system. However, **the actual running code, README, API endpoints, frontend, and documentation all still operate as a weather prediction application**.
+
+The goal is to align the **actual codebase** with the electricity load forecasting narrative already written in `electricity.tex`, and integrate the existing `JP scraper` module as the weather data source for the pipeline.
+
+---
+
+## Key Findings from Research
+
+### What Already Exists (Electricity-Oriented)
+- ✅ `electricity.tex` — Full 1723-line LaTeX report describing electricity load forecasting
+- ✅ `data/Generated_electricity_load_japan_past365days*.csv` — Synthetic Japan electricity load datasets with weather features
+- ✅ `data/electricity_model_rf.pkl` and `data/electricity_load_model.pkl` — Trained RF electricity models
+- ✅ `backend/electricity_model_service.py` — RandomForest electricity prediction service (2116 bytes)
+- ✅ `backend/random_forest_electricity_service.py` — Another RF electricity service (2116 bytes)
+- ✅ `train_electricity_model.py` — Model training script  
+- ✅ `test_electricity_model.py` — Test suite for the electricity model
+- ✅ `JP scraper/` — Working JMA weather scraper (785 lines) that scrapes 15 prefectures
+
+### What Still Says "Weather Prediction" (Needs Conversion)
+- ❌ `README.md` — Title: "Advanced Flask Weather Prediction App", all endpoints say `/api/weather/*`
+- ❌ `backend/weather_service.py` — Primary orchestration: `WeatherPredictionService` class
+- ❌ `backend/routes.py` — All endpoints: `/api/weather/predict*`
+- ❌ `backend/langgraph_service.py` — Agent names reference "weather prediction"
+- ❌ `backend/lmstudio_service.py` — Prompts reference weather output
+- ❌ `backend/ensemble_service.py` — Weather ensemble logic
+- ❌ `backend/rag_service.py` — Weather RAG
+- ❌ `backend/langchain_rag_service.py` — Weather LangChain RAG
+- ❌ `frontend/templates/weather_dashboard.html` — Weather-specific UI
+- ❌ `frontend/templates/dashboard.html` — Weather dashboard
+- ❌ `overview_readme.md`, `LangGraph_overview.md`, many `.md` files — Weather-focused docs
+- ❌ `APPLICATION_READY.md`, `STARTUP_GUIDE.md`, etc. — All weather-themed
+
+---
+
+## Technical Decisions
+
+> [!IMPORTANT]
+> **Scope Confirmation: Option A — Full Rename**: We will systematically rename all classes, endpoints, prompts, frontend text, and documentation from "weather" to "electricity load forecasting". This aligns the code with the `.tex` report.
+>
+> **Environment: Local-Only (XAMPP)**: The project will be configured for local development using XAMPP MySQL. Cloud-specific configurations (TiDB, Render) will be removed or commented out.
+
+> [!WARNING]
+> **API Endpoint Changes**: If we rename `/api/weather/*` → `/api/forecast/*` or `/api/load/*`, any existing deployment references or test scripts will break. We should keep backward-compatible aliases or update all tests simultaneously.
+
+> [!IMPORTANT]
+> **JP Scraper Integration**: The JP scraper currently lives as a standalone folder. It needs to be integrated as `backend/jma_scraper_service.py` (or similar) and wired into the scheduled scraping pipeline that `electricity.tex` describes.
+
+---
+
+## Proposed Changes
+
+### Phase 1: Integrate JP Scraper into Backend
+
+#### [NEW] `backend/jma_scraper_service.py`
+- Adapt `JP scraper/jma_weather_scraper.py` into a backend service class `JMAScraperService`
+- Use the existing JMA JSON API approach (no Playwright needed — it's a clean REST API!)
+- Add `scrape_and_store()` method that:
+  1. Scrapes weather data from JMA API for configured prefectures
+  2. Cleans and processes data (reuse existing processing logic)
+  3. Stores to MySQL `weather_observation` table
+  4. Ingests into ChromaDB vector store
+  5. Logs to `scraper_log` table
+- Wire into APScheduler for daily automated scraping
+- Add scraper status endpoint
+
+#### [MODIFY] `app.py`
+- Import and initialize `JMAScraperService`
+- Configure APScheduler to run JMA scraper on schedule
+- Add scraper warmup on startup (optional)
+
+#### [MODIFY] `backend/routes.py`
+- Add `/api/scraper/status` endpoint
+- Add `/api/scraper/run-now` admin endpoint
+- Wire scraper service into existing data pipeline
+
+---
+
+### Phase 2: Rename Core Services (Weather → Load/Electricity)
+
+#### [MODIFY] `backend/weather_service.py` → conceptually becomes the "Load Forecast Orchestration Service"
+- Rename `WeatherPredictionService` → `LoadForecastService`
+- Rename method `predict_weather_*` → `predict_load_*`
+- Update all prompts to request electricity load (MW) forecasts instead of weather
+- Keep weather data as **input features** for load prediction (this is how load forecasting actually works)
+- Update response schema: primary output = `forecast_load_mw`, secondary = weather conditions
+
+#### [MODIFY] `backend/langgraph_service.py`
+- Update agent descriptions: "weather prediction" → "electricity load forecasting"
+- Update `LoadForecastState` TypedDict (already partially named correctly in `.tex`)
+- Update Forecast Generator prompt to request MW load values + weather context
+- Agent roles stay the same but reframed:
+  - Data Collector → collects scraped weather + historical load data
+  - Pattern Analyser → finds similar weather-to-load episodes
+  - Meteorological Context → maps weather to load drivers (HDD, CDD)
+  - Confidence Assessor → weights RF model + RAG + weather confidence
+  - Forecast Generator → produces structured load day cards
+
+#### [MODIFY] `backend/lmstudio_service.py`
+- Update system/user prompts to frame output as electricity load forecasts
+- Keep Qwen3 CoT logic, just change the domain framing
+
+#### [MODIFY] `backend/ensemble_service.py`
+- Rename `EnsembleWeatherService` → `EnsembleForecastService`
+- Update method names and response keys to reflect load forecasting
+
+#### [MODIFY] `backend/rag_service.py`
+- Update document creation to include load data from electricity CSVs
+- ChromaDB embeddings should encode weather-to-load patterns, not just weather
+
+#### [MODIFY] `backend/langchain_rag_service.py`
+- Update prompt templates from weather to load context
+- Update chain description and documentation strings
+
+#### [MODIFY] `backend/routes.py`
+- Rename endpoints: `/api/weather/*` → `/api/forecast/*`
+- Keep `/api/weather/*` as backward-compatible aliases (optional)
+- Update response JSON keys to include `forecast_load_mw` as primary
+
+#### [MODIFY] `backend/models.py`
+- Verify `LoadForecast` model matches `.tex` schema
+- Add any missing fields (e.g., `horizon_days`, `method`)
+
+---
+
+### Phase 3: Update Frontend
+
+#### [MODIFY] `frontend/templates/weather_dashboard.html`
+- Rename to `load_forecast_dashboard.html` (or update in-place)
+- Change heading: "Weather Prediction" → "Electricity Load Forecast"
+- Update day cards to show:
+  - **Primary**: Forecast Load (MW) with bar chart
+  - **Secondary**: Temperature, humidity, wind (weather drivers)
+  - Confidence badge
+- Update method dropdown labels
+- Update dashboard title and description text
+
+#### [MODIFY] `frontend/templates/dashboard.html`
+- Update navigation text from "Weather" to "Load Forecast"
+- Update hero section description
+
+#### [MODIFY] `frontend/templates/base.html`
+- Update page title from "Weather Prediction" to "Electricity Load Forecasting"
+- Update navigation links text
+
+#### [MODIFY] `frontend/static/js/main.js` (and any forecast.js)
+- Update API endpoint URLs from `/api/weather/*` to `/api/forecast/*`
+- Update card rendering to display load MW values prominently
+
+#### [MODIFY] `frontend/static/css/main.css`
+- Add electricity-themed styling (power/energy colors)
+
+---
+
+### Phase 4: Local Setup & Environment
+
+#### [MODIFY] [.env](file:///o:/portfolio/Github%20upload/AI-Powered%20Electricity%20Load%20Forecasting%20with%20Web%20Scraping,%20LangGraph%20Multi-Agent%20System,%20RAG,%20and%20ML%20Observability/.env)
+- Set `DB_HOST=localhost`
+- Set `DB_PORT=3306`
+- Set `DB_USER=root`
+- Set `DB_PASSWORD=` (blank for default XAMPP)
+- Set `DB_NAME=electricity_load_db`
+
+#### [MODIFY] `backend/database.py` (or `app.py`)
+- Remove TiDB/Render specific connection logic (SSL verification, etc.)
+- Ensure standard SQLAlchemy connection for MySQL works.
+
+---
+
+### Phase 5: Update Tests
+
+#### [MODIFY] `test_eval_pipeline.py`
+- Update endpoint paths from `/api/weather/*` to `/api/forecast/*`
+- Update test data to include load forecast assertions
+
+#### [MODIFY] `test_weather_service.py` → `test_forecast_service.py`
+- Rename and update assertions
+
+#### [MODIFY] Other test files
+- Update any hardcoded "weather" references in test assertions
+
+---
+
+## Open Questions
+
+> [!IMPORTANT]
+> 1. **Which approach do you prefer — Option A (Full Rename) or Option B (Thin Wrapper)?** I recommend Option A to fully align with the `.tex` report, but Option B is faster and less risky.
+
+> [!IMPORTANT]
+> 2. **Should we keep backward-compatible `/api/weather/*` endpoint aliases?** This avoids breaking any existing integrations but adds maintenance burden.
+
+> [!IMPORTANT]
+> 3. **JP Scraper integration scope**: Should the scraper run as part of the main Flask app (via APScheduler), or remain a separate standalone script that writes to shared CSV/DB? The `.tex` describes APScheduler integration.
+
+> [!IMPORTANT]
+> 4. **Render deployment**: Is the app still deployed on Render? If so, we need to be careful about database schema changes and environment variable updates.
+
+---
+
+## Verification Plan
+
+### Automated Tests
+1. Run `python test_eval_pipeline.py` — verify 107 tests still pass after endpoint rename
+2. Run `python test_electricity_model.py` — verify RF model quality gates (R² ≥ 0.90, MAPE ≤ 5%)
+3. Test JMA scraper integration: `python -c "from backend.jma_scraper_service import JMAScraperService; s = JMAScraperService(); print(s.scrape_prefectures(['Tokyo']))"` 
+4. Test load forecast endpoint: `POST /api/forecast/predict-langgraph` with `{"location": "Tokyo", "timeframe": 7}`
+
+### Manual Verification
+1. Start the app and verify login → dashboard → load forecast flow works end-to-end
+2. Verify day cards show load (MW) as primary value
+3. Verify scraper status page works
+4. Cross-reference frontend output with `.tex` descriptions (day card schema, agent names)
+5. Verify README accurately describes the running system
+
+---
+
+## Implementation Status (as of 2026-04-02)
+
+### Phase 1 – JP Scraper Integration (Completed)
+- ✅ `backend/jma_scraper_service.py` created with `JMAScraperService`, `scrape_prefectures`, `scrape_and_store`, `get_status`, and `get_jma_scraper()` singleton.
+- ✅ APScheduler job and helpers implemented in `app.py` (`_run_jma_scrape_job`, `start_jma_scheduler`, `JMA_SCRAPER_INTERVAL_MINUTES`, `JMA_SCRAPE_ON_BOOT`).
+- ✅ Scraper API endpoints added in `backend/routes.py`: `/api/scraper/status`, `/api/scraper/run-now`, `/api/scraper/latest/<prefecture>`.
+- ✅ `scrape_and_store()` now persists scraper runs to the database via `JMAScraperLog` in `backend/models.py`, writes JSON snapshots, and has hooks for optional Chroma ingestion; end-to-end scraper and API behaviour are covered by `test_phase1_phase2_endpoints.py`.
+
+### Phase 2 – Core Service Renames (Weather → Load/Electricity) (Completed)
+- ✅ Electricity RF/GB services exist and are wired via `/api/weather/predict-electricity*` and `/api/weather/electricity-model-status*` in `backend/routes.py`.
+- ✅ `LoadForecastService` alias added in `backend/weather_service.py` so load‑focused orchestration can share the mature weather service implementation.
+- ✅ `backend/langgraph_service.py` now exposes both `LangGraphWeatherService` and `LangGraphForecastService` plus `LoadForecastState`, with module docs updated to describe electricity load forecasting.
+- ✅ `backend/lmstudio_service.py`, `backend/ensemble_service.py`, and `backend/langchain_rag_service.py` have been updated so core system prompts and docs describe electricity load forecasting powered by weather features.
+- ✅ API routes now include `/api/forecast/*` aliases (`/forecast/predict-ensemble`, `/forecast/predict-langgraph`, `/forecast/predict-multiquery-rag`, `/forecast/electricity`) delegating to the existing weather/electricity handlers while keeping `/api/weather/*` as backward‑compatible routes.
+- ✅ A minimal `LoadForecast` ORM model is defined in `backend/models.py` to persist structured load forecasts, ready to be extended with richer attribution later.
+
+### Phase 3 – Frontend (Completed)
+- ✅ New unified forecasts UI added at `frontend/templates/forecast_dashboard.html` with separate **Weather** and **Electricity** tabs and MW load summary cards.
+- ✅ Supporting JS renderer for both weather and electricity forecasts implemented in `frontend/static/js/forecast.js`.
+- ✅ Existing LangGraph weather dashboard at `frontend/templates/weather_dashboard.html` now clearly presents itself as a weather-agents view feeding the electricity load pipeline and links back to the unified forecast dashboard.
+- ✅ Base layout `frontend/templates/base.html` and `frontend/templates/dashboard.html` are rebranded around AI electricity load forecasting, with a prominent CTA into the unified forecast dashboard.
+- ✅ Frontend JS now uses `/api/forecast/*` aliases for ensemble, LangGraph/Multi-Query RAG, and baseline electricity forecasts (while keeping `/api/weather/*` for hybrid and experimental RF endpoints).
+
+### Phase 4 – Local Setup & Environment (Completed)
+- ✅ Root `.env` configured for local XAMPP MySQL (`DB_HOST=localhost`, `DB_PORT=3306`, `DB_USER=root`, `DB_PASSWORD=`, `DB_NAME=electricity_load_db`) and is used by `app.py`.
+- ✅ `app.py`, `init_database.py`, and `create_db.py` all target local MySQL on port 3306 with the electricity DB name.
+- ✅ `.env.example` added to document a safe default local configuration (DB, LM Studio, Groq fallback, Gemini, JMA scraper), so new developers can copy it to `.env` quickly.
+- ✅ README and STARTUP_GUIDE updated so database setup and example `.env` snippets use `electricity_load_db` and reference copying `.env.example` for local development.
+- ✅ TiDB/Render artefacts (e.g. `backend/.env` with TiDB settings, `test_tidb_*` scripts, `render.yaml`) are left in place as optional/legacy cloud helpers; they are no longer auto-loaded for local runs and `render.yaml` is explicitly annotated as legacy.
+
+### Phase 5 – Tests & Docs (Planned)
+- 🔎 **Phase 1 (JMA Scraper) tests**:
+  - Extend `test_phase1_phase2_endpoints.py` or add a dedicated scraper test module to cover:
+    - Scheduled scrape behaviour via a mocked `_run_jma_scrape_job` (ensuring it calls `scrape_and_store` and persists `JMAScraperLog` rows).
+    - `/api/scraper/latest/<prefecture>` happy‑path and error handling.
+    - Failure paths where the scraper raises and the API surfaces a clear error JSON without crashing the app.
+- 🔎 **Phase 2 (Core services / /api/forecast/*) tests**:
+  - Add or expand tests that:
+    - Hit `/api/forecast/predict-ensemble`, `/api/forecast/predict-langgraph`, and `/api/forecast/predict-multiquery-rag` with stubbed services and assert on unified response shape (including load‑focused fields).
+    - Exercise `/api/forecast/electricity` for both GB and RF modes, asserting that load values are returned and model‑unavailable cases are handled gracefully.
+    - Keep `/api/weather/*` as thin alias routes in tests to ensure backward compatibility until all legacy callers are migrated.
+- 🔎 **Phase 3 (Frontend) tests**:
+  - Add minimal UI/API integration tests that:
+    - Ensure the unified forecast dashboard route renders successfully when authenticated.
+    - Use the Flask test client to simulate forecast form submits (Weather + Electricity tabs) and assert that the JS hits `/api/forecast/*` endpoints rather than old `/api/weather/*` paths (where practical via endpoint tests and contract checks).
+    - Optionally add snapshot‑style checks for key text in `forecast_dashboard.html`, `dashboard.html`, and `weather_dashboard.html` to keep the electricity‑load messaging from regressing.
+- 🔎 **Phase 4 (Environment) tests**:
+  - Strengthen `test_env.py` (or equivalent) so it:
+    - Verifies `app.py` reads DB settings from the root `.env` only and does not depend on `backend/.env`.
+    - Asserts that default engine options (timeouts, pool settings) are applied and that `SYNC_DB_ON_BOOT` / `WARMUP_MODELS_ON_BOOT` toggles behave as documented.
+    - Optionally adds a smoke test that `initialize_database_and_tables` succeeds against a local MySQL instance when credentials from `.env.example` are used.
+- 🔎 **Cross‑cutting & legacy tests/docs**:
+  - Update `test_eval_pipeline.py` and any remaining integration tests so they:
+    - Prefer `/api/forecast/*` endpoints and explicitly assert on electricity‑load fields, while still providing minimal coverage for `/api/weather/*` aliases where required.
+    - Replace weather‑only naming in fixtures and assertions with electricity‑load terminology.
+  - Refactor or replace `test_weather_service.py` with a `test_forecast_service.py` that targets `LoadForecastService`/`LangGraphForecastService` semantics.
+  - Update top‑level docs (`README.md`, `STARTUP_GUIDE.md`, `APPLICATION_READY.md`, `overview_readme.md`, `LangGraph_overview.md`) so examples, endpoint paths, and descriptions consistently frame the project as an **AI‑Powered Electricity Load Forecasting** system built on weather‑aware agents, and use `/api/forecast/*` in all new examples.
+
+### Overall
+- Core **electricity model training and RF/GB services** are implemented and exposed via `/api/weather/predict-electricity*`.
+- The **JP scraper** is integrated with the Flask app and APScheduler, with working status/control endpoints.
+- The backend scraper, forecasting pipeline, and unified frontend for **Phases 1–3** are now electricity-load focused and complete; with Phase 4 local-environment work finished, remaining work is primarily broader test/doc updates (Phase 5) to fully retire the old weather terminology.

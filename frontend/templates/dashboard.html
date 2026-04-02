@@ -1,0 +1,495 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - AI Electricity Load Forecasting{% endblock %}
+
+{% block extra_css %}
+<style>
+.dashboard-stats {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-radius: 15px;
+    padding: 1.5rem;
+    margin-bottom: 2rem;
+}
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1.5rem;
+}
+.stat-card {
+    text-align: center;
+}
+.stat-number {
+    font-size: 2.5rem;
+    font-weight: bold;
+    margin-bottom: 0.5rem;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="dashboard-stats">
+    <div class="row align-items-center">
+        <div class="col-md-6">
+            <h2 class="mb-3">
+                <i class="fas fa-tachometer-alt me-2"></i>
+                Welcome back, {{ current_user.username }}!
+            </h2>
+            <p class="mb-2">Here's an overview of your forecasting platform.</p>
+            <a href="{{ url_for('auth.forecasts_dashboard') }}" class="btn btn-warning btn-sm mt-1">
+                <i class="fas fa-bolt me-1"></i>Open Forecast Dashboard
+            </a>
+        </div>
+        <div class="col-md-6">
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-number" id="totalUsers">{{ total_users or 0 }}</div>
+                    <div>Total Users</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number">{{ active_sessions or 0 }}</div>
+                    <div>Active Sessions</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-md-8">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">
+                    <i class="fas fa-users me-2"></i>User Management
+                </h5>
+                <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addUserModal">
+                    <i class="fas fa-plus me-1"></i>Add User
+                </button>
+            </div>
+            <div class="card-body p-0">
+                {% if users %}
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Username</th>
+                                <th>Email</th>
+                                <th>Created</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for user in users %}
+                            <tr data-user-id="{{ user.id }}">
+                                <td>
+                                    <div class="d-flex align-items-center">
+                                        <div class="avatar me-2">
+                                            <i class="fas fa-user-circle text-muted"></i>
+                                        </div>
+                                        <div>
+                                            <strong>{{ user.username }}</strong>
+                                            {% if user.id == current_user.id %}
+                                                <span class="badge bg-primary ms-1">You</span>
+                                            {% endif %}
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>{{ user.email }}</td>
+                                <td>{{ user.created_at.strftime('%Y-%m-%d') if user.created_at else 'N/A' }}</td>
+                                <td>
+                                    <div class="btn-group btn-group-sm">
+                                        <button class="btn btn-outline-primary" 
+                                                onclick="editUser({{ user.id }})"
+                                                title="Edit User">
+                                            <i class="fas fa-edit"></i>
+                                        </button>
+                                        {% if user.id != current_user.id %}
+                                        <button class="btn btn-outline-danger" 
+                                                onclick="deleteUser({{ user.id }}, '{{ user.username }}')"
+                                                title="Delete User">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="text-center py-5">
+                    <i class="fas fa-users text-muted" style="font-size: 3rem;"></i>
+                    <h5 class="mt-3 text-muted">No users found</h5>
+                    <p class="text-muted">Start by adding a new user.</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-user-cog me-2"></i>Account Info
+                </h5>
+            </div>
+            <div class="card-body">
+                <div class="profile-info">
+                    <div class="mb-3">
+                        <label class="form-label text-muted">Username</label>
+                        <div class="fw-bold">{{ current_user.username }}</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label text-muted">Email</label>
+                        <div class="fw-bold">{{ current_user.email }}</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label text-muted">Member Since</label>
+                        <div class="fw-bold">
+                            {{ current_user.created_at.strftime('%B %d, %Y') if current_user.created_at else 'N/A' }}
+                        </div>
+                    </div>
+                </div>
+                <hr>
+                <div class="d-grid gap-2">
+                    <a href="{{ url_for('auth.profile') }}" class="btn btn-outline-primary btn-sm">
+                        <i class="fas fa-user-edit me-1"></i>Edit Profile
+                    </a>
+                    <a href="{{ url_for('auth.logout') }}" class="btn btn-outline-danger btn-sm">
+                        <i class="fas fa-sign-out-alt me-1"></i>Logout
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-header">
+                <h5 class="mb-0">
+                    <i class="fas fa-chart-line me-2"></i>Quick Stats
+                </h5>
+            </div>
+            <div class="card-body">
+                <div class="row text-center">
+                    <div class="col-6">
+                        <div class="border-end">
+                            <div class="h4 mb-0 text-primary">{{ total_users or 0 }}</div>
+                            <small class="text-muted">Total Users</small>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="h4 mb-0 text-success">{{ active_sessions or 0 }}</div>
+                        <small class="text-muted">Active Today</small>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- LangGraph Multi-Agent Weather AI Card -->
+        <div class="card mt-3" style="background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 50%, #74b9ff 100%); color: white; border: none; box-shadow: 0 10px 30px rgba(108, 92, 231, 0.3);">
+            <div class="card-header border-0" style="background: transparent;">
+                <div class="d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0 text-white fw-bold">
+                        <i class="fas fa-network-wired me-2"></i>LangGraph Multi-Agent AI
+                    </h5>
+                    <span class="badge bg-light text-dark">
+                        <i class="fas fa-star me-1"></i>Featured
+                    </span>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <h6 class="text-white mb-2">
+                        <i class="fas fa-users me-2"></i>5 Specialized AI Agents
+                    </h6>
+                    <div class="row text-center">
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-database" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Data</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-chart-line" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Analysis</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-cloud" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Science</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row text-center">
+                        <div class="col-6">
+                            <div class="mb-2">
+                                <i class="fas fa-star" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Confidence</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="mb-2">
+                                <i class="fas fa-check-circle" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Quality</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <p class="card-text mb-3" style="opacity: 0.9;">
+                    Experience the power of <strong>multi-agent collaboration</strong> where 5 specialized AI agents analyze weather patterns that drive your <strong>electricity load forecasts</strong>.
+                </p>
+                
+                <div class="d-flex gap-2">
+                    <a href="{{ url_for('auth.weather_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #6c5ce7;">
+                        <i class="fas fa-rocket me-1"></i>Open Weather Agents
+                    </a>
+                    <button class="btn btn-outline-light" onclick="checkLangGraphQuickStatus()" title="Quick Status Check">
+                        <i class="fas fa-heartbeat"></i>
+                    </button>
+                </div>
+                
+                <div id="quickStatusIndicator" class="mt-2" style="display: none;">
+                    <small class="d-flex align-items-center">
+                        <span class="badge bg-light text-dark me-2" id="agentCount">5 Agents</span>
+                        <span class="badge bg-success" id="systemStatus">Online</span>
+                    </small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Real-Time WebSocket Dashboard Card (NEW!) -->
+        <div class="card mt-3" style="background: linear-gradient(135deg, #00b894 0%, #00cec9 50%, #6c5ce7 100%); color: white; border: none; box-shadow: 0 10px 30px rgba(0, 184, 148, 0.3);">
+            <div class="card-header border-0" style="background: transparent;">
+                <div class="d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0 text-white fw-bold">
+                        <i class="fas fa-bolt me-2"></i>Real-Time WebSocket Dashboard
+                    </h5>
+                    <span class="badge bg-warning text-dark">
+                        <i class="fas fa-rocket me-1"></i>NEW
+                    </span>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <h6 class="text-white mb-2">
+                        <i class="fas fa-wifi me-2"></i>Live Agent Monitoring
+                    </h6>
+                    <div class="row text-center">
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-broadcast-tower" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">WebSocket</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-chart-bar" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Real-time</div>
+                            </div>
+                        </div>
+                        <div class="col-4">
+                            <div class="mb-2">
+                                <i class="fas fa-eye" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Monitor</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <p class="card-text mb-3 small" style="opacity: 0.9;">
+                    Watch your <strong>5 AI agents</strong> work in real-time with live progress updates, status monitoring, and instant results via WebSocket technology.
+                </p>
+                
+                <div class="d-flex gap-2">
+                    <a href="{{ url_for('auth.realtime_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #00b894;">
+                        <i class="fas fa-play-circle me-1"></i>Launch Live View
+                    </a>
+                    <button class="btn btn-outline-light" title="WebSocket Features">
+                        <i class="fas fa-info-circle"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Traditional Weather AI Card (Secondary) -->
+        <div class="card mt-3" style="background: linear-gradient(135deg, #74b9ff 0%, #0984e3 100%); color: white;">
+            <div class="card-header border-0" style="background: transparent;">
+                <h6 class="mb-0 text-white">
+                    <i class="fas fa-cloud-sun me-2"></i>Traditional AI Weather
+                </h6>
+            </div>
+            <div class="card-body">
+                <p class="card-text mb-3 small" style="opacity: 0.9;">
+                    Single-agent weather forecasts using Japan's electricity data with LangChain and Gemini AI.
+                </p>
+                <small class="text-white-50 d-block mb-2">Also available: RAG enhanced, Local LLM, Hybrid methods</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Add User Modal -->
+<div class="modal fade" id="addUserModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Add New User</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="addUserForm" method="POST" action="{{ url_for('auth.add_user') }}">
+                <div class="modal-body">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Username</label>
+                        <input type="text" name="username" class="form-control" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Email</label>
+                        <input type="email" name="email" class="form-control" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Password</label>
+                        <input type="password" name="password" class="form-control" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Add User</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Edit User Modal -->
+<div class="modal fade" id="editUserModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Edit User</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form id="editUserForm" method="POST">
+                <div class="modal-body">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <input type="hidden" name="user_id" id="editUserId">
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Username</label>
+                        <input type="text" name="username" id="editUsername" class="form-control" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">Email</label>
+                        <input type="email" name="email" id="editEmail" class="form-control" required>
+                    </div>
+                    
+                    <div class="mb-3">
+                        <label class="form-label">New Password (leave empty to keep current)</label>
+                        <input type="password" name="password" id="editPassword" class="form-control">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Update User</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+function editUser(userId) {
+    // Find the user row
+    const row = document.querySelector(`tr[data-user-id="${userId}"]`);
+    const username = row.querySelector('td:first-child strong').textContent;
+    const email = row.querySelector('td:nth-child(2)').textContent;
+    
+    // Populate the edit form
+    document.getElementById('editUserId').value = userId;
+    document.getElementById('editUsername').value = username;
+    document.getElementById('editEmail').value = email;
+    document.getElementById('editPassword').value = '';
+    
+    // Set form action
+    document.getElementById('editUserForm').action = `/auth/edit_user/${userId}`;
+    
+    // Show modal
+    const modal = new bootstrap.Modal(document.getElementById('editUserModal'));
+    modal.show();
+}
+
+function deleteUser(userId, username) {
+    if (confirm(`Are you sure you want to delete user "${username}"? This action cannot be undone.`)) {
+        // Create form for delete request
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = `/auth/delete_user/${userId}`;
+        
+        // Add CSRF token
+        const csrfToken = document.createElement('input');
+        csrfToken.type = 'hidden';
+        csrfToken.name = 'csrf_token';
+        csrfToken.value = '{{ csrf_token() }}';
+        form.appendChild(csrfToken);
+        
+        document.body.appendChild(form);
+        form.submit();
+    }
+}
+
+// Add loading state to forms
+document.getElementById('addUserForm').addEventListener('submit', function() {
+    const submitBtn = this.querySelector('button[type="submit"]');
+    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Adding...';
+    submitBtn.disabled = true;
+});
+
+document.getElementById('editUserForm').addEventListener('submit', function() {
+    const submitBtn = this.querySelector('button[type="submit"]');
+    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Updating...';
+    submitBtn.disabled = true;
+});
+
+// Quick LangGraph status check for dashboard
+async function checkLangGraphQuickStatus() {
+    const indicator = document.getElementById('quickStatusIndicator');
+    const agentCount = document.getElementById('agentCount');
+    const systemStatus = document.getElementById('systemStatus');
+    
+    // Show loading
+    indicator.style.display = 'block';
+    systemStatus.textContent = 'Checking...';
+    systemStatus.className = 'badge bg-warning';
+    
+    try {
+        const response = await fetch('/api/weather/langgraph-status');
+        const data = await response.json();
+        
+        if (data.langgraph_available) {
+            agentCount.textContent = `${data.agent_count || 5} Agents`;
+            systemStatus.textContent = 'Online';
+            systemStatus.className = 'badge bg-success';
+        } else {
+            agentCount.textContent = 'System';
+            systemStatus.textContent = 'Offline';
+            systemStatus.className = 'badge bg-danger';
+        }
+    } catch (error) {
+        console.error('Status check failed:', error);
+        agentCount.textContent = 'System';
+        systemStatus.textContent = 'Error';
+        systemStatus.className = 'badge bg-danger';
+    }
+}
+</script>
+{% endblock %}

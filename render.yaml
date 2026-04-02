@@ -1,0 +1,48 @@
+# NOTE: This Render config is kept for optional/legacy
+# cloud deployment only. Local development uses XAMPP MySQL
+# and the root .env configuration by default.
+
+services:
+  - type: web
+    name: flask-weather-app
+    env: python
+    buildCommand: pip install -r requirements.txt
+    # Single eventlet worker avoids RAM competition that caused SIGKILL.
+    # Timeout raised to 300s to cover ensemble prediction warm-up.
+    startCommand: gunicorn --worker-class gevent -w 1 --timeout 300 --bind 0.0.0.0:$PORT wsgi:app
+    disk:
+      name: chromadb-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: DB_HOST
+        sync: false   # set manually in Render dashboard
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        value: flask_react_app
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: FLASK_SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CSRF_SECRET_KEY
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CHROMA_DB_PATH
+        value: /data/vector_db
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      # Pre-warm weather service at boot to prevent first-request timeout
+      - key: WARMUP_WEATHER_ON_BOOT
+        value: "true"
+      - key: WARMUP_MODELS_ON_BOOT
+        value: "true"

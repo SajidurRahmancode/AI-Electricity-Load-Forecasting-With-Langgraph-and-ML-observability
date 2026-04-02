@@ -1,0 +1,119 @@
+# Virtual Environments
+flasking/
+venv/
+env/
+.venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.production
+*.key
+*.pem
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Database Files
+*.db
+*.sqlite
+*.sqlite3
+database.db
+!data/vector_db/
+
+
+# Logs
+logs/
+*.log
+pip-log.txt
+pip-delete-this-directory.txt
+
+# IDE Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS Files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Upload Directories
+uploads/
+static/uploads/
+instance/
+
+# Testing
+.coverage
+.pytest_cache/
+.tox/
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+
+# Distribution / Packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+SETUP_COMPLETE.md
+setup_database.py
+start_backend.ps1
+start_backend.sh
+start_app.bat
+start_app.ps1
+test_weather_service.py
+test_lm_studio.py
+WEATHER_AI_SETUP.md
+# data/Generated_electricity_load_japan_past365days_reduced.csv
+# data/Generated_electricity_load_japan_past365days_much_more_reduced.csv
+# data/Generated_electricity_load_japan_past365days.csv
+backend/weather_service_simple.py
+frontend/README.md
+/flasking_py311
+WEEK3_LANGGRAPH_COT_COMPLETE.md
+WEEK2_MULTIQUERY_RAG_COMPLETE.md
+TESTING_RESULTS_WEEK1_WEEK2.md
+realtime_langGraph.md
+PYTHON_314_COMPATIBILITY_ISSUE.md
+PYTHON311_SUCCESS.md
+image.png
+assignment to do.md
+comparison_langchain_vs_langGraph.md
+FLASKING_VENV_GUIDE.md
+_fix_user.py
+_setup_user.py
+generate_docs.py
+week4_ensemble_test_results.json
+MULTIQUERY_RAG_ROUTE_ADDED.md
+LANGGRAPH_IMPLEMENTATION_COMPLETE.md
+LangGraph_overview.md
+/experiments
