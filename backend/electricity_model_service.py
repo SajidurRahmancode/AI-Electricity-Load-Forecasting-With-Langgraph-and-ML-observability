@@ -14,6 +14,14 @@ from typing import Optional, Union
 import numpy as np
 import pandas as pd
 
+from backend.event_detector import is_major_event
+from backend.holiday_calendar import is_school_break
+from backend.model_registry import (
+    normalize_region_slug,
+    resolve_quantile_pack_path,
+    resolve_regional_model_path,
+)
+
 log = logging.getLogger(__name__)
 
 # ─── Defaults (from observed data statistics) ─────────────────────────────────
@@ -60,42 +68,74 @@ class ElectricityModelService:
         self._artifact   = None
         self._lock       = threading.Lock()
         self._load_error: Optional[str] = None
+        self._artifacts_by_path: dict[str, dict] = {}
+        self._quantile_packs_by_path: dict[str, dict] = {}
 
     # ── Internal ──────────────────────────────────────────────────────────
 
     def _load(self) -> bool:
         """Load artifact from disk (called once, thread-safe)."""
-        if self._artifact is not None:
-            return True
+        return self._load_artifact_for_path(self.PKL_PATH) is not None
+
+    def _load_artifact_for_path(self, model_path: str) -> Optional[dict]:
+        """Load a model artifact by path and cache it."""
+
+        if model_path in self._artifacts_by_path:
+            return self._artifacts_by_path[model_path]
+
         with self._lock:
-            if self._artifact is not None:
-                return True
+            if model_path in self._artifacts_by_path:
+                return self._artifacts_by_path[model_path]
             try:
                 import joblib
-                path = Path(self.PKL_PATH)
+                path = Path(model_path)
                 if not path.exists():
-                    self._load_error = (
-                        f"Model file not found: {self.PKL_PATH}. "
-                        "Please retrain and save the electricity model artifact."
-                    )
+                    self._load_error = f"Model file not found: {model_path}"
                     log.warning("⚡ %s", self._load_error)
-                    return False
-                self._artifact = joblib.load(path)
-                m = self._artifact.get("test_metrics", {})
+                    return None
+
+                artifact = joblib.load(path)
+                self._artifacts_by_path[model_path] = artifact
+                if model_path == self.PKL_PATH:
+                    self._artifact = artifact
+
+                m = artifact.get("test_metrics", {})
                 log.info(
                     "⚡ ElectricityModel loaded  type=%s  R²=%s  MAE=%s MW  "
                     "MAPE=%s%%  trained=%s",
-                    self._artifact.get("model_type", "unknown"),
+                    artifact.get("model_type", "unknown"),
                     m.get("R2", "N/A"),
                     m.get("MAE", "N/A"),
                     m.get("MAPE_%", "N/A"),
-                    str(self._artifact.get("trained_at", "unknown"))[:19],
+                    str(artifact.get("trained_at", "unknown"))[:19],
                 )
-                return True
+                return artifact
             except Exception as exc:
                 self._load_error = str(exc)
                 log.error("⚡ Failed to load electricity model: %s", exc)
-                return False
+                return None
+
+    def _resolve_model_path(self, location: str | None) -> str:
+        return resolve_regional_model_path(self.PKL_PATH, location)
+
+    def _load_quantile_pack(self, model_path: str) -> Optional[dict]:
+        pack_path = resolve_quantile_pack_path(model_path)
+        if pack_path in self._quantile_packs_by_path:
+            return self._quantile_packs_by_path[pack_path]
+
+        path = Path(pack_path)
+        if not path.exists():
+            return None
+
+        try:
+            import joblib
+
+            pack = joblib.load(path)
+            self._quantile_packs_by_path[pack_path] = pack
+            return pack
+        except Exception as exc:
+            log.warning("⚡ Failed to load quantile pack %s: %s", pack_path, exc)
+            return None
 
     def _build_row(self, **kwargs) -> pd.DataFrame:
         """Construct a single-row DataFrame with all required model features."""
@@ -107,6 +147,7 @@ class ElectricityModelService:
 
         month    = dt.month
         season   = kwargs.get("season") or _SEASON_FOR_MONTH.get(month, "Spring")
+        location = kwargs.get("location", "Tokyo")
 
         is_weekend = 1 if dow_num >= 5 else int(kwargs.get("is_weekend", 0))
         is_holiday = int(kwargs.get("is_holiday", 0))
@@ -139,13 +180,89 @@ class ElectricityModelService:
             "Forecast_WindSpeed(m/s)":     float(kwargs.get("forecast_wind",    _DEFAULTS["forecast_wind"])),
             "Forecast_Rainfall(mm)":       float(kwargs.get("forecast_rain",    _DEFAULTS["forecast_rain"])),
             "Forecast_CloudCover(0-10)":   float(kwargs.get("forecast_cloud",   _DEFAULTS["forecast_cloud"])),
+            "Forecast_Temp_Lag_1H": float(
+                kwargs.get("forecast_temp_lag_1h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
+            "Forecast_Temp_Lag_24H": float(
+                kwargs.get("forecast_temp_lag_24h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
+            "Forecast_Humidity_Lag_1H": float(
+                kwargs.get("forecast_humidity_lag_1h", kwargs.get("forecast_humidity", _DEFAULTS["forecast_humidity"]))
+            ),
             "Weather_Variability_Index":   float(kwargs.get("weather_var_idx",  _DEFAULTS["weather_var_idx"])),
             "Is_Holiday":        is_holiday,
             "Is_Weekend":        is_weekend,
+            "Is_School_Break": int(
+                kwargs.get("is_school_break", 1 if is_school_break(dt.date()) else 0)
+            ),
+            "Is_Major_Event": int(
+                kwargs.get("is_major_event", 1 if is_major_event(dt.date(), location) else 0)
+            ),
             "User_Amount":       int(kwargs.get("user_amount", _DEFAULTS["user_amount"])),
             "Season":            season,
         }
         return pd.DataFrame([row])
+
+    def _heuristic_fallback_estimate(self, **kwargs) -> tuple[float, float, float]:
+        """Deterministic emergency estimate when trained artifacts are unavailable."""
+
+        dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
+        dt = pd.to_datetime(dt_str)
+
+        base = float(kwargs.get("belnder_forecast", _DEFAULTS["belnder_forecast"]))
+        temp = float(kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+        humidity = float(kwargs.get("forecast_humidity", _DEFAULTS["forecast_humidity"]))
+        is_holiday = int(kwargs.get("is_holiday", 0))
+
+        dow_str = str(kwargs.get("day_of_week", dt.strftime("%A"))).strip().lower()
+        dow_num = _DOW_MAP.get(dow_str, dt.weekday())
+        is_weekend = 1 if dow_num >= 5 else int(kwargs.get("is_weekend", 0))
+
+        hour_float = dt.hour + (dt.minute / 60.0)
+        diurnal_component = 0.08 * np.sin(2 * np.pi * hour_float / 24)
+
+        # Light deterministic weather adjustments around reference conditions.
+        temp_component = 0.012 * (temp - 18.0)
+        humidity_component = 0.002 * ((humidity - 60.0) / 10.0)
+        weekend_component = -0.03 if is_weekend else 0.0
+        holiday_component = -0.05 if is_holiday else 0.0
+
+        multiplier = 1.0 + diurnal_component + temp_component + humidity_component + weekend_component + holiday_component
+        pred = max(100.0, base * multiplier)
+
+        band_pct = max(0.18, min(0.35, 0.20 + abs(temp_component) + abs(diurnal_component) / 2))
+        lower = max(0.0, pred * (1 - band_pct))
+        upper = pred * (1 + band_pct)
+        return float(pred), float(lower), float(upper)
+
+    def _build_degraded_response(self, reason: str, model_path: str, **kwargs) -> dict:
+        """Return a success response with explicit degraded-mode metadata."""
+
+        pred, lower, upper = self._heuristic_fallback_estimate(**kwargs)
+        region = normalize_region_slug(kwargs.get("location"))
+
+        return {
+            "success": True,
+            "predicted_load_mw": round(pred, 2),
+            "confidence_band": [round(lower, 2), round(upper, 2)],
+            "uncertainty_band": {
+                "p10": round(lower, 2),
+                "p50": round(pred, 2),
+                "p90": round(upper, 2),
+                "method": "heuristic_fallback_band",
+            },
+            "confidence_level": "Low",
+            "model_type": "heuristic_fallback",
+            "model_region": region,
+            "model_path": model_path,
+            "model_r2": 0.0,
+            "model_mape_pct": 0.0,
+            "model_mae_mw": 0.0,
+            "degraded_mode": True,
+            "degraded_reasons": [reason],
+            "fallback_policy": "deterministic_heuristic_load_estimate",
+            "error": None,
+        }
 
     # ── Public API ────────────────────────────────────────────────────────
 
@@ -154,22 +271,27 @@ class ElectricityModelService:
 
     def predict(self, **kwargs) -> dict:
         """Predict electricity load for one half-hour slot."""
-        if not self._load():
-            return {
-                "success": False,
-                "error":   self._load_error or "Model not loaded",
-                "predicted_load_mw": None,
-            }
+        model_path = self._resolve_model_path(kwargs.get("location"))
+        art = self._load_artifact_for_path(model_path)
+        if art is None:
+            return self._build_degraded_response(
+                reason="model_artifact_unavailable",
+                model_path=model_path,
+                **kwargs,
+            )
 
         try:
-            art  = self._artifact
             df   = self._build_row(**kwargs)
             feature_names = art.get("feature_names", [])
             missing_cols = [c for c in feature_names if c not in df.columns]
             if missing_cols:
                 msg = f"Missing feature columns for electricity model: {missing_cols}"
                 log.error("⚡ %s", msg)
-                return {"success": False, "error": msg, "predicted_load_mw": None}
+                return self._build_degraded_response(
+                    reason="missing_required_features",
+                    model_path=model_path,
+                    **kwargs,
+                )
 
             pred = float(art["pipeline"].predict(df[feature_names])[0])
 
@@ -178,6 +300,39 @@ class ElectricityModelService:
             band_pct = max(mape * 3, 0.08)
             lower = round(pred * (1 - band_pct), 1)
             upper = round(pred * (1 + band_pct), 1)
+
+            degraded_reasons = []
+
+            q_pack = self._load_quantile_pack(model_path)
+            if q_pack and isinstance(q_pack, dict):
+                q_pipes = q_pack.get("pipelines", {})
+                try:
+                    p10 = float(q_pipes["p10"].predict(df[feature_names])[0])
+                    p50 = float(q_pipes["p50"].predict(df[feature_names])[0])
+                    p90 = float(q_pipes["p90"].predict(df[feature_names])[0])
+                    p10, p50, p90 = sorted([p10, p50, p90])
+                    uncertainty_band = {
+                        "p10": round(p10, 2),
+                        "p50": round(p50, 2),
+                        "p90": round(p90, 2),
+                        "method": "quantile_regression",
+                    }
+                except Exception:
+                    degraded_reasons.append("quantile_pack_prediction_failed")
+                    uncertainty_band = {
+                        "p10": round(lower, 2),
+                        "p50": round(pred, 2),
+                        "p90": round(upper, 2),
+                        "method": "mape_band_fallback",
+                    }
+            else:
+                degraded_reasons.append("quantile_pack_unavailable")
+                uncertainty_band = {
+                    "p10": round(lower, 2),
+                    "p50": round(pred, 2),
+                    "p90": round(upper, 2),
+                    "method": "mape_band_fallback",
+                }
 
             r2 = m.get("R2", 0.0)
             if r2 >= 0.90:
@@ -191,17 +346,27 @@ class ElectricityModelService:
                 "success":            True,
                 "predicted_load_mw":  round(pred, 2),
                 "confidence_band":    [lower, upper],
+                "uncertainty_band":   uncertainty_band,
                 "confidence_level":   conf_level,
                 "model_type":         art.get("model_type", "unknown"),
+                "model_region":       art.get("region", normalize_region_slug(kwargs.get("location"))),
+                "model_path":         model_path,
                 "model_r2":           m.get("R2", 0.0),
                 "model_mape_pct":     m.get("MAPE_%", 0.0),
                 "model_mae_mw":       m.get("MAE", 0.0),
+                "degraded_mode":      bool(degraded_reasons),
+                "degraded_reasons":   degraded_reasons,
+                "fallback_policy":    "mape_band_only" if degraded_reasons else None,
                 "error":              None,
             }
 
         except Exception as exc:
             log.error("⚡ Prediction error: %s", exc, exc_info=True)
-            return {"success": False, "error": str(exc), "predicted_load_mw": None}
+            return self._build_degraded_response(
+                reason="runtime_prediction_exception",
+                model_path=model_path,
+                **kwargs,
+            )
 
     def predict_for_weather(
         self,
@@ -215,10 +380,12 @@ class ElectricityModelService:
         """High-level helper called from weather prediction routes."""
         now = datetime.now()
         results = []
+        slot_details = []
         for day_offset in range(days):
             for hour in [0, 6, 12, 18]:
                 dt = now.replace(hour=hour, minute=0, second=0, microsecond=0)
                 pred = self.predict(
+                    location=location,
                     datetime_str=dt.isoformat(),
                     season=season,
                     day_of_week=dt.strftime("%A"),
@@ -229,18 +396,38 @@ class ElectricityModelService:
                 )
                 if pred["success"]:
                     results.append(pred["predicted_load_mw"])
+                    slot_details.append(pred)
 
         if not results:
-            return {"success": False, "error": "No predictions generated"}
+            return {
+                "success": False,
+                "error": "No predictions generated",
+                "degraded_mode": True,
+                "degraded_reasons": ["no_prediction_slots_succeeded"],
+            }
 
         avg = round(float(np.mean(results)), 2)
         peak = round(float(np.max(results)), 2)
         low  = round(float(np.min(results)), 2)
 
         art = self._artifact
-        m = art.get("test_metrics", {})
-        r2 = m.get("R2", 0.0)
+        m = art.get("test_metrics", {}) if art else {}
+        r2 = m.get("R2", 0.0) if m else 0.0
         conf_level = "High" if r2 >= 0.90 else "Medium"
+
+        degraded_mode = any(item.get("degraded_mode") for item in slot_details)
+        degraded_reasons = sorted(
+            {
+                reason
+                for item in slot_details
+                for reason in (item.get("degraded_reasons") or [])
+            }
+        )
+
+        exemplar = slot_details[0] if slot_details else {}
+        model_type = art.get("model_type", "unknown") if art else exemplar.get("model_type", "heuristic_fallback")
+        if degraded_mode and not art:
+            conf_level = "Low"
 
         return {
             "success":            True,
@@ -252,7 +439,7 @@ class ElectricityModelService:
             "predicted_low_mw":   low,
             "confidence_level":   conf_level,
             "prediction": (
-                f"Based on the trained {art.get('model_type', 'ML')} model "
+                f"Based on the trained {(art or {}).get('model_type', 'ML')} model "
                 f"(R²={m.get('R2', 0):.3f}, "
                 f"MAPE={m.get('MAPE_%', 0):.2f}%), the predicted electricity load for "
                 f"{location} over the next {days} days averages {avg:.1f} MW "
@@ -260,14 +447,16 @@ class ElectricityModelService:
                 f"The model was trained on 365 days of Tokyo Hydropower data and captures "
                 f"seasonal, weather, and demand patterns without accessing the original CSV."
             ),
+            "degraded_mode":      degraded_mode,
+            "degraded_reasons":   degraded_reasons,
             "model_info": {
-                "model_type":   art.get("model_type", "unknown"),
+                "model_type":   model_type,
                 "r2_score":     m.get("R2", 0.0),
                 "mape_pct":     m.get("MAPE_%", 0.0),
                 "mae_mw":       m.get("MAE", 0.0),
-                "trained_at":   str(art.get("trained_at", "unknown"))[:19],
+                "trained_at":   str((art or {}).get("trained_at", "unknown"))[:19],
                 # Use .get() with fallback so missing 'version' never raises KeyError
-                "version":      art.get("version", "1.0"),
+                "version":      (art or {}).get("version", "1.0"),
             },
             "error": None,
         }

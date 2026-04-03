@@ -15,7 +15,8 @@ class User(db.Model):
 
     def set_password(self, password):
         """Hash and set the password"""
-        self.password_hash = generate_password_hash(password)
+        # Use PBKDF2 hash format to stay within legacy VARCHAR(128) DB schemas.
+        self.password_hash = generate_password_hash(password, method='pbkdf2:sha256')
 
     def check_password(self, password):
         """Check if the provided password matches the hash"""
@@ -110,4 +111,37 @@ class LoadForecast(db.Model):
             'method': self.method,
             'predicted_load_mw': self.predicted_load_mw,
             'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ForecastHealthSnapshot(db.Model):
+    """Stores point-in-time business forecast quality metrics."""
+
+    __tablename__ = 'forecast_health_snapshot'
+
+    id = db.Column(db.Integer, primary_key=True)
+    region = db.Column(db.String(100), nullable=False, index=True)
+    sample_count = db.Column(db.Integer, nullable=False, default=0)
+    high_load_threshold_mw = db.Column(db.Float, nullable=True)
+    peak_error_pct = db.Column(db.Float, nullable=True)
+    bias_mw = db.Column(db.Float, nullable=True)
+    bias_pct = db.Column(db.Float, nullable=True)
+    high_load_miss_rate_pct = db.Column(db.Float, nullable=True)
+    mape_pct = db.Column(db.Float, nullable=True)
+    rmse_mw = db.Column(db.Float, nullable=True)
+    captured_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'region': self.region,
+            'sample_count': self.sample_count,
+            'high_load_threshold_mw': self.high_load_threshold_mw,
+            'peak_error_pct': self.peak_error_pct,
+            'bias_mw': self.bias_mw,
+            'bias_pct': self.bias_pct,
+            'high_load_miss_rate_pct': self.high_load_miss_rate_pct,
+            'mape_pct': self.mape_pct,
+            'rmse_mw': self.rmse_mw,
+            'captured_at': self.captured_at.isoformat() if self.captured_at else None,
         }

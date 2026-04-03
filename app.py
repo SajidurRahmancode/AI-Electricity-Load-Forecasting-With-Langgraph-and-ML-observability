@@ -1,11 +1,12 @@
 import os
 import logging
 import atexit
+import secrets
+import uuid
 from datetime import timedelta
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
-from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
 
 # Import application components
@@ -13,6 +14,7 @@ from backend.models import db
 from backend.routes import api
 from backend.auth import auth_bp
 from backend.websocket_service import websocket_service
+from backend.extensions import csrf
 
 # Global flags for database readiness and last initialization error
 IS_DB_READY = False
@@ -55,18 +57,38 @@ def create_app():
         "pool_pre_ping": True,
         "pool_recycle": 280
     }
-    # Strip secret keys as well to prevent newline issues
-    app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'your-secret-key-here').strip()
+
+    # Security posture: static fallback secrets are not allowed.
+    # In local development we generate ephemeral secrets if env vars are absent.
+    app_env = os.getenv('APP_ENV', os.getenv('FLASK_ENV', 'development')).strip().lower()
+    is_production = app_env in {'production', 'staging'}
+
+    def resolve_secret(env_name: str, display_name: str) -> str:
+        value = (os.getenv(env_name) or '').strip()
+        if value:
+            return value
+        if is_production:
+            raise RuntimeError(f"Missing required secret: {env_name} ({display_name})")
+        generated = secrets.token_urlsafe(48)
+        logger.warning("⚠️ %s is not set; generated ephemeral %s for this process.", env_name, display_name)
+        return generated
+
+    app.config['APP_ENV'] = app_env
+    app.config['SECRET_KEY'] = resolve_secret('FLASK_SECRET_KEY', 'Flask session secret')
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
-    app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY', 'jwt-secret-string-change-this-in-production').strip()
+    app.config['JWT_SECRET_KEY'] = resolve_secret('JWT_SECRET_KEY', 'JWT signing secret')
     app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(days=7)
-    app.config['WTF_CSRF_SECRET_KEY'] = os.getenv('CSRF_SECRET_KEY', 'csrf-secret-change-in-production').strip()
+    app.config['WTF_CSRF_SECRET_KEY'] = resolve_secret('CSRF_SECRET_KEY', 'CSRF secret')
     app.config['WTF_CSRF_TIME_LIMIT'] = None
 
     # Initialize extensions
     jwt = JWTManager(app)
-    csrf = CSRFProtect(app)
-    csrf.exempt(api)
+    csrf.init_app(app)
+    if os.getenv('API_CSRF_GLOBAL_EXEMPT', 'false').strip().lower() == 'true':
+        logger.warning('⚠️ API_CSRF_GLOBAL_EXEMPT=true; all /api routes are CSRF-exempt (development-only mode).')
+        csrf.exempt(api)
+    else:
+        logger.info('🛡️ Global API CSRF exemption is disabled; use targeted @csrf.exempt only where required.')
     db.init_app(app)
     
     # Lazy initialize WebSocket to prevent port binding hangs
@@ -121,13 +143,15 @@ def create_app():
         from werkzeug.exceptions import HTTPException
         if isinstance(e, HTTPException):
             return e
+
+        trace_id = uuid.uuid4().hex
         # Log the internal error with traceback
-        logger.error("🔥 GLOBAL 500 ERROR: %s", str(e), exc_info=True)
+        logger.error("🔥 GLOBAL 500 ERROR trace_id=%s: %s", trace_id, str(e), exc_info=True)
         return jsonify({
             "error": "Internal Server Error",
-            "message": str(e),
+            "message": "An unexpected server error occurred.",
+            "trace_id": trace_id,
             "db_ready": IS_DB_READY,
-            "db_init_error": DB_INIT_ERROR
         }), 500
 
     @app.before_request
@@ -142,7 +166,6 @@ def create_app():
                 "error": "Service Temporarily Unavailable",
                 "message": "The system is currently initializing the database. Please try again in a few seconds.",
                 "db_ready": IS_DB_READY,
-                "db_init_error": DB_INIT_ERROR
             }), 503
 
     @app.route('/health')
@@ -152,7 +175,7 @@ def create_app():
         return jsonify({
             "status": "ok" if IS_DB_READY else "degraded",
             "db_ready": IS_DB_READY,
-            "db_init_error": DB_INIT_ERROR
+            "db_error_present": bool(DB_INIT_ERROR)
         }), status_code
 
     return app, socketio
@@ -298,6 +321,90 @@ def start_jma_scheduler():
         return None
 
 
+def _run_drift_retrain_check_job():
+    """APScheduler job: evaluate drift and trigger retraining when policy is breached."""
+    with app.app_context():
+        try:
+            from backend.ml_observability import observability
+            decision = observability.evaluate_retrain_need(region="all")
+
+            if not decision.get("trigger_retrain"):
+                logger.info("📉 Drift retrain check: no trigger")
+                return
+
+            from train_electricity_model import run_retrain_from_policy
+
+            csv_path = os.getenv("RETRAIN_CSV_PATH", "data/Generated_electricity_load_japan_past365days.csv")
+            real_data_path = os.getenv("RETRAIN_REAL_DATA_PATH") or None
+            model_type = os.getenv("RETRAIN_MODEL_TYPE", "GradientBoosting")
+
+            for region_key in decision.get("regions_triggered", []):
+                region_name = region_key.title()
+                try:
+                    artifact = run_retrain_from_policy(
+                        region=region_name,
+                        real_data_path=real_data_path,
+                        csv_path=csv_path,
+                        model_type=model_type,
+                    )
+                    observability.register_retrain_result(
+                        region=region_key,
+                        success=True,
+                        details={
+                            "model_type": artifact.get("model_type"),
+                            "trained_at": artifact.get("trained_at"),
+                            "test_metrics": artifact.get("test_metrics"),
+                        },
+                    )
+                    logger.info("✅ Drift-triggered retrain succeeded for region=%s", region_key)
+                except Exception as retrain_exc:
+                    observability.register_retrain_result(
+                        region=region_key,
+                        success=False,
+                        details={"error": str(retrain_exc)},
+                    )
+                    logger.error(
+                        "❌ Drift-triggered retrain failed for region=%s: %s",
+                        region_key,
+                        retrain_exc,
+                    )
+        except Exception as exc:
+            logger.warning("⚠️ Drift retrain job failed: %s", exc)
+
+
+def start_retrain_scheduler():
+    """Start APScheduler for periodic drift checks and optional policy retraining."""
+    try:
+        from apscheduler.schedulers.background import BackgroundScheduler
+        interval = int(os.getenv("RETRAIN_CHECK_INTERVAL_MINUTES", "60"))
+
+        scheduler = BackgroundScheduler(daemon=True)
+        scheduler.add_job(
+            _run_drift_retrain_check_job,
+            trigger="interval",
+            minutes=interval,
+            id="drift_retrain_policy",
+            replace_existing=True,
+            max_instances=1,
+        )
+        scheduler.start()
+        atexit.register(lambda: scheduler.shutdown(wait=False))
+        logger.info(
+            "✅ Drift retrain scheduler started — interval: every %d minutes",
+            interval,
+        )
+        return scheduler
+    except ImportError:
+        logger.warning(
+            "⚠️ APScheduler not installed — drift retraining checks disabled. "
+            "Install with: pip install apscheduler"
+        )
+        return None
+    except Exception as exc:
+        logger.warning("⚠️ Failed to start drift retrain scheduler: %s", exc)
+        return None
+
+
 # Start the scheduler (after DB is ready)
 if IS_DB_READY:
     # Optional: run one scrape immediately on boot
@@ -306,6 +413,11 @@ if IS_DB_READY:
         _run_jma_scrape_job()
 
     _scheduler = start_jma_scheduler()
+
+    if os.getenv("ENABLE_DRIFT_RETRAIN_AUTOMATION", "true").lower() == "true":
+        _retrain_scheduler = start_retrain_scheduler()
+    else:
+        logger.info("⏭️ ENABLE_DRIFT_RETRAIN_AUTOMATION=false; skipping drift retrain scheduler.")
 else:
     logger.warning("⚠️ Skipping JMA scheduler start — DB not ready.")
 

@@ -1,13 +1,13 @@
 # 📖 Documentation & Research Index
 
-This directory contains deep-dive documentation, research papers, and technical methodologies used in the **Advanced Flask Weather Prediction App**.
+This directory contains deep-dive documentation, research papers, and technical methodologies used in the **AI-Powered Electricity Load Forecasting App**.
 
 ## 📑 Core Documentation
 - **[AI_METHODOLOGY.docx](AI_METHODOLOGY.docx)**: The primary technical document covering:
     - **LangGraph Multi-Agent Architecture**: Detailed breakdown of the 5-agent pipeline (Collector, Analyzer, Meteorologist, Assessor, Generator).
-    - **RAG Implementation**: How historical Japan weather patterns are embedded and retrieved using ChromaDB.
-    - **ML Model Selection**: Justification for Random Forest (Electricity Load) and Gradient Boosting (Weather Fallbacks).
-    - **Scalability**: How the system scales from 3 to 14 day structured forecasts.
+    - **RAG Implementation**: How historical Japan weather-to-load patterns are embedded and retrieved using ChromaDB.
+    - **ML Model Selection**: Justification for Random Forest electricity load forecasting and legacy fallback strategies.
+    - **Scalability**: How the system scales from 3 to 14 day structured forecast outputs.
 
 ## 📊 Related Context (Root)
 - **[PROJECT_PROPOSAL.docx](../PROJECT_PROPOSAL.docx)**: Problem statement and initial project vision.

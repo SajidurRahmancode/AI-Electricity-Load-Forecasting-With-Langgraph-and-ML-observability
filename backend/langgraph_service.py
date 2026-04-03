@@ -289,6 +289,16 @@ class LangGraphWeatherService:
                         if patterns and self.lm_studio_service and self.lm_studio_service.available:
                             self._broadcast_agent_status('pattern_analysis', 'running', 0.7, 
                                                        "Analyzing patterns with Qwen3 CoT reasoning...")
+
+                            current_month = datetime.now().month
+                            if current_month in [12, 1, 2]:
+                                season = "Winter"
+                            elif current_month in [3, 4, 5]:
+                                season = "Spring"
+                            elif current_month in [6, 7, 8]:
+                                season = "Summer"
+                            else:
+                                season = "Autumn"
                             
                             # Build CoT prompt for pattern analysis
                             pattern_texts = "\n".join([f"Pattern {i+1}: {p['content'][:200]}..." 

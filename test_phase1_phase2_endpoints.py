@@ -149,7 +149,7 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
                 "predicted_low_mw": 800.0,
                 "confidence_level": "High",
                 "prediction": "stub forecast",
-                "model_info": {},
+                "model_info": {"model_type": "RandomForest"},
             }
 
     monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: _DummyElectricityModel())
@@ -164,7 +164,107 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
     data = resp.get_json()
     assert isinstance(data, dict)
     assert data.get("success") is True
-    assert data.get("method") == "electricity_model_pkl"
+    assert data.get("method") == "electricity_model_rf_primary"
     assert data.get("predicted_avg_mw") == 1000.0
     assert data.get("predicted_peak_mw") == 1200.0
     assert data.get("predicted_low_mw") == 800.0
+
+
+def test_weather_predict_electricity_gb_endpoint(client, monkeypatch):
+    """POST /api/weather/predict-electricity-gb uses legacy GB method tag."""
+
+    class _DummyGBModel:
+        def is_available(self) -> bool:
+            return True
+
+        def predict_for_weather(self, **kwargs):
+            return {
+                "success": True,
+                "method": "electricity_model_pkl",
+                "location": kwargs.get("location", "Tokyo"),
+                "prediction_days": kwargs.get("days", 1),
+                "predicted_avg_mw": 900.0,
+                "predicted_peak_mw": 950.0,
+                "predicted_low_mw": 850.0,
+                "confidence_level": "Medium",
+                "prediction": "stub GB forecast",
+                "model_info": {"model_type": "GradientBoosting"},
+            }
+
+    monkeypatch.setattr(routes_module, "_get_gb_electricity_model", lambda: _DummyGBModel())
+
+    payload = {
+        "location": "Tokyo",
+        "horizon_hours": 48,
+    }
+    resp = client.post(
+        "/api/weather/predict-electricity-gb",
+        data=json.dumps(payload),
+        content_type="application/json",
+    )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data.get("success") is True
+    assert data.get("method") == "electricity_model_gb_legacy"
+    assert data.get("prediction_days") == 2
+
+
+def test_weather_rag_stats_endpoint(client, monkeypatch):
+    """GET /api/weather/rag-stats returns structured service stats."""
+
+    class _DummyRagService:
+        def is_available(self) -> bool:
+            return True
+
+        def get_stats(self):
+            return {
+                "service": "WeatherRAGService",
+                "available": True,
+                "vector_store_documents": 42,
+            }
+
+    class _DummyWeatherService:
+        def __init__(self):
+            self.rag_service = _DummyRagService()
+
+    monkeypatch.setattr(routes_module, "get_weather_service", lambda: _DummyWeatherService())
+
+    resp = client.get("/api/weather/rag-stats")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data.get("success") is True
+    assert data.get("rag_available") is True
+    assert data.get("stats", {}).get("service") == "WeatherRAGService"
+    assert data.get("stats", {}).get("vector_store_documents") == 42
+
+
+def test_weather_predict_hybrid_endpoint(client, monkeypatch):
+    """POST /api/weather/predict-hybrid returns hybrid prediction payload."""
+
+    class _DummyWeatherService:
+        def predict_weather_hybrid(self, location, timeframe, prefer_local):
+            return {
+                "success": True,
+                "method": "hybrid_stub",
+                "location": location,
+                "prediction_days": timeframe,
+                "prefer_local": bool(prefer_local),
+                "prediction": "stub hybrid forecast",
+            }
+
+    monkeypatch.setattr(routes_module, "get_weather_service", lambda: _DummyWeatherService())
+
+    payload = {"location": "Tokyo", "timeframe": 3, "prefer_local": True}
+    resp = client.post(
+        "/api/weather/predict-hybrid",
+        data=json.dumps(payload),
+        content_type="application/json",
+    )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data.get("success") is True
+    assert data.get("method") == "hybrid_stub"
+    assert data.get("location") == "Tokyo"
+    assert data.get("prediction_days") == 3

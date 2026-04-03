@@ -896,7 +896,7 @@ that would inform an AI prediction."""
         try:
             logger.info(f"🏠 Starting local LLM prediction for {location}, {prediction_days} days...")
             
-            if not self.lm_studio or not self.lm_studio.available:
+            if not self.lm_studio_service or not self.lm_studio_service.available:
                 logger.warning("⚠️ LM Studio not available - using statistical fallback")
                 result = self.generate_statistical_prediction(location, prediction_days)
                 if result and result.get('success'):
@@ -918,7 +918,7 @@ that would inform an AI prediction."""
                 return result
             
             # Generate prediction using LM Studio
-            prediction = self.lm_studio.generate_weather_prediction(prompt_result)
+            prediction = self.lm_studio_service.generate_weather_prediction(prompt_result)
             
             if prediction:
                 logger.info("✅ Local LLM prediction generated successfully")
@@ -927,7 +927,7 @@ that would inform an AI prediction."""
                     "location": location,
                     "prediction_days": prediction_days,
                     "generated_at": datetime.now().isoformat(),
-                    "model_used": f"Local LLM ({self.lm_studio.model_info.get('id', 'LM Studio')})",
+                    "model_used": f"Local LLM ({self.lm_studio_service.model_info.get('id', 'LM Studio')})",
                     "method": "local_llm",
                     "source": "local",
                     "enhancement": "Local AI processing - unlimited usage",
@@ -961,7 +961,7 @@ that would inform an AI prediction."""
                 logger.warning("⚠️ RAG service not available - falling back to local LLM")
                 return self.predict_weather_with_local_llm(location, timeframe)
             
-            if not self.lm_studio or not self.lm_studio.available:
+            if not self.lm_studio_service or not self.lm_studio_service.available:
                 logger.warning("⚠️ LM Studio not available - falling back to Gemini RAG")
                 return self.predict_weather_with_rag(location, timeframe)
             
@@ -989,7 +989,7 @@ that would inform an AI prediction."""
                     )
                     
                     # Generate prediction using local LLM with RAG context
-                    prediction = self.lm_studio.generate_weather_prediction(rag_enhanced_prompt)
+                    prediction = self.lm_studio_service.generate_weather_prediction(rag_enhanced_prompt)
                     
                     if prediction:
                         # Add pattern analysis
@@ -1018,7 +1018,7 @@ that would inform an AI prediction."""
                             "location": location,
                             "timeframe": timeframe,
                             "generated_at": datetime.now().isoformat(),
-                            "model_used": f"RAG + Local LLM ({self.lm_studio.model_info.get('id', 'LM Studio')})",
+                            "model_used": f"RAG + Local LLM ({self.lm_studio_service.model_info.get('id', 'LM Studio')})",
                             "method": "rag_local_llm",
                             "source": "local_rag",
                             "enhancement": "RAG + Local AI - best of both worlds",
@@ -1047,12 +1047,12 @@ that would inform an AI prediction."""
             logger.info(f"🔄 Starting hybrid prediction for {location} (prefer_local={prefer_local})")
             
             # Option 1: RAG + Local LLM (best option)
-            if prefer_local and self.lm_studio and self.lm_studio.available and self.rag_service:
+            if prefer_local and self.lm_studio_service and self.lm_studio_service.available and self.rag_service:
                 logger.info("🧠 Using RAG + Local LLM (optimal)")
                 return self.predict_weather_with_rag_local_llm(location, prediction_days)
             
             # Option 2: Local LLM only
-            if prefer_local and self.lm_studio and self.lm_studio.available:
+            if prefer_local and self.lm_studio_service and self.lm_studio_service.available:
                 logger.info("🏠 Using Local LLM only")
                 return self.predict_weather_with_local_llm(location, prediction_days)
             
@@ -1060,7 +1060,10 @@ that would inform an AI prediction."""
             if self.rag_service:
                 logger.info("☁️ Using RAG + Gemini (cloud)")
                 try:
-                    return self.predict_weather_with_rag(location, prediction_days)
+                    rag_result = self.predict_weather_with_rag(location, prediction_days)
+                    if rag_result and rag_result.get('success'):
+                        return rag_result
+                    logger.warning("⚠️ RAG + Gemini returned non-success payload, continuing fallback chain")
                 except Exception as e:
                     if "quota" in str(e).lower() or "429" in str(e):
                         logger.warning("⚠️ Gemini quota exceeded")
@@ -1071,7 +1074,10 @@ that would inform an AI prediction."""
             if hasattr(self, 'llm') and self.llm:
                 logger.info("🤖 Using standard Gemini")
                 try:
-                    return self.predict_weather(location, prediction_days)
+                    gemini_result = self.predict_weather(location, prediction_days)
+                    if gemini_result and gemini_result.get('success'):
+                        return gemini_result
+                    logger.warning("⚠️ Standard Gemini returned non-success payload, continuing fallback chain")
                 except Exception as e:
                     if "quota" in str(e).lower() or "429" in str(e):
                         logger.warning("⚠️ Gemini quota exceeded")
@@ -1239,9 +1245,9 @@ Use the historical patterns to inform your predictions while accounting for seas
             logger.error(f"❌ LangChain + RAG prediction error: {str(e)}")
             # Intelligent fallback chain
             try:
-                if self.rag_service and self.lm_studio:
+                if self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio:
+                elif self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_local_llm(location, prediction_days)
                 else:
                     result = self.generate_statistical_prediction(location, prediction_days)
@@ -1311,9 +1317,9 @@ Use the historical patterns to inform your predictions while accounting for seas
             try:
                 if self.langchain_rag_service and self.langchain_rag_service.available:
                     return self.predict_weather_langchain_rag(location, prediction_days)
-                elif self.rag_service and self.lm_studio:
+                elif self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio:
+                elif self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_local_llm(location, prediction_days)
                 else:
                     result = self.generate_statistical_prediction(location, prediction_days)
@@ -1333,10 +1339,10 @@ Use the historical patterns to inform your predictions while accounting for seas
     def get_lm_studio_status(self):
         """Get detailed status of LM Studio service"""
         try:
-            if not self.lm_studio:
+            if not self.lm_studio_service:
                 return {"status": "❌ Not initialized", "available": False}
             
-            return self.lm_studio.test_connection()
+            return self.lm_studio_service.test_connection()
             
         except Exception as e:
             return {"status": f"❌ Error: {str(e)}", "available": False}

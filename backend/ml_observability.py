@@ -31,6 +31,7 @@ import time
 import hashlib
 import logging
 import threading
+import math
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from functools import wraps
@@ -40,6 +41,19 @@ logger = logging.getLogger(__name__)
 
 LOG_DIR  = "logs"
 LOG_FILE = os.path.join(LOG_DIR, "ml_predictions.jsonl")
+
+
+def _to_float(value: Any) -> Optional[float]:
+    """Best-effort numeric coercion for observability payloads."""
+    try:
+        if value is None:
+            return None
+        num = float(value)
+        if math.isnan(num) or math.isinf(num):
+            return None
+        return num
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +163,21 @@ class MLObservabilityService:
         # Rolling metrics window
         self._window: List[Dict] = []
 
+        # Drift and retraining policy state
+        self._drift_windows_by_region: Dict[str, List[Dict]] = {}
+        self._reference_profiles_by_region: Dict[str, Dict] = {}
+        self._drift_state_by_region: Dict[str, Dict] = {}
+        self._retrain_events: List[Dict] = []
+
+        self._drift_window_size = int(os.getenv("DRIFT_WINDOW_SIZE", "500"))
+        self._drift_reference_min = int(os.getenv("DRIFT_REFERENCE_MIN", "120"))
+        self._feature_drift_threshold = float(os.getenv("FEATURE_DRIFT_THRESHOLD", "0.35"))
+        self._prediction_drift_threshold = float(os.getenv("PREDICTION_DRIFT_THRESHOLD", "0.30"))
+        self._error_drift_threshold = float(os.getenv("ERROR_DRIFT_THRESHOLD", "0.40"))
+        self._required_consecutive_breaches = int(os.getenv("RETRAIN_CONSECUTIVE_BREACHES", "2"))
+        self._retrain_cooldown_seconds = int(os.getenv("RETRAIN_COOLDOWN_SECONDS", "21600"))
+        self._last_retrain_check: Optional[Dict] = None
+
         # Ensure log directory exists
         os.makedirs(LOG_DIR, exist_ok=True)
 
@@ -237,6 +266,460 @@ class MLObservabilityService:
         return trace
 
     # ------------------------------------------------------------------
+    def record_load_prediction(
+        self,
+        region: str,
+        predicted_load_mw: float,
+        features: Optional[Dict[str, Any]] = None,
+        actual_load_mw: Optional[float] = None,
+        degraded_mode: bool = False,
+        method: str = "unknown",
+    ) -> None:
+        """Record a load prediction for drift monitoring and retrain policy."""
+
+        region_key = (region or "default").strip().lower()
+        predicted = _to_float(predicted_load_mw)
+        if predicted is None:
+            return
+
+        feature_payload = {}
+        for key, value in (features or {}).items():
+            num = _to_float(value)
+            if num is not None:
+                feature_payload[str(key)] = num
+
+        actual = _to_float(actual_load_mw)
+        error_pct = None
+        if actual is not None and actual > 0:
+            error_pct = abs(actual - predicted) / actual
+
+        entry = {
+            "ts": datetime.now().isoformat(),
+            "predicted_load_mw": predicted,
+            "actual_load_mw": actual,
+            "error_pct": error_pct,
+            "features": feature_payload,
+            "degraded_mode": bool(degraded_mode),
+            "method": method,
+        }
+
+        with self._lock:
+            window = self._drift_windows_by_region.setdefault(region_key, [])
+            window.append(entry)
+            if len(window) > self._drift_window_size:
+                self._drift_windows_by_region[region_key] = window[-self._drift_window_size:]
+                window = self._drift_windows_by_region[region_key]
+
+            if region_key not in self._reference_profiles_by_region and len(window) >= self._drift_reference_min:
+                self._reference_profiles_by_region[region_key] = self._build_reference_profile(
+                    window[: self._drift_reference_min]
+                )
+                logger.info("Drift reference profile initialized for region=%s", region_key)
+
+    # ------------------------------------------------------------------
+    def record_actual_load_observation(
+        self,
+        region: str,
+        actual_load_mw: float,
+        predicted_load_mw: Optional[float] = None,
+        method: str = "actual_submission",
+        features: Optional[Dict[str, Any]] = None,
+        degraded_mode: bool = False,
+    ) -> Dict[str, Any]:
+        """Attach an actual load value to a prediction trace for KPI tracking.
+
+        If ``predicted_load_mw`` is omitted, the latest region prediction that
+        does not yet have an actual value is updated in-place.
+        """
+
+        region_key = (region or "default").strip().lower()
+        actual = _to_float(actual_load_mw)
+        if actual is None or actual <= 0:
+            return {
+                "success": False,
+                "error": "actual_load_mw must be a positive numeric value",
+                "region": region_key,
+            }
+
+        predicted = _to_float(predicted_load_mw)
+        matched_existing = False
+
+        with self._lock:
+            window = self._drift_windows_by_region.setdefault(region_key, [])
+
+            if predicted is None:
+                for entry in reversed(window):
+                    entry_pred = _to_float(entry.get("predicted_load_mw"))
+                    entry_actual = _to_float(entry.get("actual_load_mw"))
+                    if entry_pred is None or entry_actual is not None:
+                        continue
+                    predicted = entry_pred
+                    entry["actual_load_mw"] = actual
+                    entry["error_pct"] = abs(actual - predicted) / actual
+                    entry["actual_recorded_at"] = datetime.now().isoformat()
+                    entry["actual_source_method"] = method
+                    matched_existing = True
+                    break
+
+        if predicted is None:
+            return {
+                "success": False,
+                "error": "No unmatched prediction found for region; provide predicted_load_mw explicitly",
+                "region": region_key,
+            }
+
+        if not matched_existing:
+            self.record_load_prediction(
+                region=region_key,
+                predicted_load_mw=predicted,
+                actual_load_mw=actual,
+                features=features,
+                degraded_mode=degraded_mode,
+                method=method,
+            )
+
+        return {
+            "success": True,
+            "region": region_key,
+            "predicted_load_mw": predicted,
+            "actual_load_mw": actual,
+            "error_pct": round(abs(actual - predicted) / actual, 6),
+            "matched_existing_prediction": matched_existing,
+            "recorded_at": datetime.now().isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    def compute_forecast_health_metrics(
+        self,
+        region: str = "all",
+        window_size: int = 200,
+        high_load_quantile: float = 0.90,
+    ) -> Dict[str, Any]:
+        """Compute business-facing quality KPIs from recent matched pairs."""
+
+        region_key = (region or "all").strip().lower()
+        window_size = max(int(window_size or 1), 1)
+        high_load_quantile = min(max(float(high_load_quantile), 0.5), 0.99)
+
+        with self._lock:
+            if region_key == "all":
+                rows = []
+                for values in self._drift_windows_by_region.values():
+                    rows.extend(values)
+            else:
+                rows = list(self._drift_windows_by_region.get(region_key, []))
+
+        valid_rows = []
+        for row in rows:
+            predicted = _to_float(row.get("predicted_load_mw"))
+            actual = _to_float(row.get("actual_load_mw"))
+            if predicted is None or actual is None or actual <= 0:
+                continue
+            valid_rows.append(
+                {
+                    "predicted": predicted,
+                    "actual": actual,
+                    "degraded_mode": bool(row.get("degraded_mode")),
+                }
+            )
+
+        if not valid_rows:
+            return {
+                "available": False,
+                "region": region_key,
+                "sample_count": 0,
+                "message": "No matched predicted/actual records available yet",
+                "generated_at": datetime.now().isoformat(),
+            }
+
+        recent = valid_rows[-window_size:]
+        sample_count = len(recent)
+
+        errors_mw = [row["predicted"] - row["actual"] for row in recent]
+        abs_errors_mw = [abs(v) for v in errors_mw]
+        ape_pct = [(abs(row["predicted"] - row["actual"]) / row["actual"]) * 100.0 for row in recent]
+
+        sorted_actuals = sorted(row["actual"] for row in recent)
+        q_index = int((len(sorted_actuals) - 1) * high_load_quantile)
+        high_load_threshold = sorted_actuals[q_index]
+        high_load_rows = [row for row in recent if row["actual"] >= high_load_threshold]
+
+        peak_error_pct = 0.0
+        high_load_miss_rate_pct = 0.0
+        if high_load_rows:
+            peak_error_pct = sum(
+                (abs(row["predicted"] - row["actual"]) / row["actual"]) * 100.0
+                for row in high_load_rows
+            ) / len(high_load_rows)
+
+            # A miss means demand crossed the high-load threshold but prediction did not.
+            misses = sum(1 for row in high_load_rows if row["predicted"] < high_load_threshold)
+            high_load_miss_rate_pct = (misses / len(high_load_rows)) * 100.0
+
+        bias_mw = sum(errors_mw) / sample_count
+        bias_pct = (sum((row["predicted"] - row["actual"]) / row["actual"] for row in recent) / sample_count) * 100.0
+        mape_pct = sum(ape_pct) / sample_count
+        rmse_mw = math.sqrt(sum(err * err for err in errors_mw) / sample_count)
+        degraded_share_pct = (sum(1 for row in recent if row["degraded_mode"]) / sample_count) * 100.0
+
+        return {
+            "available": True,
+            "region": region_key,
+            "sample_count": sample_count,
+            "window_size": window_size,
+            "high_load_quantile": high_load_quantile,
+            "high_load_threshold_mw": round(high_load_threshold, 3),
+            "peak_error_pct": round(peak_error_pct, 3),
+            "bias_mw": round(bias_mw, 3),
+            "bias_pct": round(bias_pct, 3),
+            "high_load_miss_rate_pct": round(high_load_miss_rate_pct, 3),
+            "mape_pct": round(mape_pct, 3),
+            "mae_mw": round(sum(abs_errors_mw) / sample_count, 3),
+            "rmse_mw": round(rmse_mw, 3),
+            "under_forecast_rate_pct": round((sum(1 for v in errors_mw if v < 0) / sample_count) * 100.0, 3),
+            "over_forecast_rate_pct": round((sum(1 for v in errors_mw if v > 0) / sample_count) * 100.0, 3),
+            "degraded_share_pct": round(degraded_share_pct, 3),
+            "generated_at": datetime.now().isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    def _build_reference_profile(self, entries: List[Dict]) -> Dict:
+        """Build baseline profile from a stable historical slice."""
+
+        pred_values = [e["predicted_load_mw"] for e in entries if _to_float(e.get("predicted_load_mw")) is not None]
+        error_values = [e["error_pct"] for e in entries if _to_float(e.get("error_pct")) is not None]
+
+        feature_by_key: Dict[str, List[float]] = {}
+        for row in entries:
+            for key, value in (row.get("features") or {}).items():
+                if _to_float(value) is None:
+                    continue
+                feature_by_key.setdefault(key, []).append(float(value))
+
+        feature_profile = {}
+        for key, values in feature_by_key.items():
+            if not values:
+                continue
+            mean_val = float(sum(values) / len(values))
+            variance = sum((x - mean_val) ** 2 for x in values) / max(len(values), 1)
+            std_val = math.sqrt(max(variance, 0.0))
+            feature_profile[key] = {
+                "mean": mean_val,
+                "std": std_val,
+            }
+
+        pred_mean = float(sum(pred_values) / len(pred_values)) if pred_values else 0.0
+        pred_var = sum((x - pred_mean) ** 2 for x in pred_values) / max(len(pred_values), 1) if pred_values else 0.0
+        pred_std = math.sqrt(max(pred_var, 0.0))
+
+        err_mean = float(sum(error_values) / len(error_values)) if error_values else None
+        err_std = None
+        if error_values:
+            err_var = sum((x - err_mean) ** 2 for x in error_values) / max(len(error_values), 1)
+            err_std = math.sqrt(max(err_var, 0.0))
+
+        return {
+            "created_at": datetime.now().isoformat(),
+            "sample_size": len(entries),
+            "prediction_mean": pred_mean,
+            "prediction_std": pred_std,
+            "error_mean": err_mean,
+            "error_std": err_std,
+            "features": feature_profile,
+        }
+
+    # ------------------------------------------------------------------
+    def _compute_region_drift(self, region_key: str) -> Optional[Dict]:
+        """Compute drift scores for a single region."""
+
+        reference = self._reference_profiles_by_region.get(region_key)
+        window = self._drift_windows_by_region.get(region_key, [])
+        if not reference or len(window) < self._drift_reference_min:
+            return None
+
+        recent = window[-self._drift_reference_min :]
+        recent_pred = [e["predicted_load_mw"] for e in recent if _to_float(e.get("predicted_load_mw")) is not None]
+        if not recent_pred:
+            return None
+
+        recent_pred_mean = float(sum(recent_pred) / len(recent_pred))
+        pred_den = max(reference.get("prediction_std") or 0.0, abs(reference.get("prediction_mean") or 0.0) * 0.05, 1.0)
+        prediction_drift = abs(recent_pred_mean - (reference.get("prediction_mean") or 0.0)) / pred_den
+
+        feature_scores: List[float] = []
+        per_feature: Dict[str, float] = {}
+        reference_features = reference.get("features", {})
+        for feature_name, stats in reference_features.items():
+            values = []
+            for row in recent:
+                raw = (row.get("features") or {}).get(feature_name)
+                num = _to_float(raw)
+                if num is not None:
+                    values.append(num)
+            if not values:
+                continue
+            cur_mean = float(sum(values) / len(values))
+            ref_mean = float(stats.get("mean", 0.0))
+            ref_std = float(stats.get("std", 0.0))
+            den = max(ref_std, abs(ref_mean) * 0.10, 1.0)
+            score = abs(cur_mean - ref_mean) / den
+            feature_scores.append(score)
+            per_feature[feature_name] = round(score, 4)
+
+        feature_drift = float(sum(feature_scores) / len(feature_scores)) if feature_scores else 0.0
+
+        recent_errors = [e["error_pct"] for e in recent if _to_float(e.get("error_pct")) is not None]
+        error_drift = None
+        if recent_errors and reference.get("error_mean") is not None:
+            cur_err = float(sum(recent_errors) / len(recent_errors))
+            ref_err = float(reference.get("error_mean") or 0.0)
+            den = max(float(reference.get("error_std") or 0.0), max(ref_err, 0.01) * 0.30, 0.01)
+            error_drift = abs(cur_err - ref_err) / den
+
+        breaches = []
+        if feature_drift >= self._feature_drift_threshold:
+            breaches.append("feature_drift")
+        if prediction_drift >= self._prediction_drift_threshold:
+            breaches.append("prediction_drift")
+        if error_drift is not None and error_drift >= self._error_drift_threshold:
+            breaches.append("error_drift")
+
+        degraded_rate = sum(1 for r in recent if r.get("degraded_mode")) / len(recent)
+
+        return {
+            "region": region_key,
+            "window_size": len(recent),
+            "feature_drift_score": round(feature_drift, 4),
+            "prediction_drift_score": round(prediction_drift, 4),
+            "error_drift_score": round(error_drift, 4) if error_drift is not None else None,
+            "degraded_rate": round(degraded_rate, 4),
+            "breaches": breaches,
+            "per_feature_scores": per_feature,
+            "thresholds": {
+                "feature": self._feature_drift_threshold,
+                "prediction": self._prediction_drift_threshold,
+                "error": self._error_drift_threshold,
+            },
+            "generated_at": datetime.now().isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    def evaluate_retrain_need(self, region: str = "all") -> Dict:
+        """Evaluate drift policy and decide whether retraining should trigger."""
+
+        with self._lock:
+            now = time.time()
+            if region and region.lower() != "all":
+                target_regions = [(region or "default").strip().lower()]
+            else:
+                target_regions = sorted(self._drift_windows_by_region.keys())
+
+            region_reports = []
+            triggered_regions = []
+
+            for region_key in target_regions:
+                drift = self._compute_region_drift(region_key)
+                if drift is None:
+                    continue
+
+                state = self._drift_state_by_region.setdefault(
+                    region_key,
+                    {
+                        "consecutive_breaches": 0,
+                        "last_triggered_at": None,
+                    },
+                )
+
+                if drift["breaches"]:
+                    state["consecutive_breaches"] += 1
+                else:
+                    state["consecutive_breaches"] = 0
+
+                last_triggered = state.get("last_triggered_at")
+                cooldown_elapsed = (
+                    True
+                    if last_triggered is None
+                    else (now - float(last_triggered)) >= self._retrain_cooldown_seconds
+                )
+
+                should_trigger = (
+                    bool(drift["breaches"])
+                    and state["consecutive_breaches"] >= self._required_consecutive_breaches
+                    and cooldown_elapsed
+                )
+
+                if should_trigger:
+                    triggered_regions.append(region_key)
+                    state["last_triggered_at"] = now
+
+                region_reports.append(
+                    {
+                        **drift,
+                        "consecutive_breaches": state["consecutive_breaches"],
+                        "triggered": should_trigger,
+                    }
+                )
+
+            decision = {
+                "trigger_retrain": bool(triggered_regions),
+                "regions_triggered": triggered_regions,
+                "required_consecutive_breaches": self._required_consecutive_breaches,
+                "cooldown_seconds": self._retrain_cooldown_seconds,
+                "region_reports": region_reports,
+                "generated_at": datetime.now().isoformat(),
+            }
+            self._last_retrain_check = decision
+            return decision
+
+    # ------------------------------------------------------------------
+    def register_retrain_result(
+        self,
+        region: str,
+        success: bool,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Record retraining outcomes and reset breach counters on success."""
+
+        region_key = (region or "default").strip().lower()
+        event = {
+            "region": region_key,
+            "success": bool(success),
+            "details": details or {},
+            "timestamp": datetime.now().isoformat(),
+        }
+
+        with self._lock:
+            self._retrain_events.append(event)
+            if len(self._retrain_events) > 200:
+                self._retrain_events = self._retrain_events[-200:]
+
+            if success:
+                state = self._drift_state_by_region.setdefault(
+                    region_key,
+                    {"consecutive_breaches": 0, "last_triggered_at": None},
+                )
+                state["consecutive_breaches"] = 0
+
+    # ------------------------------------------------------------------
+    def get_retrain_status(self) -> Dict:
+        """Return latest retrain policy status and recent retrain events."""
+
+        with self._lock:
+            state_snapshot = {
+                region: {
+                    "consecutive_breaches": info.get("consecutive_breaches", 0),
+                    "last_triggered_at": info.get("last_triggered_at"),
+                }
+                for region, info in self._drift_state_by_region.items()
+            }
+            return {
+                "last_check": self._last_retrain_check,
+                "drift_state": state_snapshot,
+                "recent_retrain_events": list(self._retrain_events[-20:]),
+                "tracked_regions": sorted(self._drift_windows_by_region.keys()),
+            }
+
+    # ------------------------------------------------------------------
     def get_dashboard_metrics(self) -> Dict:
         """Aggregate metrics for the monitoring API endpoint."""
         with self._lock:
@@ -249,6 +732,7 @@ class MLObservabilityService:
                 "latency":  {},
                 "quality":  {},
                 "methods":  {},
+                "drift_retraining": self.get_retrain_status(),
                 "window_size": 0,
                 "generated_at": datetime.now().isoformat(),
             }
@@ -297,6 +781,7 @@ class MLObservabilityService:
                 ) if confidences else 0,
             },
             "methods":     method_counts,
+            "drift_retraining": self.get_retrain_status(),
             "window_size": total,
             "generated_at": datetime.now().isoformat(),
         }
