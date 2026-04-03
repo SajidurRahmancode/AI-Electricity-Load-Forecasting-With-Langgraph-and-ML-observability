@@ -2,9 +2,12 @@ from flask import Blueprint, request, jsonify, render_template, redirect, url_fo
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from backend.models import db, User
 from backend.forms import LoginForm, SignupForm, ProfileForm, AddUserForm, EditUserForm
+import logging
 import re
+import os
 
 auth_bp = Blueprint('auth', __name__)
+logger = logging.getLogger(__name__)
 
 def validate_email(email):
     """Validate email format"""
@@ -30,18 +33,51 @@ def get_current_user():
         return User.query.get(session['user_id'])
     return None
 
+
+def _admin_email_set() -> set:
+    raw_value = os.getenv('ADMIN_EMAILS', '')
+    return {
+        email.strip().lower()
+        for email in raw_value.split(',')
+        if email.strip()
+    }
+
+
+def is_admin_user(user) -> bool:
+    if user is None:
+        return False
+    admins = _admin_email_set()
+    if not admins:
+        return False
+    return user.email.lower() in admins
+
+
+def require_admin_page_access():
+    current_user = get_current_user()
+    if not is_admin_user(current_user):
+        flash('Admin privileges are required for this action.', 'error')
+        return redirect(url_for('auth.dashboard'))
+    return None
+
 # Template routes
 @auth_bp.route('/login', methods=['GET', 'POST'])
 def login():
     """Login page and form handling"""
     if is_logged_in():
+        logger.debug("Login page hit while already authenticated; redirecting user_id=%s", session.get('user_id'))
         return redirect(url_for('auth.dashboard'))
     
     form = LoginForm()
     if form.validate_on_submit():
         username_or_email = form.username_or_email.data.strip()
         password = form.password.data
-        
+
+        logger.info(
+            "Login attempt identifier=%s ip=%s",
+            username_or_email,
+            request.remote_addr,
+        )
+
         # Find user by username or email
         user = User.query.filter(
             (User.username == username_or_email) | 
@@ -52,11 +88,28 @@ def login():
             if user.is_active:
                 session['user_id'] = user.id
                 session.permanent = form.remember_me.data
+                logger.info(
+                    "Login success user_id=%s email=%s ip=%s",
+                    user.id,
+                    user.email,
+                    request.remote_addr,
+                )
                 flash('Login successful!', 'success')
                 return redirect(url_for('auth.dashboard'))
             else:
+                logger.warning(
+                    "Login for deactivated account user_id=%s email=%s ip=%s",
+                    user.id,
+                    user.email,
+                    request.remote_addr,
+                )
                 flash('Account is deactivated.', 'error')
         else:
+            logger.warning(
+                "Login failed identifier=%s ip=%s",
+                username_or_email,
+                request.remote_addr,
+            )
             flash('Invalid username/email or password.', 'error')
     
     return render_template('login.html', form=form)
@@ -132,8 +185,12 @@ def dashboard():
         session.clear()
         return redirect(url_for('auth.login'))
     
-    # Get all users for management
-    users = User.query.all()
+    # User management data is only visible for admins.
+    if is_admin_user(current_user):
+        users = User.query.all()
+    else:
+        users = [current_user]
+
     total_users = len(users)
     active_sessions = len([u for u in users if u.is_active])
     
@@ -236,6 +293,10 @@ def add_user():
     """Add new user (admin function)"""
     if not is_logged_in():
         return redirect(url_for('auth.login'))
+
+    admin_gate = require_admin_page_access()
+    if admin_gate is not None:
+        return admin_gate
     
     form = AddUserForm()
     if form.validate_on_submit():
@@ -274,6 +335,10 @@ def edit_user(user_id):
     """Edit user (admin function)"""
     if not is_logged_in():
         return redirect(url_for('auth.login'))
+
+    admin_gate = require_admin_page_access()
+    if admin_gate is not None:
+        return admin_gate
     
     user = User.query.get_or_404(user_id)
     form = EditUserForm()
@@ -315,6 +380,10 @@ def delete_user(user_id):
     """Delete user (admin function)"""
     if not is_logged_in():
         return redirect(url_for('auth.login'))
+
+    admin_gate = require_admin_page_access()
+    if admin_gate is not None:
+        return admin_gate
     
     current_user = get_current_user()
     if current_user and current_user.id == user_id:

@@ -1,8 +1,13 @@
-"""
-auth_guard.py — Shared authentication decorator for API routes.
+"""Shared authentication helpers for API routes.
 
-Replaces the 21 inline session checks previously copy-pasted across routes.py.
-Usage:
+Primary goals:
+- Keep a single, testable implementation of access checks.
+- Support both classic session-based auth and JWT-based auth so that
+  tools like curl or external clients can authenticate without
+  scraping HTML forms.
+
+Typical usage::
+
     from backend.auth_guard import require_auth, get_session_user_id
 
     @api.route('/weather/predict', methods=['POST'])
@@ -16,33 +21,52 @@ import logging
 from functools import wraps
 
 from flask import session, jsonify
+from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
 
 logger = logging.getLogger(__name__)
 
 
 def require_auth(f):
-    """
-    Decorator that enforces session-based authentication.
+    """Decorator that enforces authentication.
 
-    Returns 401 JSON if 'user_id' is absent from the session.
-    Identical behaviour to the 21 inline checks it replaces, but
-    defined once and testable in isolation.
+    Preferred order:
+    1. If a Flask session already has ``user_id`` set, use it.
+    2. Otherwise, try to validate a JWT from the request headers
+       (``Authorization: Bearer <token>``). On success, mirror the
+       identity into the session for downstream helpers.
+    3. If neither is present, return a 401 JSON response.
     """
+
     @wraps(f)
     def decorated(*args, **kwargs):
-        if 'user_id' not in session:
+        if 'user_id' in session:
+            return f(*args, **kwargs)
+
+        # Fallback: accept a valid JWT instead of a session cookie.
+        try:
+            verify_jwt_in_request(optional=True)
+            identity = get_jwt_identity()
+        except Exception:
+            identity = None
+
+        if identity is not None:
+            session['user_id'] = identity
             logger.debug(
-                "Unauthenticated request to %s", f.__name__
+                "Authenticated via JWT user_id=%s for %s",
+                identity,
+                f.__name__,
             )
-            return jsonify({"error": "Authentication required"}), 401
-        return f(*args, **kwargs)
+            return f(*args, **kwargs)
+
+        logger.debug("Unauthenticated request to %s", f.__name__)
+        return jsonify({"error": "Authentication required"}), 401
+
     return decorated
 
 
 def get_session_user_id() -> int:
-    """
-    Return the current user's id from the session.
+    """Return the current user's id from the session.
 
-    Safe to call only inside a view decorated with @require_auth.
+    Safe to call only inside a view decorated with :func:`require_auth`.
     """
     return session['user_id']

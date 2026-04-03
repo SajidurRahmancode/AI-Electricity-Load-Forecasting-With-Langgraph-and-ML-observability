@@ -2,7 +2,7 @@
 
 A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, LangChain + RAG orchestration, Qwen3-14B local LLM via LM Studio, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
 
-![Weather Prediction Dashboard](Weather.png)
+![Forecast Dashboard](Weather.png)
 
 ### 📄 Capstone Deliverables
 | Document | Description |
@@ -31,17 +31,17 @@ This capstone is intentionally scoped as **Japan-first**, not Japan-only.
 - **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, RAG, local LLM, observability) within practical compute/time limits.
 - **Transferable architecture**: The orchestration and API design are location-agnostic; scaling to additional countries is primarily a data onboarding and calibration task.
 
-Scope boundary for this release: weather workflow supports arbitrary location input with local-first LM Studio inference and Groq cloud fallback when configured.
+Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with local-first LM Studio inference and Groq cloud fallback when configured.
 
 ---
 
 ## 🚀 Overview
 
-This application combines traditional web development with modern AI technologies to provide intelligent weather predictions. The system features:
+This application combines traditional web development with modern AI technologies to provide intelligent electricity load forecasts. The system features:
 
-- **🕸️ LangGraph Multi-Agent System**: 5 specialized AI agents (Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator) collaborate for maximum forecast accuracy
+- **🕸️ LangGraph Multi-Agent System**: 5 specialized AI agents (Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator) collaborate for load-aware forecast quality
 - **🧠 Qwen3-14B Local LLM**: Chain-of-thought JSON forecasting via LM Studio — 3–14 day structured day cards, all AI-generated
-- **📚 RAG (Retrieval-Augmented Generation)**: Historical weather pattern retrieval from ChromaDB with 263 local embeddings
+- **📚 RAG (Retrieval-Augmented Generation)**: Historical weather-to-load pattern retrieval from ChromaDB with local embeddings
 - **🏠 LangChain + RAG Orchestration**: Advanced multi-step reasoning with conversation memory
 - **🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
 - **🛡️ Circuit Breakers**: Fault isolation for LM Studio, RAG, LangGraph, and Ensemble services
@@ -51,12 +51,12 @@ This application combines traditional web development with modern AI technologie
 
 ## 🌟 Key Features
 
-### Weather Prediction Capabilities
-- **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, all coordinated by LangGraph state machines
+### Forecasting Capabilities
+- **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
 - **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
 - **🗂️ KV Cache Management**: `clear_prompt_cache()` erases LM Studio slots before large requests, preventing generation stalls from cache pressure
 - **📚 LangChain + RAG Orchestration**: Advanced chain-of-thought reasoning with conversation memory and historical pattern retrieval
-- **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → LangChain + RAG → Statistical JSON (always returns structured day cards)
+- **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → LangChain + RAG → Statistical baseline (always returns structured day cards)
 - **🔍 Multi-Query RAG**: Multiple query expansion for richer historical pattern retrieval
 
 ### Security & Reliability
@@ -120,14 +120,14 @@ The setup script will:
 - Create the database `electricity_load_db` automatically
 - Initialize all required tables
 - Test MySQL connection
-- Load weather data (274+ historical records)
+- Load historical weather-driver data used by load forecasting
 - Initialize vector store for RAG
 - Provide troubleshooting tips if issues occur
 
 ## 🏗️ Architecture & Project Structure
 
 ```
-📁 Flask-Weather-Prediction-App/
+📁 AI-Powered-Electricity-Load-Forecasting/
 ├── 🐍 app.py                          # Main Flask application
 ├── ⚙️ .env                           # Configuration (create from template)
 ├── 🗃️ setup_database.py              # Automated MySQL setup
@@ -148,7 +148,7 @@ The setup script will:
 │   ├── 🔌 circuit_breaker.py        # 4-service circuit breakers
 │   ├── 📈 ml_observability.py       # JSONL tracing + p99 metrics
 │   ├── 🗂️ models.py                 # Database models
-│   ├── 🌤️ weather_service.py         # Primary orchestration logic
+│   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
 │   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
 │   ├── 🧠 langchain_rag_service.py   # LangChain + RAG orchestration
 │   ├── 🏠 lmstudio_service.py        # Local LLM + cache management

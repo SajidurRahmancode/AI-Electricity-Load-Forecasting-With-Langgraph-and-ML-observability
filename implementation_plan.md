@@ -279,3 +279,113 @@ The goal is to align the **actual codebase** with the electricity load forecasti
 - Core **electricity model training and RF/GB services** are implemented and exposed via `/api/weather/predict-electricity*`.
 - The **JP scraper** is integrated with the Flask app and APScheduler, with working status/control endpoints.
 - The backend scraper, forecasting pipeline, and unified frontend for **Phases 1–3** are now electricity-load focused and complete; with Phase 4 local-environment work finished, remaining work is primarily broader test/doc updates (Phase 5) to fully retire the old weather terminology.
+
+### Realism Upgrade Status (as of 2026-04-04)
+- ✅ Added real-first training data loader with explicit provenance metadata in `backend/data_loader.py`:
+  - prefers a real data path when provided and available,
+  - falls back to synthetic CSV only when allowed,
+  - records source type/path/row+column counts for artifact traceability.
+- ✅ Added pre-training data quality gates in `backend/data_quality_gates.py` for:
+  - required schema checks (`Datetime`, `Real_Used_Volume`),
+  - timestamp integrity (invalid timestamps, duplicates, abnormal gaps),
+  - target quality (null fraction, negative loads, spike frequency warnings),
+  - weather feature range sanity (temperature, humidity, wind, rainfall, cloud cover).
+- ✅ Wired loader + quality gates into `train_electricity_model.py` with new CLI options:
+  - `--real-data-path` to enable real-first loading,
+  - `--no-synthetic-fallback` to enforce strict no-fallback mode,
+  - `--skip-quality-gates` for explicit opt-out during experiments.
+- ✅ Training artifacts now persist realism metadata:
+  - `data_source` provenance payload,
+  - `quality_gates` report snapshot.
+- ✅ Added targeted tests in `test_data_pipeline_foundation.py` to lock behavior for:
+  - loader fallback selection,
+  - loader failure when no source exists,
+  - quality gate pass/fail rules and exception behavior.
+- ✅ Validation results:
+  - `test_data_pipeline_foundation.py`: **5 passed**,
+  - combined targeted regression suite (security + phase endpoint tests + env + forecast service + new foundation tests): **24 passed**.
+
+### Plan Synchronization (as of 2026-04-04)
+- ✅ Explicitly marked realism slice completions for:
+  - uncertainty bands,
+  - exogenous feature enrichment,
+  - regional model routing.
+- ✅ Drift monitoring + retrain automation was promoted as the **official next immediate slice** and is now implemented (see drift/retraining section below).
+- ✅ Baseline/backtesting promotion-gate slice is implemented and validated.
+
+### Backtesting & Baseline Gate Status (as of 2026-04-04)
+- ✅ Added baseline benchmarking module in `backend/baseline_models.py` with:
+  - last-day naive (`t-48` half-hour lag),
+  - last-week same-hour naive (`t-336` lag),
+  - seasonal naive (train-window average by `day_of_week_num` + `hour`).
+- ✅ Added walk-forward harness in `backtest_walkforward.py`:
+  - monthly rolling-origin folds,
+  - seasonal rolling-origin folds,
+  - per-fold and aggregated candidate-vs-baseline metrics.
+- ✅ Added promotion gate logic in `backtest_walkforward.py`:
+  - evaluates candidate against all baselines across monthly and seasonal scopes,
+  - reports explicit failed baseline comparisons.
+- ✅ Integrated this into `train_electricity_model.py`:
+  - runs walk-forward backtesting by default,
+  - stores `backtest_report` + `promotion_gate` in saved model artifacts,
+  - enforces gate failure (blocks acceptance) unless explicitly disabled.
+- ✅ Added new training CLI controls:
+  - `--skip-backtesting`
+  - `--disable-promotion-gate`
+  - `--min-train-months`
+  - `--min-train-seasons`
+  - `--promotion-metric`
+- ✅ Added test coverage in `test_backtesting_harness.py` for:
+  - baseline output validity,
+  - monthly/seasonal backtest report generation,
+  - promotion gate failure detection when candidate underperforms baselines.
+- ✅ Validation results after this slice:
+  - `test_backtesting_harness.py` + `test_data_pipeline_foundation.py`: **8 passed**,
+  - combined targeted regression suite: **27 passed**.
+
+### Drift Monitoring, Retrain Policy, and Degraded Contract Status (as of 2026-04-04)
+- ✅ Extended `backend/ml_observability.py` with region-aware drift tracking and retrain policy state:
+  - feature drift score,
+  - prediction drift score,
+  - optional error drift score when `actual_load_mw` is provided,
+  - configurable thresholds and consecutive-breach trigger logic,
+  - cooldown-aware retrain trigger decisions and retrain event history.
+- ✅ Added retrain automation scheduler in `app.py`:
+  - periodic drift evaluation job,
+  - automatic region-level retrain trigger execution via `train_electricity_model.run_retrain_from_policy(...)`,
+  - retrain success/failure registration back into observability.
+- ✅ Added programmatic retrain entrypoint in `train_electricity_model.py`:
+  - `run_retrain_from_policy(...)` for scheduler-driven retraining.
+- ✅ Added explicit degraded-mode fallback contract in `backend/electricity_model_service.py`:
+  - deterministic heuristic load estimate when model artifact is unavailable,
+  - graceful degraded responses when required features are missing,
+  - explicit degraded metadata for quantile-pack fallback (`degraded_mode`, `degraded_reasons`, `fallback_policy`).
+- ✅ Updated electricity forecast routes in `backend/routes.py`:
+  - now record production prediction telemetry for drift tracking,
+  - no longer hard-fail purely because artifact preload check fails,
+  - return service-level degraded responses when fallback mode is active.
+- ✅ Added tests:
+  - `test_drift_retrain_policy.py` (drift trigger + retrain state reset),
+  - `test_electricity_fallback_contract.py` (deterministic degraded fallback and quantile-missing degraded path).
+- ✅ Validation results after this slice:
+  - targeted realism + routing + fallback + drift suite: **19 passed**.
+
+### Forecast Feedback Loop and Business KPI Health Status (as of 2026-04-04)
+- ✅ Added authenticated feedback ingestion endpoint in `backend/routes.py`:
+  - `POST /api/forecast/actual-load` accepts `actual_load_mw` with optional `predicted_load_mw` and region/context features,
+  - attaches actuals to unmatched recent predictions when explicit predicted values are omitted.
+- ✅ Added business-facing forecast quality metrics in `backend/ml_observability.py`:
+  - peak-period error,
+  - over/under bias,
+  - high-load miss rate,
+  - MAPE / MAE / RMSE,
+  - degraded-mode share.
+- ✅ Added forecast health endpoint in `backend/routes.py`:
+  - `GET /api/forecast/health` returns current metrics plus recent snapshot history.
+- ✅ Added persistent trend snapshots in `backend/models.py`:
+  - new `ForecastHealthSnapshot` table stores KPI snapshots over time for trend tracking.
+- ✅ Added tests in `test_forecast_health_endpoints.py` for:
+  - metrics computation,
+  - actual-to-prediction attachment behavior,
+  - authenticated ingestion route,
+  - forecast health endpoint response contract.

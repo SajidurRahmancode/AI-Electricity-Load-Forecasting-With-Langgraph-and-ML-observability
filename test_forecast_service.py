@@ -41,6 +41,21 @@ def service(monkeypatch):
         st_mod.SentenceTransformer = _DummySentenceTransformer
         sys.modules["sentence_transformers"] = st_mod
 
+    # Stub langchain_google_genai so import-time dependency scans in
+    # transformers don't run in lightweight test environments.
+    if "langchain_google_genai" not in sys.modules:
+        lc_mod = types.ModuleType("langchain_google_genai")
+
+        class _DummyChatGoogleGenerativeAI:  # pragma: no cover - simple stub
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def invoke(self, *args, **kwargs):
+                return None
+
+        lc_mod.ChatGoogleGenerativeAI = _DummyChatGoogleGenerativeAI
+        sys.modules["langchain_google_genai"] = lc_mod
+
     from backend.weather_service import LoadForecastService as Service
 
     return Service()

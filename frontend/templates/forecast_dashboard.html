@@ -49,6 +49,48 @@
 .badge-experimental {
     background: linear-gradient(135deg, #ff9f43 0%, #ff6b6b 100%);
 }
+
+.health-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+
+.health-kpi-item {
+    background: #f8f9fa;
+    border: 1px solid #e9ecef;
+    border-radius: 10px;
+    padding: 0.55rem 0.65rem;
+}
+
+.health-kpi-label {
+    font-size: 0.72rem;
+    color: #6c757d;
+    margin-bottom: 0.15rem;
+}
+
+.health-kpi-value {
+    font-weight: 700;
+    font-size: 0.9rem;
+}
+
+.health-status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    display: inline-block;
+    margin-right: 0.4rem;
+}
+
+.health-status-ok { background: #20c997; }
+.health-status-warning { background: #f59f00; }
+.health-status-critical { background: #f03e3e; }
+.health-status-insufficient_data { background: #adb5bd; }
+
+.health-mini-note {
+    font-size: 0.76rem;
+    color: #6c757d;
+}
 </style>
 {% endblock %}
 
@@ -124,6 +166,20 @@
                                 remains available as a backup mode for comparison.
                             </div>
                         </form>
+                    </div>
+
+                    <div class="forecast-card" id="forecastHealthCard">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="mb-0">
+                                <i class="fas fa-heartbeat me-2 text-danger"></i>Forecast Health
+                            </h6>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="refreshForecastHealthBtn">
+                                <i class="fas fa-sync-alt"></i>
+                            </button>
+                        </div>
+                        <div id="forecastHealthContent" class="health-mini-note">
+                            Loading health metrics...
+                        </div>
                     </div>
                 </div>
                 <div class="col-lg-8">

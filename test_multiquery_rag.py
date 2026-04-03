@@ -3,7 +3,10 @@ Test Multi-Query RAG Enhancement
 """
 
 import sys
-sys.path.insert(0, 'o:\\portfolio\\Github upload\\Flask-Application')
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend.rag_service import WeatherRAGService
 from backend.lmstudio_service import get_lm_studio_service
@@ -18,7 +21,7 @@ def test_multi_query():
     print("🧪 Testing Multi-Query RAG Enhancement...\n")
     
     # Initialize services
-    weather_data_path = "data\\Generated_electricity_load_japan_past365days.csv"
+    weather_data_path = str(PROJECT_ROOT / "data" / "Generated_electricity_load_japan_past365days.csv")
     gemini_api_key = os.getenv("GEMINI_API_KEY", "")
     
     print("📦 Initializing RAG Service...")

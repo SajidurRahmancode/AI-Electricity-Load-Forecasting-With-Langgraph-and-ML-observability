@@ -1,16 +1,20 @@
 from flask import Blueprint, request, jsonify, render_template, session
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from flask_wtf.csrf import CSRFProtect
-from backend.models import db, User, Image
+from backend.models import db, User, Image, ForecastHealthSnapshot
+from backend.extensions import csrf
 import json
 import logging
+import os
 from datetime import datetime
+from functools import wraps
+from typing import Optional, Any, Dict, List
+
+from backend.auth_guard import require_auth, get_session_user_id
 
 # ---------------------------------------------------------------------------
 # Production AI/ML infrastructure
 # ---------------------------------------------------------------------------
 try:
-    from backend.auth_guard     import require_auth, get_session_user_id
     from backend.rate_limiter   import rate_limiter
     from backend.circuit_breaker import circuit_breakers
     from backend.prompt_security import security_guard
@@ -26,19 +30,13 @@ except Exception as _prod_err:
     PRODUCTION_GUARDS = False
     logger_boot = logging.getLogger(__name__)
     logger_boot.warning("Production guards not loaded: %s", _prod_err)
-    # Stub require_auth so the app still boots
-    def require_auth(f):
-        from functools import wraps
-        @wraps(f)
-        def _inner(*a, **kw):
-            from flask import session, jsonify
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-            return f(*a, **kw)
-        return _inner
-    def get_session_user_id():
-        from flask import session
-        return session.get('user_id')
+    rate_limiter = None
+    circuit_breakers = None
+    security_guard = None
+    observability = None
+    WeatherPredictionRequest = None
+    ValidationError = Exception
+    PYDANTIC_AVAILABLE = False
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -46,8 +44,102 @@ logger = logging.getLogger(__name__)
 
 api = Blueprint('api', __name__)
 
-# Initialize CSRF protection
-csrf = CSRFProtect()
+
+def _coerce_user_id(value) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _get_jwt_user() -> Optional[User]:
+    user_id = _coerce_user_id(get_jwt_identity())
+    if user_id is None:
+        return None
+    return User.query.get(user_id)
+
+
+def _admin_email_set() -> set:
+    raw_value = os.getenv('ADMIN_EMAILS', '')
+    return {
+        email.strip().lower()
+        for email in raw_value.split(',')
+        if email.strip()
+    }
+
+
+def _is_admin_user(user: Optional[User]) -> bool:
+    if user is None:
+        return False
+    admins = _admin_email_set()
+    if not admins:
+        return False
+    return user.email.lower() in admins
+
+
+def _ensure_owner_or_admin(actor: Optional[User], target_user_id: int):
+    if actor is None:
+        return jsonify({'message': 'Authentication required'}), 401
+    if actor.id == target_user_id or _is_admin_user(actor):
+        return None
+    return jsonify({'message': 'Forbidden: insufficient privileges'}), 403
+
+
+def _require_admin(actor: Optional[User]):
+    if actor is None:
+        return jsonify({'message': 'Authentication required'}), 401
+    if _is_admin_user(actor):
+        return None
+    return jsonify({'message': 'Forbidden: admin privileges required'}), 403
+
+
+@api.route('/auth/login-json', methods=['POST'])
+@csrf.exempt
+def api_session_login():
+    """JSON login helper that sets the Flask session.
+
+    This endpoint is designed for tools like curl where handling
+    HTML forms and CSRF tokens is inconvenient. It accepts a JSON
+    body with ``username`` (or ``email``) and ``password``, verifies
+    the user, and stores ``user_id`` in the Flask session so that
+    ``@require_auth``-protected routes can be called using the
+    resulting session cookie.
+
+    Request JSON::
+
+        {"username": "username1@gmail.com", "password": "username1@gmail.com"}
+
+    """
+
+    data = request.get_json(silent=True) or {}
+    username_or_email = str(
+        data.get('username') or data.get('email') or ''
+    ).strip()
+    password = data.get('password') or ''
+
+    if not username_or_email or not password:
+        return jsonify({
+            'message': 'Username/email and password are required'
+        }), 400
+
+    user = User.query.filter(
+        (User.username == username_or_email) |
+        (User.email == username_or_email)
+    ).first()
+
+    if not user or not user.check_password(password):
+        return jsonify({'message': 'Invalid credentials'}), 401
+
+    if not user.is_active:
+        return jsonify({'message': 'Account is deactivated'}), 401
+
+    session['user_id'] = user.id
+    logger.info("🔐 JSON login success user_id=%s email=%s", user.id, user.email)
+
+    return jsonify({
+        'message': 'Login successful',
+        'user': user.to_dict_safe(),
+    }), 200
 
 # Initialize weather service and WebSocket integration
 # Initialize weather service lazily to prevent boot hangs
@@ -58,11 +150,11 @@ def get_weather_service():
     global _weather_service_instance
     if _weather_service_instance is None:
         try:
-            from backend.weather_service import WeatherPredictionService
+            from backend.weather_service import LoadForecastService
             from backend.websocket_service import websocket_service as ws_service
             
-            logger.info("🔄 Creating WeatherPredictionService instance...")
-            _weather_service_instance = WeatherPredictionService()
+            logger.info("🔄 Creating LoadForecastService instance...")
+            _weather_service_instance = LoadForecastService()
             
             # Initialize weather service with WebSocket support if LangGraph is available
             if hasattr(_weather_service_instance, 'langgraph_service') and _weather_service_instance.langgraph_service:
@@ -79,6 +171,11 @@ def get_weather_service():
 @jwt_required()
 def get_users():
     """Get all users (protected route)"""
+    actor = _get_jwt_user()
+    admin_check = _require_admin(actor)
+    if admin_check is not None:
+        return admin_check
+
     users = User.query.all()
     return jsonify([user.to_dict() for user in users])
 
@@ -86,6 +183,11 @@ def get_users():
 @jwt_required()
 def get_user(user_id):
     """Get a specific user"""
+    actor = _get_jwt_user()
+    ownership_check = _ensure_owner_or_admin(actor, user_id)
+    if ownership_check is not None:
+        return ownership_check
+
     user = User.query.get_or_404(user_id)
     return jsonify(user.to_dict())
 
@@ -93,12 +195,13 @@ def get_user(user_id):
 @jwt_required()
 def update_user(user_id):
     """Update a user"""
-    current_user_id = get_jwt_identity()
+    actor = _get_jwt_user()
+    ownership_check = _ensure_owner_or_admin(actor, user_id)
+    if ownership_check is not None:
+        return ownership_check
+
     user = User.query.get_or_404(user_id)
-    
-    # Only allow users to update their own profile or admin functionality
-    # For now, allow any authenticated user to update any user
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     
     if 'username' in data:
         # Check if username is already taken by another user
@@ -115,6 +218,8 @@ def update_user(user_id):
         user.email = data['email']
     
     if 'is_active' in data:
+        if not _is_admin_user(actor):
+            return jsonify({'message': 'Only admins can change account active status'}), 403
         user.is_active = bool(data['is_active'])
     
     try:
@@ -131,6 +236,11 @@ def update_user(user_id):
 @jwt_required()
 def delete_user(user_id):
     """Delete a user and all associated images"""
+    actor = _get_jwt_user()
+    ownership_check = _ensure_owner_or_admin(actor, user_id)
+    if ownership_check is not None:
+        return ownership_check
+
     user = User.query.get_or_404(user_id)
     
     try:
@@ -146,26 +256,47 @@ def delete_user(user_id):
 @jwt_required()
 def get_images():
     """Get all images (protected route)"""
-    images = Image.query.all()
+    actor = _get_jwt_user()
+    if actor is None:
+        return jsonify({'message': 'Authentication required'}), 401
+
+    if _is_admin_user(actor):
+        images = Image.query.all()
+    else:
+        images = Image.query.filter_by(user_id=actor.id).all()
+
     return jsonify([image.to_dict() for image in images])
 
 @api.route('/images', methods=['POST'])
 @jwt_required()
 def create_image():
     """Create a new image"""
-    data = request.get_json()
-    
-    if not data or 'title' not in data or 'url' not in data or 'user_id' not in data:
-        return jsonify({'message': 'Title, URL, and user_id are required'}), 400
-    
-    # Check if user exists
-    if not User.query.get(data['user_id']):
+    actor = _get_jwt_user()
+    if actor is None:
+        return jsonify({'message': 'Authentication required'}), 401
+
+    data = request.get_json(silent=True) or {}
+
+    if 'title' not in data or 'url' not in data:
+        return jsonify({'message': 'Title and URL are required'}), 400
+
+    requested_user_id = _coerce_user_id(data.get('user_id'))
+    if requested_user_id is None:
+        target_user_id = actor.id
+    elif requested_user_id == actor.id:
+        target_user_id = requested_user_id
+    elif _is_admin_user(actor):
+        target_user_id = requested_user_id
+    else:
+        return jsonify({'message': 'Forbidden: cannot create images for another user'}), 403
+
+    if not User.query.get(target_user_id):
         return jsonify({'message': 'User does not exist'}), 400
     
     new_image = Image(
         title=data['title'],
         url=data['url'],
-        user_id=data['user_id']
+        user_id=target_user_id
     )
     
     try:
@@ -186,7 +317,14 @@ def create_image():
 @jwt_required()
 def delete_image(image_id):
     """Delete an image"""
+    actor = _get_jwt_user()
+    if actor is None:
+        return jsonify({'message': 'Authentication required'}), 401
+
     image = Image.query.get_or_404(image_id)
+
+    if image.user_id != actor.id and not _is_admin_user(actor):
+        return jsonify({'message': 'Forbidden: cannot delete another user image'}), 403
     
     try:
         db.session.delete(image)
@@ -200,6 +338,11 @@ def delete_image(image_id):
 @jwt_required()
 def get_user_images(user_id):
     """Get all images for a specific user"""
+    actor = _get_jwt_user()
+    ownership_check = _ensure_owner_or_admin(actor, user_id)
+    if ownership_check is not None:
+        return ownership_check
+
     user = User.query.get_or_404(user_id)
     images = Image.query.filter_by(user_id=user_id).all()
     return jsonify([image.to_dict() for image in images])
@@ -436,8 +579,9 @@ def predict_weather_rag():
     """Enhanced weather prediction using RAG + historical patterns"""
     try:
         logger.info("🧠 RAG-enhanced weather prediction request received")
-        
-        if not weather_service:
+
+        ws = get_weather_service()
+        if not ws:
             return jsonify({'error': 'Weather service not available'}), 500
         
         # Get request data
@@ -1265,7 +1409,7 @@ def predict_weather_langgraph_websocket():
                 "error_type": "service_unavailable"
             }), 503
         
-        if not hasattr(weather_service, 'predict_weather_with_langgraph'):
+        if not hasattr(ws, 'predict_weather_with_langgraph'):
             return jsonify({
                 "error": "LangGraph multi-agent system not available in weather service",
                 "success": False,
@@ -1498,6 +1642,7 @@ def predict_weather_ensemble():
 # ---------------------------------------------------------------------------
 
 @api.route('/forecast/predict-ensemble', methods=['POST'])
+@csrf.exempt
 @require_auth
 def forecast_predict_ensemble():
     """Alias for the ensemble prediction endpoint under /api/forecast.
@@ -1511,6 +1656,7 @@ def forecast_predict_ensemble():
 
 
 @api.route('/forecast/predict-langgraph', methods=['POST'])
+@csrf.exempt
 @require_auth
 def forecast_predict_langgraph():
     """Alias for the LangGraph multi-agent endpoint under /api/forecast."""
@@ -1519,6 +1665,7 @@ def forecast_predict_langgraph():
 
 
 @api.route('/forecast/predict-multiquery-rag', methods=['POST'])
+@csrf.exempt
 @require_auth
 def forecast_predict_multiquery_rag():
     """Alias for the multi-query RAG endpoint under /api/forecast."""
@@ -1527,6 +1674,7 @@ def forecast_predict_multiquery_rag():
 
 
 @api.route('/forecast/electricity', methods=['POST'])
+@csrf.exempt
 @require_auth
 def forecast_electricity_load():
     """Alias for the primary electricity load prediction endpoint.
@@ -1536,6 +1684,299 @@ def forecast_electricity_load():
     """
 
     return predict_electricity_load()
+
+
+def _as_float(value: Any) -> Optional[float]:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _persist_forecast_health_snapshot(region: str, metrics: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Persist a forecast health metrics snapshot for historical trend tracking."""
+    if not metrics or not metrics.get('available'):
+        return None
+
+    try:
+        snapshot = ForecastHealthSnapshot(
+            region=(region or 'all').strip().lower(),
+            sample_count=int(metrics.get('sample_count') or 0),
+            high_load_threshold_mw=_as_float(metrics.get('high_load_threshold_mw')),
+            peak_error_pct=_as_float(metrics.get('peak_error_pct')),
+            bias_mw=_as_float(metrics.get('bias_mw')),
+            bias_pct=_as_float(metrics.get('bias_pct')),
+            high_load_miss_rate_pct=_as_float(metrics.get('high_load_miss_rate_pct')),
+            mape_pct=_as_float(metrics.get('mape_pct')),
+            rmse_mw=_as_float(metrics.get('rmse_mw')),
+        )
+        db.session.add(snapshot)
+        db.session.commit()
+        return snapshot.to_dict()
+    except Exception as exc:
+        db.session.rollback()
+        logger.warning('⚠️ Failed to persist forecast health snapshot: %s', exc)
+        return None
+
+
+def _fetch_forecast_health_snapshots(region: str = 'all', limit: int = 20) -> List[Dict[str, Any]]:
+    """Read recent snapshot history for the forecast health endpoint."""
+    safe_limit = max(1, min(int(limit or 20), 200))
+    query = ForecastHealthSnapshot.query
+
+    region_key = (region or 'all').strip().lower()
+    if region_key != 'all':
+        query = query.filter_by(region=region_key)
+
+    rows = (
+        query.order_by(ForecastHealthSnapshot.captured_at.desc())
+        .limit(safe_limit)
+        .all()
+    )
+    return [row.to_dict() for row in rows]
+
+
+def _parse_forecast_health_thresholds(args) -> Dict[str, float]:
+    """Parse alert thresholds from query params with environment defaults."""
+
+    def _value(arg_key: str, env_key: str, default: float) -> float:
+        raw = args.get(arg_key)
+        if raw is None:
+            raw = os.getenv(env_key)
+        try:
+            parsed = float(raw)
+        except (TypeError, ValueError):
+            parsed = float(default)
+        return max(parsed, 0.0)
+
+    def _value_int(arg_key: str, env_key: str, default: int) -> int:
+        raw = args.get(arg_key)
+        if raw is None:
+            raw = os.getenv(env_key)
+        try:
+            parsed = int(raw)
+        except (TypeError, ValueError):
+            parsed = int(default)
+        return max(parsed, 1)
+
+    return {
+        'high_load_miss_rate_pct': _value(
+            'high_load_miss_rate_alert_pct',
+            'FORECAST_HEALTH_ALERT_HIGH_LOAD_MISS_RATE_PCT',
+            15.0,
+        ),
+        'peak_error_pct': _value(
+            'peak_error_alert_pct',
+            'FORECAST_HEALTH_ALERT_PEAK_ERROR_PCT',
+            12.0,
+        ),
+        'abs_bias_pct': _value(
+            'abs_bias_alert_pct',
+            'FORECAST_HEALTH_ALERT_ABS_BIAS_PCT',
+            8.0,
+        ),
+        'mape_pct': _value(
+            'mape_alert_pct',
+            'FORECAST_HEALTH_ALERT_MAPE_PCT',
+            10.0,
+        ),
+        'degraded_share_pct': _value(
+            'degraded_share_alert_pct',
+            'FORECAST_HEALTH_ALERT_DEGRADED_SHARE_PCT',
+            25.0,
+        ),
+        'min_sample_count': _value_int(
+            'min_sample_count_alert',
+            'FORECAST_HEALTH_ALERT_MIN_SAMPLE_COUNT',
+            20,
+        ),
+    }
+
+
+def _build_forecast_health_status_flags(metrics: Dict[str, Any], thresholds: Dict[str, float]) -> Dict[str, Any]:
+    """Build alert flags from current metrics against configured thresholds."""
+
+    available = bool(metrics.get('available')) if isinstance(metrics, dict) else False
+    if not available:
+        return {
+            'available': False,
+            'overall_status': 'insufficient_data',
+            'has_alerts': False,
+            'active_alerts': [],
+            'flags': {
+                'high_load_miss_rate_alert': False,
+                'peak_error_alert': False,
+                'abs_bias_alert': False,
+                'mape_alert': False,
+                'degraded_share_alert': False,
+                'low_sample_count_alert': True,
+            },
+        }
+
+    sample_count = int(metrics.get('sample_count') or 0)
+
+    miss_rate = _as_float(metrics.get('high_load_miss_rate_pct')) or 0.0
+    peak_error = _as_float(metrics.get('peak_error_pct')) or 0.0
+    bias_pct = abs(_as_float(metrics.get('bias_pct')) or 0.0)
+    mape_pct = _as_float(metrics.get('mape_pct')) or 0.0
+    degraded_share = _as_float(metrics.get('degraded_share_pct')) or 0.0
+
+    flags = {
+        'high_load_miss_rate_alert': miss_rate > thresholds['high_load_miss_rate_pct'],
+        'peak_error_alert': peak_error > thresholds['peak_error_pct'],
+        'abs_bias_alert': bias_pct > thresholds['abs_bias_pct'],
+        'mape_alert': mape_pct > thresholds['mape_pct'],
+        'degraded_share_alert': degraded_share > thresholds['degraded_share_pct'],
+        'low_sample_count_alert': sample_count < int(thresholds['min_sample_count']),
+    }
+
+    active_alerts = [name for name, value in flags.items() if value]
+
+    severity_count = sum(
+        1 for key, value in flags.items() if value and key != 'low_sample_count_alert'
+    )
+    if severity_count >= 2:
+        overall_status = 'critical'
+    elif severity_count == 1 or flags['low_sample_count_alert']:
+        overall_status = 'warning'
+    else:
+        overall_status = 'ok'
+
+    return {
+        'available': True,
+        'overall_status': overall_status,
+        'has_alerts': bool(active_alerts),
+        'active_alerts': active_alerts,
+        'flags': flags,
+    }
+
+
+@api.route('/forecast/actual-load', methods=['POST'])
+@csrf.exempt
+@require_auth
+def forecast_submit_actual_load():
+    """Submit actual load observations to close the forecast feedback loop."""
+    if not (PRODUCTION_GUARDS and observability):
+        return jsonify({
+            'success': False,
+            'error': 'Forecast observability is not available',
+        }), 503
+
+    data = request.get_json(silent=True) or {}
+    region = str(data.get('region') or data.get('location') or 'default').strip() or 'default'
+
+    actual_load = _as_float(data.get('actual_load_mw'))
+    if actual_load is None or actual_load <= 0:
+        return jsonify({
+            'success': False,
+            'error': 'actual_load_mw must be a positive numeric value',
+        }), 400
+
+    predicted_load = _as_float(data.get('predicted_load_mw'))
+    high_load_quantile = _as_float(data.get('high_load_quantile'))
+    window_size = data.get('window_size', 200)
+    try:
+        window_size = int(window_size)
+    except (TypeError, ValueError):
+        window_size = 200
+
+    features = data.get('features') if isinstance(data.get('features'), dict) else {
+        'forecast_temp': data.get('forecast_temp'),
+        'forecast_humidity': data.get('forecast_humidity'),
+        'forecast_solar': data.get('forecast_solar'),
+        'forecast_wind': data.get('forecast_wind'),
+        'forecast_rain': data.get('forecast_rain'),
+        'forecast_cloud': data.get('forecast_cloud'),
+        'is_holiday': data.get('is_holiday'),
+        'days': data.get('days'),
+    }
+
+    submission = observability.record_actual_load_observation(
+        region=region,
+        actual_load_mw=actual_load,
+        predicted_load_mw=predicted_load,
+        method='forecast_actual_ingestion',
+        features=features,
+        degraded_mode=bool(data.get('degraded_mode')),
+    )
+
+    if not submission.get('success'):
+        return jsonify(submission), 400
+
+    metrics = observability.compute_forecast_health_metrics(
+        region=submission.get('region', region),
+        window_size=window_size,
+        high_load_quantile=high_load_quantile if high_load_quantile is not None else 0.90,
+    )
+    snapshot = _persist_forecast_health_snapshot(submission.get('region', region), metrics)
+
+    return jsonify({
+        'success': True,
+        'submission': submission,
+        'forecast_health': metrics,
+        'snapshot': snapshot,
+    }), 200
+
+
+@api.route('/forecast/health', methods=['GET'])
+@require_auth
+def forecast_health_status():
+    """Return current business forecast quality metrics and recent snapshots."""
+    if not (PRODUCTION_GUARDS and observability):
+        return jsonify({
+            'success': False,
+            'error': 'Forecast observability is not available',
+        }), 503
+
+    region = request.args.get('region', 'all')
+    window_size = request.args.get('window_size', 200)
+    high_load_quantile = request.args.get('high_load_quantile', 0.90)
+    snapshot_limit = request.args.get('snapshot_limit', 20)
+
+    try:
+        window_size = int(window_size)
+    except (TypeError, ValueError):
+        window_size = 200
+
+    try:
+        high_load_quantile = float(high_load_quantile)
+    except (TypeError, ValueError):
+        high_load_quantile = 0.90
+
+    try:
+        snapshot_limit = int(snapshot_limit)
+    except (TypeError, ValueError):
+        snapshot_limit = 20
+
+    thresholds = _parse_forecast_health_thresholds(request.args)
+
+    metrics = observability.compute_forecast_health_metrics(
+        region=region,
+        window_size=window_size,
+        high_load_quantile=high_load_quantile,
+    )
+    status_flags = _build_forecast_health_status_flags(metrics, thresholds)
+    if isinstance(metrics, dict):
+        metrics['status_flags'] = status_flags
+        metrics['alert_thresholds'] = thresholds
+
+    snapshots = _fetch_forecast_health_snapshots(
+        region=region,
+        limit=snapshot_limit,
+    )
+
+    return jsonify({
+        'success': True,
+        'region': (region or 'all').strip().lower(),
+        'forecast_health': metrics,
+        'status_flags': status_flags,
+        'alert_thresholds': thresholds,
+        'snapshots': snapshots,
+        'snapshot_count': len(snapshots),
+        'generated_at': datetime.now().isoformat(),
+    }), 200
 
 
 @api.route('/weather/ensemble-status', methods=['GET'])
@@ -1680,7 +2121,49 @@ def _get_primary_electricity_model():
     return gb
 
 
+def _record_electricity_prediction_observability(result: dict, request_data: dict, default_method: str) -> None:
+    """Capture prediction events for drift monitoring and retrain policy."""
+    if not (PRODUCTION_GUARDS and observability and isinstance(result, dict)):
+        return
+    if not result.get("success"):
+        return
+
+    try:
+        predicted = result.get("predicted_avg_mw")
+        if predicted is None:
+            predicted = result.get("predicted_load_mw")
+        if predicted is None:
+            return
+
+        observability.record_load_prediction(
+            region=(
+                result.get("model_region")
+                or request_data.get("location")
+                or request_data.get("region")
+                or "default"
+            ),
+            predicted_load_mw=float(predicted),
+            actual_load_mw=request_data.get("actual_load_mw"),
+            degraded_mode=bool(result.get("degraded_mode")),
+            method=result.get("method") or default_method,
+            features={
+                "forecast_temp": request_data.get("forecast_temp"),
+                "forecast_humidity": request_data.get("forecast_humidity"),
+                "forecast_solar": request_data.get("forecast_solar"),
+                "forecast_wind": request_data.get("forecast_wind"),
+                "forecast_rain": request_data.get("forecast_rain"),
+                "forecast_cloud": request_data.get("forecast_cloud"),
+                "belnder_forecast": request_data.get("belnder_forecast"),
+                "is_holiday": request_data.get("is_holiday"),
+                "days": request_data.get("days"),
+            },
+        )
+    except Exception as obs_exc:
+        logger.warning("⚠️ Failed to record electricity observability trace: %s", obs_exc)
+
+
 @api.route('/weather/predict-electricity', methods=['POST'])
+@csrf.exempt
 @require_auth
 def predict_electricity_load():
     """
@@ -1714,8 +2197,20 @@ def predict_electricity_load():
     location = data.get("location", "Tokyo")
     days     = min(int(data.get("days", 7)), 14)
 
+    user_id = session.get('user_id')
+    logger.info(
+        "⚡ Electricity prediction request user_id=%s location=%s days=%s",
+        user_id,
+        location,
+        days,
+    )
+
     em = _get_primary_electricity_model()
-    if em is None or not em.is_available():
+    if em is None:
+        logger.error(
+            "⚡ Electricity model unavailable for user_id=%s (service import failed)",
+            user_id,
+        )
         return jsonify({
             "success": False,
             "error": (
@@ -1739,7 +2234,38 @@ def predict_electricity_load():
             is_holiday=int(data.get("is_holiday", 0)),
             belnder_forecast=float(data.get("belnder_forecast", 1076.5)),
         )
-        return jsonify(result), 200 if result["success"] else 500
+
+        if result.get("success"):
+            model_type = str(
+                (result.get("model_info") or {}).get("model_type", "")
+            ).lower()
+            if "randomforest" in model_type:
+                result["method"] = "electricity_model_rf_primary"
+            elif "gradientboosting" in model_type:
+                result["method"] = "electricity_model_gb_legacy"
+
+        _record_electricity_prediction_observability(
+            result=result,
+            request_data=data,
+            default_method="electricity_model_primary",
+        )
+
+        if result.get("success"):
+            logger.info(
+                "⚡ Electricity prediction success user_id=%s location=%s days=%s avg_mw=%s",
+                user_id,
+                location,
+                days,
+                result.get("predicted_avg_mw"),
+            )
+        else:
+            logger.error(
+                "⚡ Electricity prediction failed user_id=%s error=%s",
+                user_id,
+                result.get("error"),
+            )
+
+        return jsonify(result), 200 if result.get("success") else 500
 
     except Exception as e:
         logger.error("⚡ Electricity load prediction error: %s", e)
@@ -1781,6 +2307,7 @@ def electricity_model_status():
 
 
 @api.route('/weather/predict-electricity-rf', methods=['POST'])
+@csrf.exempt
 @require_auth
 def predict_electricity_load_rf():
     """Predict electricity load using the experimental RF model.
@@ -1793,6 +2320,13 @@ def predict_electricity_load_rf():
     """
 
     data = request.get_json(silent=True) or {}
+
+    user_id = session.get('user_id')
+    logger.info(
+        "⚡ RF electricity prediction request user_id=%s payload_keys=%s",
+        user_id,
+        sorted(list(data.keys())),
+    )
 
     # Frontend may send region + horizon_hours; map to the fields that the
     # service expects (location + days). Horizon is clamped to [1, 14].
@@ -1807,7 +2341,11 @@ def predict_electricity_load_rf():
     days = int(max(1, min(14, round(horizon_hours / 24.0) or 1)))
 
     em = _get_rf_electricity_model()
-    if em is None or not em.is_available():
+    if em is None:
+        logger.error(
+            "⚡ RF electricity model unavailable for user_id=%s (service import failed)",
+            user_id,
+        )
         return jsonify({
             "success": False,
             "error": (
@@ -1830,13 +2368,115 @@ def predict_electricity_load_rf():
             is_holiday=int(data.get("is_holiday", 0)),
             belnder_forecast=float(data.get("belnder_forecast", 1076.5)),
         )
-        # Tag the method so the frontend can distinguish experimental RF
         if result.get("success"):
-            result.setdefault("method", "electricity_model_rf_experiment")
+            result["method"] = "electricity_model_rf_experiment"
+            logger.info(
+                "⚡ RF electricity prediction success user_id=%s location=%s days=%s avg_mw=%s",
+                user_id,
+                location,
+                days,
+                result.get("predicted_avg_mw"),
+            )
+        else:
+            logger.error(
+                "⚡ RF electricity prediction failed user_id=%s error=%s",
+                user_id,
+                result.get("error"),
+            )
+
+        _record_electricity_prediction_observability(
+            result=result,
+            request_data=data,
+            default_method="electricity_model_rf_experiment",
+        )
+
         return jsonify(result), 200 if result.get("success") else 500
 
     except Exception as e:
-        logger.error("⚡ RF electricity load prediction error: %s", e)
+        logger.error("⚡ RF electricity load prediction error: %s", e, exc_info=True)
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@api.route('/weather/predict-electricity-gb', methods=['POST'])
+@csrf.exempt
+@require_auth
+def predict_electricity_load_gb():
+    """Predict electricity load using the legacy GradientBoosting model."""
+
+    data = request.get_json(silent=True) or {}
+
+    user_id = session.get('user_id')
+    logger.info(
+        "⚡ GB electricity prediction request user_id=%s payload_keys=%s",
+        user_id,
+        sorted(list(data.keys())),
+    )
+
+    location = data.get("location") or data.get("region") or "Tokyo"
+
+    horizon_hours = data.get("horizon_hours")
+    try:
+        horizon_hours = float(horizon_hours) if horizon_hours is not None else 24.0
+    except (TypeError, ValueError):
+        horizon_hours = 24.0
+
+    days = int(max(1, min(14, round(horizon_hours / 24.0) or 1)))
+
+    em = _get_gb_electricity_model()
+    if em is None:
+        logger.error(
+            "⚡ GB electricity model unavailable for user_id=%s (service import failed)",
+            user_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": (
+                "Legacy GB electricity model not available. Ensure "
+                "data/electricity_load_model.pkl exists."
+            ),
+        }), 503
+
+    try:
+        result = em.predict_for_weather(
+            location=location,
+            days=days,
+            forecast_temp=float(data.get("forecast_temp", 20.0)),
+            forecast_humidity=float(data.get("forecast_humidity", 65.0)),
+            forecast_solar=float(data.get("forecast_solar", 4.5)),
+            forecast_wind=float(data.get("forecast_wind", 6.0)),
+            forecast_rain=float(data.get("forecast_rain", 4.8)),
+            forecast_cloud=float(data.get("forecast_cloud", 3.3)),
+            season=data.get("season", "Autumn"),
+            is_holiday=int(data.get("is_holiday", 0)),
+            belnder_forecast=float(data.get("belnder_forecast", 1076.5)),
+        )
+
+        if result.get("success"):
+            result["method"] = "electricity_model_gb_legacy"
+            logger.info(
+                "⚡ GB electricity prediction success user_id=%s location=%s days=%s avg_mw=%s",
+                user_id,
+                location,
+                days,
+                result.get("predicted_avg_mw"),
+            )
+        else:
+            logger.error(
+                "⚡ GB electricity prediction failed user_id=%s error=%s",
+                user_id,
+                result.get("error"),
+            )
+
+        _record_electricity_prediction_observability(
+            result=result,
+            request_data=data,
+            default_method="electricity_model_gb_legacy",
+        )
+
+        return jsonify(result), 200 if result.get("success") else 500
+
+    except Exception as e:
+        logger.error("⚡ GB electricity load prediction error: %s", e, exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500
 
 
@@ -1890,6 +2530,7 @@ def scraper_status():
 
 
 @api.route('/scraper/run-now', methods=['POST'])
+@csrf.exempt
 @require_auth
 def scraper_run_now():
     """

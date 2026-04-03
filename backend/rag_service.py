@@ -767,6 +767,58 @@ Return ONLY the queries, one per line, without numbering."""
         except Exception as e:
             logger.error(f"❌ Conditional search failed: {str(e)}")
             return []
+
+    def get_stats(self) -> Dict[str, Any]:
+        """Return service stats for monitoring/status endpoints."""
+        def _count_stored_embeddings() -> int | None:
+            try:
+                import sqlite3 as _sqlite3
+
+                db_file = os.path.join(self.vector_db_path, "chroma.sqlite3")
+                if not os.path.exists(db_file):
+                    return 0
+
+                conn = _sqlite3.connect(db_file)
+                count = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
+                conn.close()
+                return int(count)
+            except Exception:
+                return None
+
+        doc_count = _count_stored_embeddings()
+        available = self.is_available()
+
+        if self.use_local_fallback and self.local_embeddings:
+            embedding_backend = "local"
+        elif self.embeddings is not None:
+            embedding_backend = "google"
+        elif self.local_embeddings is not None:
+            embedding_backend = "local_ready"
+        else:
+            embedding_backend = "none"
+
+        return {
+            "service": "WeatherRAGService",
+            "available": available,
+            "imports_available": RAG_IMPORTS_AVAILABLE,
+            "embedding_backend": embedding_backend,
+            "fallback_active": bool(self.use_local_fallback),
+            "weather_data_path": self.weather_data_path,
+            "vector_db_path": self.vector_db_path,
+            "vector_store_documents": doc_count,
+            "retriever_ready": self.retriever is not None,
+            "vector_store_ready": self.vector_store is not None,
+            "embeddings_available": {
+                "google": self.embeddings is not None,
+                "local": self.local_embeddings is not None,
+            },
+            "features": {
+                "retrieval": True,
+                "multi_query": True,
+                "conditional_search": True,
+            },
+            "timestamp": datetime.now().isoformat(),
+        }
     
     def is_available(self):
         """Check if RAG service is available"""

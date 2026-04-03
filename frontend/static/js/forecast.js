@@ -34,6 +34,22 @@ async function callForecastApi(endpoint, payload) {
     return response.json();
 }
 
+async function callForecastHealthApi(region) {
+    const safeRegion = encodeURIComponent(region || 'all');
+    const endpoint = `/api/forecast/health?region=${safeRegion}&snapshot_limit=12`;
+    const response = await fetch(endpoint, {
+        method: 'GET',
+        credentials: 'same-origin',
+    });
+
+    if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`HTTP ${response.status}: ${text}`);
+    }
+
+    return response.json();
+}
+
 function renderPlaceholderError(targetId, message) {
     const el = document.getElementById(targetId);
     if (!el) return;
@@ -55,6 +71,138 @@ ${JSON.stringify(data, null, 2)}
             </pre>
         </div>
     `;
+}
+
+function healthStatusClass(status) {
+    const key = (status || 'insufficient_data').toLowerCase();
+    if (key === 'critical') return 'health-status-critical';
+    if (key === 'warning') return 'health-status-warning';
+    if (key === 'ok') return 'health-status-ok';
+    return 'health-status-insufficient_data';
+}
+
+function buildSparklineSvg(values, color) {
+    const valid = (Array.isArray(values) ? values : [])
+        .map(v => Number(v))
+        .filter(v => Number.isFinite(v));
+
+    if (valid.length < 2) {
+        return '<span class="text-muted">-</span>';
+    }
+
+    const width = 130;
+    const height = 30;
+    const min = Math.min(...valid);
+    const max = Math.max(...valid);
+    const range = Math.max(max - min, 1e-6);
+
+    const pts = valid.map((value, idx) => {
+        const x = (idx / (valid.length - 1)) * width;
+        const y = height - ((value - min) / range) * height;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+
+    return `
+        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="health trend">
+            <polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}"></polyline>
+        </svg>
+    `;
+}
+
+function renderForecastHealthCard(payload, region) {
+    const host = document.getElementById('forecastHealthContent');
+    if (!host) return;
+
+    if (!payload || payload.success === false) {
+        const msg = payload && payload.error ? payload.error : 'Could not load health metrics';
+        host.innerHTML = `<div class="alert alert-danger py-2 mb-0">${msg}</div>`;
+        return;
+    }
+
+    const metrics = payload.forecast_health || {};
+    const status = payload.status_flags || metrics.status_flags || {};
+    const flags = status.flags || {};
+    const snapshots = Array.isArray(payload.snapshots) ? payload.snapshots : [];
+
+    if (!metrics.available) {
+        host.innerHTML = `
+            <div class="d-flex align-items-center mb-2">
+                <span class="health-status-dot ${healthStatusClass(status.overall_status)}"></span>
+                <strong class="small text-uppercase">${(status.overall_status || 'insufficient_data').replace('_', ' ')}</strong>
+            </div>
+            <div class="health-mini-note">Not enough matched predicted vs actual records for ${region || 'selected region'} yet.</div>
+        `;
+        return;
+    }
+
+    const missTrend = buildSparklineSvg(
+        snapshots.slice().reverse().map(item => item.high_load_miss_rate_pct),
+        '#f08c00',
+    );
+    const mapeTrend = buildSparklineSvg(
+        snapshots.slice().reverse().map(item => item.mape_pct),
+        '#0ca678',
+    );
+
+    const activeFlagLabels = Object.entries(flags)
+        .filter(([_, value]) => value)
+        .map(([name]) => name.replace(/_alert$/, '').replaceAll('_', ' '));
+
+    const alertsBlock = activeFlagLabels.length
+        ? `<div class="alert alert-warning py-2 px-2 mt-2 mb-0"><strong>Alerts:</strong> ${activeFlagLabels.join(', ')}</div>`
+        : '<div class="health-mini-note mt-2">No active alert thresholds breached.</div>';
+
+    host.innerHTML = `
+        <div class="d-flex align-items-center justify-content-between mb-2">
+            <div>
+                <span class="health-status-dot ${healthStatusClass(status.overall_status)}"></span>
+                <strong class="small text-uppercase">${(status.overall_status || 'unknown').replace('_', ' ')}</strong>
+            </div>
+            <span class="badge bg-light text-dark">n=${metrics.sample_count || 0}</span>
+        </div>
+
+        <div class="health-kpi-grid">
+            <div class="health-kpi-item">
+                <div class="health-kpi-label">High-load miss</div>
+                <div class="health-kpi-value">${(metrics.high_load_miss_rate_pct ?? 0).toFixed(1)}%</div>
+            </div>
+            <div class="health-kpi-item">
+                <div class="health-kpi-label">Peak error</div>
+                <div class="health-kpi-value">${(metrics.peak_error_pct ?? 0).toFixed(1)}%</div>
+            </div>
+            <div class="health-kpi-item">
+                <div class="health-kpi-label">Bias</div>
+                <div class="health-kpi-value">${(metrics.bias_pct ?? 0).toFixed(1)}%</div>
+            </div>
+            <div class="health-kpi-item">
+                <div class="health-kpi-label">MAPE</div>
+                <div class="health-kpi-value">${(metrics.mape_pct ?? 0).toFixed(1)}%</div>
+            </div>
+        </div>
+
+        <div class="mt-2">
+            <div class="health-kpi-label">Miss Rate Trend</div>
+            ${missTrend}
+        </div>
+        <div class="mt-1">
+            <div class="health-kpi-label">MAPE Trend</div>
+            ${mapeTrend}
+        </div>
+        ${alertsBlock}
+    `;
+}
+
+async function refreshForecastHealth(region) {
+    const host = document.getElementById('forecastHealthContent');
+    if (!host) return;
+
+    try {
+        host.innerHTML = '<div class="health-mini-note">Refreshing health metrics...</div>';
+        const payload = await callForecastHealthApi(region);
+        renderForecastHealthCard(payload, region);
+    } catch (err) {
+        host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Health fetch failed: ${err.message}</div>`;
+    }
 }
 
 // -------- Weather rendering (mirrors weather_dashboard, simplified) --------
@@ -228,12 +376,18 @@ function renderElectricityForecast(targetId, data) {
     const method = data.method || 'electricity_model_pkl';
     const modelInfo = data.model_info || {};
 
-    const methodLabel = method === 'electricity_model_rf_experiment'
-        ? 'Experimental RF Load Model'
-        : 'GradientBoosting Production Model';
-    const methodBadgeClass = method === 'electricity_model_rf_experiment'
-        ? 'badge-experimental'
-        : 'bg-warning text-dark';
+    const modelType = (modelInfo.model_type || '').toLowerCase();
+    const isRandomForest = modelType === 'randomforest' || method.includes('rf');
+    const isGradientBoosting = modelType === 'gradientboosting' || method.includes('gb');
+
+    let methodLabel = 'Electricity Load Model';
+    let methodBadgeClass = 'bg-warning text-dark';
+    if (isRandomForest) {
+        methodLabel = 'Current RandomForest Model';
+        methodBadgeClass = 'badge-experimental';
+    } else if (isGradientBoosting) {
+        methodLabel = 'Legacy GradientBoosting (Backup)';
+    }
     const confidenceBadge = conf
         ? `<span class="badge bg-${(conf || '').toLowerCase() === 'high' ? 'success' : (conf || '').toLowerCase() === 'medium' ? 'warning' : 'secondary'}">${conf.toUpperCase()}</span>`
         : '';
@@ -345,10 +499,10 @@ async function handleElectricityForecastSubmit(event) {
         mode,
     };
 
-    // Baseline: existing GradientBoosting pkl model.
-    // Experimental: new RandomForest experiment model.
+    // Baseline: primary endpoint (RF first, GB fallback).
+    // Experimental: explicit legacy GB backup endpoint.
     const endpoint = mode === 'experimental'
-        ? '/api/weather/predict-electricity-rf'
+        ? '/api/weather/predict-electricity-gb'
         : '/api/forecast/electricity';
 
     setLoading('electricityLoading', 'electricitySubmitBtn', true);
@@ -356,6 +510,7 @@ async function handleElectricityForecastSubmit(event) {
     try {
         const data = await callForecastApi(endpoint, payload);
         renderElectricityForecast('electricityResults', data);
+        await refreshForecastHealth(region);
     } catch (err) {
         console.error('Electricity forecast error:', err);
         renderPlaceholderError('electricityResults', 'Electricity forecast failed: ' + err.message);
@@ -375,5 +530,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const electricityForm = document.getElementById('electricityForecastForm');
     if (electricityForm) {
         electricityForm.addEventListener('submit', handleElectricityForecastSubmit);
+    }
+
+    const regionInput = document.getElementById('electricity_region');
+    if (regionInput) {
+        refreshForecastHealth(regionInput.value || 'Tokyo');
+        regionInput.addEventListener('change', () => {
+            refreshForecastHealth(regionInput.value || 'Tokyo');
+        });
+    }
+
+    const refreshHealthBtn = document.getElementById('refreshForecastHealthBtn');
+    if (refreshHealthBtn) {
+        refreshHealthBtn.addEventListener('click', () => {
+            const region = (document.getElementById('electricity_region') || {}).value || 'Tokyo';
+            refreshForecastHealth(region);
+        });
     }
 });
