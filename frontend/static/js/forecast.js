@@ -375,6 +375,8 @@ function renderElectricityForecast(targetId, data) {
     const conf = data.confidence_level || '';
     const method = data.method || 'electricity_model_pkl';
     const modelInfo = data.model_info || {};
+    const degradedMode = Boolean(data.degraded_mode);
+    const degradedReasons = Array.isArray(data.degraded_reasons) ? data.degraded_reasons : [];
 
     const modelType = (modelInfo.model_type || '').toLowerCase();
     const isRandomForest = modelType === 'randomforest' || method.includes('rf');
@@ -392,11 +394,32 @@ function renderElectricityForecast(targetId, data) {
         ? `<span class="badge bg-${(conf || '').toLowerCase() === 'high' ? 'success' : (conf || '').toLowerCase() === 'medium' ? 'warning' : 'secondary'}">${conf.toUpperCase()}</span>`
         : '';
 
+    const hasNumericMetric = (value) => typeof value === 'number' && Number.isFinite(value);
+    const hasPlaceholderZeroMetrics =
+        hasNumericMetric(modelInfo.r2_score) && modelInfo.r2_score === 0 &&
+        hasNumericMetric(modelInfo.mape_pct) && modelInfo.mape_pct === 0 &&
+        hasNumericMetric(modelInfo.mae_mw) && modelInfo.mae_mw === 0;
+    const metricsExplicitlyUnavailable = modelInfo.model_metrics_available === false || modelInfo.metrics_status === 'unavailable';
+    const suppressMetrics = degradedMode || metricsExplicitlyUnavailable || hasPlaceholderZeroMetrics;
+
     const metrics = [];
-    if (modelInfo.r2_score != null) metrics.push(`R² ${(modelInfo.r2_score).toFixed ? modelInfo.r2_score.toFixed(3) : modelInfo.r2_score}`);
-    if (modelInfo.mape_pct != null) metrics.push(`MAPE ${modelInfo.mape_pct.toFixed ? modelInfo.mape_pct.toFixed(2) : modelInfo.mape_pct}%`);
-    if (modelInfo.mae_mw != null) metrics.push(`MAE ${modelInfo.mae_mw.toFixed ? modelInfo.mae_mw.toFixed(1) : modelInfo.mae_mw} MW`);
+    if (!suppressMetrics && modelInfo.r2_score != null) metrics.push(`R² ${(modelInfo.r2_score).toFixed ? modelInfo.r2_score.toFixed(3) : modelInfo.r2_score}`);
+    if (!suppressMetrics && modelInfo.mape_pct != null) metrics.push(`MAPE ${modelInfo.mape_pct.toFixed ? modelInfo.mape_pct.toFixed(2) : modelInfo.mape_pct}%`);
+    if (!suppressMetrics && modelInfo.mae_mw != null) metrics.push(`MAE ${modelInfo.mae_mw.toFixed ? modelInfo.mae_mw.toFixed(1) : modelInfo.mae_mw} MW`);
     const metricsText = metrics.join(' · ');
+
+    let degradedNotice = '';
+    if (degradedMode || suppressMetrics) {
+        const reasonText = degradedReasons.length > 0
+            ? degradedReasons.join(', ')
+            : 'fallback_or_unavailable_model_metrics';
+        degradedNotice = `
+            <div class="alert alert-warning mt-2 mb-0 py-2">
+                <i class="fas fa-exclamation-triangle me-2"></i>
+                <strong>Degraded mode:</strong> Model quality metrics unavailable for this forecast (${reasonText}).
+            </div>
+        `;
+    }
 
     const summaryText = data.prediction || '';
 
@@ -415,6 +438,7 @@ function renderElectricityForecast(targetId, data) {
                 </div>
             </div>
             ${metricsText ? `<small class="text-muted d-block mt-2">Model metrics: ${metricsText}</small>` : ''}
+            ${degradedNotice}
         </div>
         <div class="row text-center mb-3">
             <div class="col-md-4 mb-2">

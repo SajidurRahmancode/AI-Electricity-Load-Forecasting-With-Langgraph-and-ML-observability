@@ -2,12 +2,14 @@ import os
 import logging
 import atexit
 import secrets
+import traceback
 import uuid
 from datetime import timedelta
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
 from dotenv import load_dotenv
+from backend.logging_config import configure_logging
 
 # Import application components
 from backend.models import db
@@ -19,17 +21,65 @@ from backend.extensions import csrf
 # Global flags for database readiness and last initialization error
 IS_DB_READY = False
 DB_INIT_ERROR = None
+_BOOT_HOOKS_COMPLETED = False
+_JMA_SCHEDULER = None
+_RETRAIN_SCHEDULER = None
 
 # Environment Variables & Logging
 load_dotenv()
+configure_logging()
 logger = logging.getLogger(__name__)
-# Ensure basic logging is configured if not already
-if not logging.getLogger().handlers:
-    logging.basicConfig(level=logging.INFO)
 
 # Note: we intentionally only load the root .env for local XAMPP MySQL.
 # backend/.env is reserved for optional/legacy cloud configs and is not
 # auto-loaded to avoid confusing overrides during local development.
+
+
+def _is_truthy_env(name: str, default: str = 'false') -> bool:
+    return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
+def _request_prefers_json() -> bool:
+    accept = (request.headers.get('Accept') or '').lower()
+    return (
+        request.path.startswith('/api/')
+        or request.is_json
+        or 'application/json' in accept
+    )
+
+
+def _error_details_enabled() -> bool:
+    if _is_truthy_env('ERROR_INCLUDE_DETAILS', 'false'):
+        return True
+    return _is_truthy_env('ERROR_INCLUDE_DETAILS_IN_DEV', 'false') and os.getenv('APP_ENV', os.getenv('FLASK_ENV', 'development')).strip().lower() == 'development'
+
+
+def _format_html_error_response(status_code: int, title: str, message: str, trace_id: str, details: str | None = None):
+    detail_block = f"<pre style='white-space:pre-wrap'>{details}</pre>" if details else ''
+    html = (
+        '<!doctype html>'
+        '<html><head><meta charset="utf-8"><title>Error</title></head>'
+        '<body style="font-family:Segoe UI,Arial,sans-serif;padding:24px;">'
+        f'<h1>{status_code} {title}</h1>'
+        f'<p>{message}</p>'
+        f'<p><strong>trace_id:</strong> {trace_id}</p>'
+        f'{detail_block}'
+        '</body></html>'
+    )
+    return html, status_code, {'Content-Type': 'text/html; charset=utf-8'}
+
+
+def should_run_boot_hooks(debug_mode: bool) -> bool:
+    if not _is_truthy_env('RUN_BOOT_HOOKS', 'true'):
+        logger.info("⏭️ RUN_BOOT_HOOKS=false; skipping runtime boot hooks.")
+        return False
+
+    # In debug mode, run hooks only in the active reloader child process.
+    if debug_mode and os.getenv('WERKZEUG_RUN_MAIN') != 'true':
+        logger.info("⏭️ Skipping runtime boot hooks in debug reloader parent process.")
+        return False
+
+    return True
 
 def create_app():
     """Application factory pattern"""
@@ -138,21 +188,63 @@ def create_app():
 
     @app.errorhandler(Exception)
     def handle_exception(e):
-        # Pass through HTTP exceptions (404, 405, etc.) unchanged —
-        # do NOT convert them to 500 errors.
         from werkzeug.exceptions import HTTPException
-        if isinstance(e, HTTPException):
-            return e
-
+        include_details = _error_details_enabled()
+        wants_json = _request_prefers_json()
         trace_id = uuid.uuid4().hex
-        # Log the internal error with traceback
-        logger.error("🔥 GLOBAL 500 ERROR trace_id=%s: %s", trace_id, str(e), exc_info=True)
-        return jsonify({
+
+        if isinstance(e, HTTPException):
+            status_code = int(e.code or 500)
+            payload = {
+                "error": e.name or "HTTP Error",
+                "message": e.description or "Request failed.",
+                "trace_id": trace_id,
+                "db_ready": IS_DB_READY,
+                "status_code": status_code,
+            }
+            if include_details:
+                payload["exception_type"] = type(e).__name__
+                payload["path"] = request.path
+
+            logger.warning(
+                "⚠️ HTTP error trace_id=%s status=%s path=%s message=%s",
+                trace_id,
+                status_code,
+                request.path,
+                payload["message"],
+            )
+            if wants_json:
+                return jsonify(payload), status_code
+            return _format_html_error_response(status_code, payload["error"], payload["message"], trace_id)
+
+        payload = {
             "error": "Internal Server Error",
             "message": "An unexpected server error occurred.",
             "trace_id": trace_id,
             "db_ready": IS_DB_READY,
-        }), 500
+            "status_code": 500,
+        }
+
+        detail_text = None
+        if include_details:
+            payload["exception_type"] = type(e).__name__
+            payload["exception_message"] = str(e)
+            detail_text = traceback.format_exc()
+            payload["traceback"] = detail_text
+
+        logger.error("🔥 GLOBAL 500 ERROR trace_id=%s: %s", trace_id, str(e), exc_info=True)
+        if wants_json:
+            return jsonify(payload), 500
+
+        if include_details:
+            return _format_html_error_response(
+                500,
+                payload["error"],
+                f"{payload['message']} ({payload['exception_type']}: {payload['exception_message']})",
+                trace_id,
+                details=detail_text,
+            )
+        return _format_html_error_response(500, payload["error"], payload["message"], trace_id)
 
     @app.before_request
     def check_db_ready():
@@ -262,36 +354,81 @@ def hydrate_observability_state():
         logger.warning("⚠️ Observability hydration failed: %s", exc)
 
 
+def run_boot_hooks(app: Flask, debug_mode: bool = False, source: str = 'runtime') -> bool:
+    """Run optional runtime initialization hooks exactly once per process."""
+    global _BOOT_HOOKS_COMPLETED, _JMA_SCHEDULER, _RETRAIN_SCHEDULER
+
+    if _BOOT_HOOKS_COMPLETED and not _is_truthy_env('ALLOW_BOOT_HOOKS_RERUN', 'false'):
+        logger.info("⏭️ Boot hooks already executed in this process; skipping duplicate run.")
+        return False
+
+    if not should_run_boot_hooks(debug_mode=debug_mode):
+        return False
+
+    logger.info("🔧 Running runtime boot hooks (source=%s)...", source)
+
+    # Final database sync before entering runtime loop
+    if _is_truthy_env('SYNC_DB_ON_BOOT', 'true'):
+        logger.info("🔁 Performing synchronous database initialization on startup...")
+        initialize_database_and_tables(app)
+    else:
+        logger.info("⏭️ SYNC_DB_ON_BOOT=false; skipping automatic DB initialization.")
+
+    # Hydrate observability state before schedulers begin drift/retrain checks.
+    if IS_DB_READY and _is_truthy_env('OBSERVABILITY_HYDRATE_ON_BOOT', 'true'):
+        with app.app_context():
+            hydrate_observability_state()
+    elif IS_DB_READY:
+        logger.info("⏭️ OBSERVABILITY_HYDRATE_ON_BOOT=false; skipping observability hydration.")
+
+    # Pre-warm load forecast service
+    if _is_truthy_env('WARMUP_WEATHER_ON_BOOT', 'false'):
+        with app.app_context():
+            warmup_load_forecast_service()
+    else:
+        logger.info("⏭️ WARMUP_WEATHER_ON_BOOT=false; skipping load forecast service pre-warm.")
+
+    # Optional: warm-load ML models at startup to avoid first-request timeouts
+    if _is_truthy_env('WARMUP_MODELS_ON_BOOT', 'true'):
+        logger.info("🔁 Warming electricity ML models on startup...")
+        warmup_ml_models()
+    else:
+        logger.info("⏭️ WARMUP_MODELS_ON_BOOT=false; skipping ML model warmup.")
+
+    # Start schedulers after DB readiness is confirmed.
+    if IS_DB_READY:
+        # Optional: run one scrape immediately on boot
+        if _is_truthy_env('JMA_SCRAPE_ON_BOOT', 'false'):
+            logger.info("🌐 Running initial JMA scrape on boot...")
+            _run_jma_scrape_job()
+
+        if _is_truthy_env('JMA_SCHEDULER_ON_BOOT', 'true'):
+            if _JMA_SCHEDULER is None:
+                _JMA_SCHEDULER = start_jma_scheduler()
+            else:
+                logger.info("⏭️ JMA scheduler already running; skipping duplicate start.")
+        else:
+            logger.info("⏭️ JMA_SCHEDULER_ON_BOOT=false; skipping JMA scheduler start.")
+
+        if _is_truthy_env('ENABLE_DRIFT_RETRAIN_AUTOMATION', 'true'):
+            if _is_truthy_env('RETRAIN_SCHEDULER_ON_BOOT', 'true'):
+                if _RETRAIN_SCHEDULER is None:
+                    _RETRAIN_SCHEDULER = start_retrain_scheduler()
+                else:
+                    logger.info("⏭️ Drift retrain scheduler already running; skipping duplicate start.")
+            else:
+                logger.info("⏭️ RETRAIN_SCHEDULER_ON_BOOT=false; skipping drift retrain scheduler.")
+        else:
+            logger.info("⏭️ ENABLE_DRIFT_RETRAIN_AUTOMATION=false; skipping drift retrain scheduler.")
+    else:
+        logger.warning("⚠️ Skipping scheduler starts — DB not ready.")
+
+    _BOOT_HOOKS_COMPLETED = True
+    return True
+
+
 # Create app and socketio
 app, socketio = create_app()
-
-# Final database sync before entering main loop
-if os.getenv('SYNC_DB_ON_BOOT', 'true').lower() == 'true':
-    logger.info("🔁 Performing synchronous database initialization on startup...")
-    initialize_database_and_tables(app)
-else:
-    logger.info("⏭️ SYNC_DB_ON_BOOT=false; skipping automatic DB initialization.")
-
-# Hydrate observability state before schedulers begin drift/retrain checks.
-if IS_DB_READY and os.getenv('OBSERVABILITY_HYDRATE_ON_BOOT', 'true').lower() == 'true':
-    with app.app_context():
-        hydrate_observability_state()
-elif IS_DB_READY:
-    logger.info("⏭️ OBSERVABILITY_HYDRATE_ON_BOOT=false; skipping observability hydration.")
-
-# Pre-warm load forecast service
-if os.getenv('WARMUP_WEATHER_ON_BOOT', 'false').lower() == 'true':
-    with app.app_context():
-        warmup_load_forecast_service()
-else:
-    logger.info("⏭️ WARMUP_WEATHER_ON_BOOT=false; skipping load forecast service pre-warm.")
-
-# Optional: warm-load ML models at startup to avoid first-request timeouts
-if os.getenv('WARMUP_MODELS_ON_BOOT', 'true').lower() == 'true':
-    logger.info("🔁 Warming electricity ML models on startup...")
-    warmup_ml_models()
-else:
-    logger.info("⏭️ WARMUP_MODELS_ON_BOOT=false; skipping ML model warmup.")
 
 
 # ---------------------------------------------------------------------------
@@ -433,24 +570,10 @@ def start_retrain_scheduler():
         return None
 
 
-# Start the scheduler (after DB is ready)
-if IS_DB_READY:
-    # Optional: run one scrape immediately on boot
-    if os.getenv("JMA_SCRAPE_ON_BOOT", "false").lower() == "true":
-        logger.info("🌐 Running initial JMA scrape on boot...")
-        _run_jma_scrape_job()
-
-    _scheduler = start_jma_scheduler()
-
-    if os.getenv("ENABLE_DRIFT_RETRAIN_AUTOMATION", "true").lower() == "true":
-        _retrain_scheduler = start_retrain_scheduler()
-    else:
-        logger.info("⏭️ ENABLE_DRIFT_RETRAIN_AUTOMATION=false; skipping drift retrain scheduler.")
-else:
-    logger.warning("⚠️ Skipping JMA scheduler start — DB not ready.")
-
-
 if __name__ == '__main__':
+    debug_mode = _is_truthy_env('APP_DEBUG', os.getenv('FLASK_DEBUG', 'true'))
+    run_boot_hooks(app, debug_mode=debug_mode, source='__main__')
+
     print("🚀 Starting AI-Powered Electricity Load Forecasting App...")
     print("=" * 60)
     print(f"🌐 Web App: http://localhost:5000")
@@ -459,4 +582,4 @@ if __name__ == '__main__':
     print(f"🗄️ DB:      XAMPP MySQL — electricity_load_db")
     print("=" * 60)
 
-    socketio.run(app, debug=True, port=5000, host='0.0.0.0', allow_unsafe_werkzeug=True)
+    socketio.run(app, debug=debug_mode, port=5000, host='0.0.0.0', allow_unsafe_werkzeug=True)

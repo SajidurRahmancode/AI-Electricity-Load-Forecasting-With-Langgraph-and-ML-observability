@@ -60,6 +60,51 @@ def test_global_500_is_sanitized(client, monkeypatch):
     assert "DB password leaked" not in body_text
 
 
+def test_global_500_can_include_details_when_flag_enabled(client, monkeypatch):
+    """ERROR_INCLUDE_DETAILS=true should expose actionable debug details."""
+    endpoint_name = "api.health_check"
+    original_view = flask_app.view_functions[endpoint_name]
+
+    def _boom():
+        raise RuntimeError("intentional-debug-error")
+
+    monkeypatch.setenv("ERROR_INCLUDE_DETAILS", "true")
+    monkeypatch.setitem(flask_app.view_functions, endpoint_name, _boom)
+
+    response = client.get("/api/health")
+
+    flask_app.view_functions[endpoint_name] = original_view
+
+    assert response.status_code == 500
+    payload = response.get_json()
+    assert payload["error"] == "Internal Server Error"
+    assert payload["exception_type"] == "RuntimeError"
+    assert payload["exception_message"] == "intentional-debug-error"
+    assert payload.get("traceback")
+
+
+def test_non_api_500_prefers_html_response(client, monkeypatch):
+    """Browser-like requests should receive HTML on non-API 500 errors."""
+    endpoint_name = "index"
+    original_view = flask_app.view_functions[endpoint_name]
+
+    def _boom():
+        raise RuntimeError("page exploded")
+
+    monkeypatch.setenv("ERROR_INCLUDE_DETAILS", "true")
+    monkeypatch.setitem(flask_app.view_functions, endpoint_name, _boom)
+
+    response = client.get("/", headers={"Accept": "text/html"})
+
+    flask_app.view_functions[endpoint_name] = original_view
+
+    assert response.status_code == 500
+    assert "text/html" in (response.content_type or "")
+    body = response.get_data(as_text=True)
+    assert "trace_id" in body
+    assert "page exploded" in body
+
+
 def test_non_owner_cannot_access_other_user_profile(monkeypatch):
     """Non-admin users must receive 403 when accessing another user profile."""
     actor = SimpleNamespace(id=1, email="student@example.com")

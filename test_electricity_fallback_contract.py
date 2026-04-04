@@ -73,3 +73,8 @@ def test_predict_for_weather_propagates_degraded_contract(tmp_path):
     assert out["degraded_mode"] is True
     assert out["degraded_reasons"]
     assert out["model_info"]["model_type"] == "heuristic_fallback"
+    assert out["model_info"]["r2_score"] is None
+    assert out["model_info"]["mape_pct"] is None
+    assert out["model_info"]["mae_mw"] is None
+    assert out["model_info"]["model_metrics_available"] is False
+    assert out["model_info"]["metrics_status"] == "unavailable"
