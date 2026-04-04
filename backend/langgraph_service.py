@@ -206,6 +206,12 @@ class LangGraphWeatherService:
             )
     
     def _initialize_graphs(self):
+        """Create and assign the multi-agent workflows used at runtime."""
+        self.prediction_graph = self._create_prediction_workflow()
+        self.service_selection_graph = self._create_service_selection_workflow()
+        self.quality_validation_graph = self._create_quality_validation_workflow()
+
+    def _create_prediction_workflow(self):
         """Create the main multi-agent weather prediction workflow"""
         
         def data_collection_agent(state: WeatherAnalysisState) -> WeatherAnalysisState:
@@ -1190,6 +1196,16 @@ Generate a detailed, day-by-day forecast with scientific reasoning and confidenc
         
         try:
             logger.info(f"🧠 Starting LangGraph multi-agent prediction for {location}, {prediction_days} days")
+
+            if self.prediction_graph is None:
+                logger.warning("⚠️ Prediction workflow missing - reinitializing LangGraph workflows")
+                self._initialize_graphs()
+            if self.prediction_graph is None:
+                return {
+                    "error": "LangGraph prediction workflow not initialized",
+                    "success": False,
+                    "method": "langgraph_uninitialized"
+                }
             
             # Set current workflow ID for WebSocket broadcasting
             self.current_workflow_id = workflow_id

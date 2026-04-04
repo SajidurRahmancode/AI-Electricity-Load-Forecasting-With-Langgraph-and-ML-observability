@@ -145,3 +145,197 @@ class ForecastHealthSnapshot(db.Model):
             'rmse_mw': self.rmse_mw,
             'captured_at': self.captured_at.isoformat() if self.captured_at else None,
         }
+
+
+class LoadForecastAudit(db.Model):
+    """Stores immutable audit metadata for each persisted forecast row."""
+
+    __tablename__ = 'load_forecast_audit'
+
+    id = db.Column(db.Integer, primary_key=True)
+    forecast_id = db.Column(db.Integer, db.ForeignKey('load_forecast.id'), nullable=False, unique=True, index=True)
+    region = db.Column(db.String(100), nullable=False, index=True)
+    model_path = db.Column(db.String(255), nullable=True)
+    model_version = db.Column(db.String(64), nullable=True)
+    features_hash = db.Column(db.String(64), nullable=True, index=True)
+    request_fingerprint = db.Column(db.String(64), nullable=True, index=True)
+    actor_type = db.Column(db.String(32), nullable=False, default='session_user')
+    actor_id = db.Column(db.Integer, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'forecast_id': self.forecast_id,
+            'region': self.region,
+            'model_path': self.model_path,
+            'model_version': self.model_version,
+            'features_hash': self.features_hash,
+            'request_fingerprint': self.request_fingerprint,
+            'actor_type': self.actor_type,
+            'actor_id': self.actor_id,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ForecastActualLoadLink(db.Model):
+    """Deterministic mapping between a forecast row and an actual load value."""
+
+    __tablename__ = 'forecast_actual_load_link'
+
+    id = db.Column(db.Integer, primary_key=True)
+    forecast_id = db.Column(db.Integer, db.ForeignKey('load_forecast.id'), nullable=False, unique=True, index=True)
+    region = db.Column(db.String(100), nullable=False, index=True)
+    forecast_datetime = db.Column(db.DateTime, nullable=False, index=True)
+    horizon_hours = db.Column(db.Integer, nullable=False, default=24)
+    predicted_load_mw = db.Column(db.Float, nullable=False)
+    actual_load_mw = db.Column(db.Float, nullable=False)
+    error_pct = db.Column(db.Float, nullable=True)
+    match_method = db.Column(db.String(64), nullable=False, default='forecast_id')
+    matcher_inputs_json = db.Column(db.Text, nullable=True)
+    ingested_by = db.Column(db.String(32), nullable=False, default='session_user')
+    ingested_by_id = db.Column(db.Integer, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'forecast_id': self.forecast_id,
+            'region': self.region,
+            'forecast_datetime': self.forecast_datetime.isoformat() if self.forecast_datetime else None,
+            'horizon_hours': self.horizon_hours,
+            'predicted_load_mw': self.predicted_load_mw,
+            'actual_load_mw': self.actual_load_mw,
+            'error_pct': self.error_pct,
+            'match_method': self.match_method,
+            'matcher_inputs_json': self.matcher_inputs_json,
+            'ingested_by': self.ingested_by,
+            'ingested_by_id': self.ingested_by_id,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ObservabilityPredictionRecord(db.Model):
+    """Persistent store for prediction/actual traces used by observability hydration."""
+
+    __tablename__ = 'observability_prediction_record'
+
+    id = db.Column(db.Integer, primary_key=True)
+    region = db.Column(db.String(100), nullable=False, index=True)
+    forecast_id = db.Column(db.Integer, nullable=True, index=True)
+    forecast_datetime = db.Column(db.DateTime, nullable=True, index=True)
+    horizon_hours = db.Column(db.Integer, nullable=True)
+    predicted_load_mw = db.Column(db.Float, nullable=False)
+    actual_load_mw = db.Column(db.Float, nullable=True)
+    error_pct = db.Column(db.Float, nullable=True)
+    features_json = db.Column(db.Text, nullable=True)
+    degraded_mode = db.Column(db.Boolean, nullable=False, default=False)
+    method = db.Column(db.String(64), nullable=False, default='unknown')
+    recorded_at = db.Column(db.DateTime, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'region': self.region,
+            'forecast_id': self.forecast_id,
+            'forecast_datetime': self.forecast_datetime.isoformat() if self.forecast_datetime else None,
+            'horizon_hours': self.horizon_hours,
+            'predicted_load_mw': self.predicted_load_mw,
+            'actual_load_mw': self.actual_load_mw,
+            'error_pct': self.error_pct,
+            'features_json': self.features_json,
+            'degraded_mode': self.degraded_mode,
+            'method': self.method,
+            'recorded_at': self.recorded_at.isoformat() if self.recorded_at else None,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ObservabilityStateSnapshot(db.Model):
+    """Serialized observability state for restart-safe drift/retrain continuity."""
+
+    __tablename__ = 'observability_state_snapshot'
+
+    id = db.Column(db.Integer, primary_key=True)
+    state_key = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    state_json = db.Column(db.Text, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'state_key': self.state_key,
+            'state_json': self.state_json,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ServiceReplayNonceGuard(db.Model):
+    """Stores recently used service nonces to block replay attacks."""
+
+    __tablename__ = 'service_replay_nonce_guard'
+
+    id = db.Column(db.Integer, primary_key=True)
+    service_name = db.Column(db.String(128), nullable=False, index=True)
+    nonce = db.Column(db.String(128), nullable=False, index=True)
+    request_hash = db.Column(db.String(64), nullable=False, index=True)
+    request_timestamp = db.Column(db.DateTime, nullable=False, index=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint('service_name', 'nonce', name='uq_service_nonce_guard_service_nonce'),
+    )
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'service_name': self.service_name,
+            'nonce': self.nonce,
+            'request_hash': self.request_hash,
+            'request_timestamp': self.request_timestamp.isoformat() if self.request_timestamp else None,
+            'expires_at': self.expires_at.isoformat() if self.expires_at else None,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ServicePrincipalAuditLog(db.Model):
+    """Principal-level audit events for service-account ingestion requests."""
+
+    __tablename__ = 'service_principal_audit_log'
+
+    id = db.Column(db.Integer, primary_key=True)
+    service_name = db.Column(db.String(128), nullable=False, index=True)
+    endpoint = db.Column(db.String(255), nullable=False, index=True)
+    method = db.Column(db.String(16), nullable=False, default='POST')
+    required_scope = db.Column(db.String(128), nullable=True)
+    nonce = db.Column(db.String(128), nullable=True)
+    request_timestamp = db.Column(db.DateTime, nullable=True)
+    response_status = db.Column(db.Integer, nullable=False, index=True)
+    outcome = db.Column(db.String(64), nullable=False, index=True)
+    replay_blocked = db.Column(db.Boolean, nullable=False, default=False)
+    rate_limited = db.Column(db.Boolean, nullable=False, default=False)
+    latency_ms = db.Column(db.Float, nullable=True)
+    details_json = db.Column(db.Text, nullable=True)
+    ip_address = db.Column(db.String(64), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'service_name': self.service_name,
+            'endpoint': self.endpoint,
+            'method': self.method,
+            'required_scope': self.required_scope,
+            'nonce': self.nonce,
+            'request_timestamp': self.request_timestamp.isoformat() if self.request_timestamp else None,
+            'response_status': self.response_status,
+            'outcome': self.outcome,
+            'replay_blocked': self.replay_blocked,
+            'rate_limited': self.rate_limited,
+            'latency_ms': self.latency_ms,
+            'details_json': self.details_json,
+            'ip_address': self.ip_address,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }

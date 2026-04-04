@@ -370,12 +370,38 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 | POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
 | POST | `/api/forecast/predict-multiquery-rag` | Multi-Query RAG forecast alias |
 | POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
+| POST | `/api/forecast/actual-load` | Deterministic forecast feedback ingestion (`forecast_id` or composite key) |
 
 All prediction endpoints accept:
 ```json
 { "location": "Tokyo", "timeframe": 7 }
 ```
 And return `forecast_days[]` — a pre-parsed array of day objects for direct card rendering.
+
+### Service Principal Ingestion (Feedback Loop)
+
+Service-to-service clients should use scoped JWTs and replay-safe headers when calling
+`POST /api/forecast/actual-load`.
+
+1. Issue a token as an admin via `POST /api/auth/service-token` with scope `actual-load:ingest`.
+2. Submit feedback with service JWT and required headers:
+  - `Authorization: Bearer <service_jwt>`
+  - `X-Service-Nonce: <unique-request-id>`
+  - `X-Service-Timestamp: <unix-seconds-or-ISO8601>`
+3. Include one deterministic resolver strategy in payload:
+  - `forecast_id`, or
+  - (`region`, `forecast_datetime`, `horizon_hours`).
+
+Replay and rate-limit behavior:
+- Reused nonce in active replay window: `409`
+- Timestamp outside replay window: `401`
+- Missing scope: `403`
+- Service ingestion rate limit exceeded: `429`
+
+Admin monitoring:
+- `GET /api/monitoring/service-principal-audit`
+- Query params: `service_name`, `status_code`, `limit`
+- Response includes principal-level outcomes (`ingestion_success`, replay/rate/validation failures)
 
 ### Data & Analysis API
 | Method | Endpoint | Description |

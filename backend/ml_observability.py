@@ -37,6 +37,8 @@ from datetime import datetime
 from functools import wraps
 from typing import Any, Dict, List, Optional
 
+from flask import has_app_context
+
 logger = logging.getLogger(__name__)
 
 LOG_DIR  = "logs"
@@ -53,6 +55,19 @@ def _to_float(value: Any) -> Optional[float]:
             return None
         return num
     except (TypeError, ValueError):
+        return None
+
+
+def _to_iso_datetime(value: Any) -> Optional[str]:
+    """Normalize datetime-like input to ISO string for deterministic matching."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).replace(tzinfo=None).isoformat()
+    except ValueError:
         return None
 
 
@@ -177,6 +192,11 @@ class MLObservabilityService:
         self._required_consecutive_breaches = int(os.getenv("RETRAIN_CONSECUTIVE_BREACHES", "2"))
         self._retrain_cooldown_seconds = int(os.getenv("RETRAIN_COOLDOWN_SECONDS", "21600"))
         self._last_retrain_check: Optional[Dict] = None
+        self._last_hydration_meta: Dict[str, Any] = {
+            "hydrated": False,
+            "hydrated_at": None,
+            "records_loaded": 0,
+        }
 
         # Ensure log directory exists
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -272,6 +292,9 @@ class MLObservabilityService:
         predicted_load_mw: float,
         features: Optional[Dict[str, Any]] = None,
         actual_load_mw: Optional[float] = None,
+        forecast_id: Optional[int] = None,
+        forecast_datetime: Optional[str] = None,
+        horizon_hours: Optional[int] = None,
         degraded_mode: bool = False,
         method: str = "unknown",
     ) -> None:
@@ -298,6 +321,9 @@ class MLObservabilityService:
             "predicted_load_mw": predicted,
             "actual_load_mw": actual,
             "error_pct": error_pct,
+            "forecast_id": int(forecast_id) if _to_float(forecast_id) is not None else None,
+            "forecast_datetime": _to_iso_datetime(forecast_datetime),
+            "horizon_hours": int(horizon_hours) if _to_float(horizon_hours) is not None else None,
             "features": feature_payload,
             "degraded_mode": bool(degraded_mode),
             "method": method,
@@ -316,12 +342,17 @@ class MLObservabilityService:
                 )
                 logger.info("Drift reference profile initialized for region=%s", region_key)
 
+        self._persist_prediction_record(region_key=region_key, entry=entry)
+
     # ------------------------------------------------------------------
     def record_actual_load_observation(
         self,
         region: str,
         actual_load_mw: float,
         predicted_load_mw: Optional[float] = None,
+        forecast_id: Optional[int] = None,
+        forecast_datetime: Optional[str] = None,
+        horizon_hours: Optional[int] = None,
         method: str = "actual_submission",
         features: Optional[Dict[str, Any]] = None,
         degraded_mode: bool = False,
@@ -342,12 +373,57 @@ class MLObservabilityService:
             }
 
         predicted = _to_float(predicted_load_mw)
+        forecast_id_int = int(forecast_id) if _to_float(forecast_id) is not None else None
+        forecast_datetime_iso = _to_iso_datetime(forecast_datetime)
+        horizon_hours_int = int(horizon_hours) if _to_float(horizon_hours) is not None else None
         matched_existing = False
+        match_method = "new_entry"
 
         with self._lock:
             window = self._drift_windows_by_region.setdefault(region_key, [])
 
-            if predicted is None:
+            if forecast_id_int is not None:
+                for entry in reversed(window):
+                    entry_forecast_id = entry.get("forecast_id")
+                    entry_actual = _to_float(entry.get("actual_load_mw"))
+                    entry_pred = _to_float(entry.get("predicted_load_mw"))
+                    if entry_actual is not None:
+                        continue
+                    if entry_forecast_id is None or int(entry_forecast_id) != forecast_id_int:
+                        continue
+                    if entry_pred is None:
+                        continue
+                    predicted = entry_pred
+                    entry["actual_load_mw"] = actual
+                    entry["error_pct"] = abs(actual - predicted) / actual
+                    entry["actual_recorded_at"] = datetime.now().isoformat()
+                    entry["actual_source_method"] = method
+                    matched_existing = True
+                    match_method = "forecast_id"
+                    break
+            elif forecast_datetime_iso and horizon_hours_int is not None:
+                for entry in reversed(window):
+                    entry_dt = _to_iso_datetime(entry.get("forecast_datetime"))
+                    entry_h = _to_float(entry.get("horizon_hours"))
+                    entry_actual = _to_float(entry.get("actual_load_mw"))
+                    entry_pred = _to_float(entry.get("predicted_load_mw"))
+                    if entry_actual is not None:
+                        continue
+                    if entry_dt != forecast_datetime_iso:
+                        continue
+                    if entry_h is None or int(entry_h) != horizon_hours_int:
+                        continue
+                    if entry_pred is None:
+                        continue
+                    predicted = entry_pred
+                    entry["actual_load_mw"] = actual
+                    entry["error_pct"] = abs(actual - predicted) / actual
+                    entry["actual_recorded_at"] = datetime.now().isoformat()
+                    entry["actual_source_method"] = method
+                    matched_existing = True
+                    match_method = "composite_key"
+                    break
+            elif predicted is None:
                 for entry in reversed(window):
                     entry_pred = _to_float(entry.get("predicted_load_mw"))
                     entry_actual = _to_float(entry.get("actual_load_mw"))
@@ -359,6 +435,7 @@ class MLObservabilityService:
                     entry["actual_recorded_at"] = datetime.now().isoformat()
                     entry["actual_source_method"] = method
                     matched_existing = True
+                    match_method = "latest_unmatched_fallback"
                     break
 
         if predicted is None:
@@ -373,6 +450,9 @@ class MLObservabilityService:
                 region=region_key,
                 predicted_load_mw=predicted,
                 actual_load_mw=actual,
+                forecast_id=forecast_id_int,
+                forecast_datetime=forecast_datetime_iso,
+                horizon_hours=horizon_hours_int,
                 features=features,
                 degraded_mode=degraded_mode,
                 method=method,
@@ -383,6 +463,10 @@ class MLObservabilityService:
             "region": region_key,
             "predicted_load_mw": predicted,
             "actual_load_mw": actual,
+            "forecast_id": forecast_id_int,
+            "forecast_datetime": forecast_datetime_iso,
+            "horizon_hours": horizon_hours_int,
+            "match_method": match_method,
             "error_pct": round(abs(actual - predicted) / actual, 6),
             "matched_existing_prediction": matched_existing,
             "recorded_at": datetime.now().isoformat(),
@@ -669,6 +753,7 @@ class MLObservabilityService:
                 "generated_at": datetime.now().isoformat(),
             }
             self._last_retrain_check = decision
+            self._persist_state_snapshot_locked()
             return decision
 
     # ------------------------------------------------------------------
@@ -700,6 +785,8 @@ class MLObservabilityService:
                 )
                 state["consecutive_breaches"] = 0
 
+            self._persist_state_snapshot_locked()
+
     # ------------------------------------------------------------------
     def get_retrain_status(self) -> Dict:
         """Return latest retrain policy status and recent retrain events."""
@@ -717,7 +804,217 @@ class MLObservabilityService:
                 "drift_state": state_snapshot,
                 "recent_retrain_events": list(self._retrain_events[-20:]),
                 "tracked_regions": sorted(self._drift_windows_by_region.keys()),
+                "hydration": dict(self._last_hydration_meta),
             }
+
+    # ------------------------------------------------------------------
+    def hydrate_state_from_db(self, max_records: Optional[int] = None) -> Dict[str, Any]:
+        """Restore prediction/drift/retrain state from DB-backed observability tables."""
+
+        if not has_app_context():
+            return {
+                "success": False,
+                "hydrated": False,
+                "reason": "no_app_context",
+                "records_loaded": 0,
+            }
+
+        try:
+            from backend.models import (
+                ObservabilityPredictionRecord,
+                ObservabilityStateSnapshot,
+            )
+        except Exception as exc:
+            logger.warning("⚠️ Observability hydration models unavailable: %s", exc)
+            return {
+                "success": False,
+                "hydrated": False,
+                "reason": "model_import_failed",
+                "records_loaded": 0,
+            }
+
+        safe_limit = int(max_records or os.getenv("OBSERVABILITY_HYDRATE_MAX_RECORDS", "4000"))
+        safe_limit = max(100, min(safe_limit, 20000))
+
+        try:
+            rows = (
+                ObservabilityPredictionRecord.query
+                .order_by(ObservabilityPredictionRecord.recorded_at.asc())
+                .limit(safe_limit)
+                .all()
+            )
+        except Exception as exc:
+            logger.warning("⚠️ Failed reading observability prediction records: %s", exc)
+            rows = []
+
+        rebuilt_by_region: Dict[str, List[Dict[str, Any]]] = {}
+        for row in rows:
+            region_key = (row.region or "default").strip().lower()
+            entry = {
+                "ts": row.recorded_at.isoformat() if row.recorded_at else datetime.now().isoformat(),
+                "predicted_load_mw": _to_float(row.predicted_load_mw),
+                "actual_load_mw": _to_float(row.actual_load_mw),
+                "error_pct": _to_float(row.error_pct),
+                "forecast_id": row.forecast_id,
+                "forecast_datetime": row.forecast_datetime.isoformat() if row.forecast_datetime else None,
+                "horizon_hours": row.horizon_hours,
+                "features": {},
+                "degraded_mode": bool(row.degraded_mode),
+                "method": row.method,
+            }
+            if row.features_json:
+                try:
+                    parsed = json.loads(row.features_json)
+                    if isinstance(parsed, dict):
+                        entry["features"] = parsed
+                except Exception:
+                    pass
+            rebuilt_by_region.setdefault(region_key, []).append(entry)
+
+        # Restore latest snapshot (reference profiles, drift counters, retrain events).
+        snapshot_payload: Dict[str, Any] = {}
+        try:
+            snapshot = ObservabilityStateSnapshot.query.filter_by(
+                state_key="ml_observability"
+            ).first()
+            if snapshot and snapshot.state_json:
+                parsed = json.loads(snapshot.state_json)
+                if isinstance(parsed, dict):
+                    snapshot_payload = parsed
+        except Exception as exc:
+            logger.warning("⚠️ Failed reading observability state snapshot: %s", exc)
+
+        with self._lock:
+            self._drift_windows_by_region = {}
+            for region_key, entries in rebuilt_by_region.items():
+                self._drift_windows_by_region[region_key] = entries[-self._drift_window_size :]
+
+            self._reference_profiles_by_region = (
+                snapshot_payload.get("reference_profiles")
+                if isinstance(snapshot_payload.get("reference_profiles"), dict)
+                else {}
+            )
+            self._drift_state_by_region = (
+                snapshot_payload.get("drift_state")
+                if isinstance(snapshot_payload.get("drift_state"), dict)
+                else {}
+            )
+
+            retrain_events = snapshot_payload.get("retrain_events")
+            if isinstance(retrain_events, list):
+                self._retrain_events = retrain_events[-200:]
+            else:
+                self._retrain_events = []
+
+            self._last_retrain_check = (
+                snapshot_payload.get("last_retrain_check")
+                if isinstance(snapshot_payload.get("last_retrain_check"), dict)
+                else None
+            )
+
+            self._last_hydration_meta = {
+                "hydrated": True,
+                "hydrated_at": datetime.now().isoformat(),
+                "records_loaded": len(rows),
+                "regions_loaded": sorted(self._drift_windows_by_region.keys()),
+            }
+
+        return {
+            "success": True,
+            "hydrated": True,
+            "records_loaded": len(rows),
+            "regions_loaded": sorted(rebuilt_by_region.keys()),
+        }
+
+    # ------------------------------------------------------------------
+    def _persist_prediction_record(self, region_key: str, entry: Dict[str, Any]) -> None:
+        """Persist one prediction/actual row for restart-safe observability state."""
+
+        if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
+            return
+        if not has_app_context():
+            return
+
+        try:
+            from backend.models import db, ObservabilityPredictionRecord
+
+            recorded_at = datetime.now()
+            try:
+                raw_ts = entry.get("ts")
+                if raw_ts:
+                    recorded_at = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                recorded_at = datetime.now()
+
+            forecast_datetime = None
+            try:
+                raw_forecast_dt = entry.get("forecast_datetime")
+                if raw_forecast_dt:
+                    forecast_datetime = datetime.fromisoformat(str(raw_forecast_dt).replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                forecast_datetime = None
+
+            row = ObservabilityPredictionRecord(
+                region=(region_key or "default").strip().lower(),
+                forecast_id=int(entry.get("forecast_id")) if _to_float(entry.get("forecast_id")) is not None else None,
+                forecast_datetime=forecast_datetime,
+                horizon_hours=int(entry.get("horizon_hours")) if _to_float(entry.get("horizon_hours")) is not None else None,
+                predicted_load_mw=float(_to_float(entry.get("predicted_load_mw")) or 0.0),
+                actual_load_mw=_to_float(entry.get("actual_load_mw")),
+                error_pct=_to_float(entry.get("error_pct")),
+                features_json=json.dumps(entry.get("features") or {}, sort_keys=True),
+                degraded_mode=bool(entry.get("degraded_mode")),
+                method=str(entry.get("method") or "unknown"),
+                recorded_at=recorded_at,
+            )
+            db.session.add(row)
+            db.session.commit()
+        except Exception as exc:
+            try:
+                from backend.models import db
+                db.session.rollback()
+            except Exception:
+                pass
+            logger.debug("Observability prediction persistence skipped: %s", exc)
+
+    # ------------------------------------------------------------------
+    def _persist_state_snapshot_locked(self) -> None:
+        """Persist drift/retrain state snapshot; caller should hold lock or accept eventual consistency."""
+
+        if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
+            return
+        if not has_app_context():
+            return
+
+        try:
+            from backend.models import db, ObservabilityStateSnapshot
+
+            payload = {
+                "reference_profiles": self._reference_profiles_by_region,
+                "drift_state": self._drift_state_by_region,
+                "retrain_events": self._retrain_events[-200:],
+                "last_retrain_check": self._last_retrain_check,
+                "generated_at": datetime.now().isoformat(),
+            }
+            row = ObservabilityStateSnapshot.query.filter_by(state_key="ml_observability").first()
+            if row is None:
+                row = ObservabilityStateSnapshot(
+                    state_key="ml_observability",
+                    state_json=json.dumps(payload, default=str),
+                    updated_at=datetime.utcnow(),
+                )
+                db.session.add(row)
+            else:
+                row.state_json = json.dumps(payload, default=str)
+                row.updated_at = datetime.utcnow()
+            db.session.commit()
+        except Exception as exc:
+            try:
+                from backend.models import db
+                db.session.rollback()
+            except Exception:
+                pass
+            logger.debug("Observability state snapshot persistence skipped: %s", exc)
 
     # ------------------------------------------------------------------
     def get_dashboard_metrics(self) -> Dict:

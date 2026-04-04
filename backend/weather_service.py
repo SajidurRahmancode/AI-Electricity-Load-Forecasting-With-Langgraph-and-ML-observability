@@ -4,58 +4,67 @@ import os
 from dotenv import load_dotenv
 import json
 from datetime import datetime, timedelta
-import google.generativeai as genai
 import logging
+
+logger = logging.getLogger(__name__)
+
+# Gemini SDK is optional; service should still initialize without it.
+try:
+    import google.generativeai as genai
+    GEMINI_SDK_AVAILABLE = True
+except Exception as e:
+    genai = None
+    GEMINI_SDK_AVAILABLE = False
+    logger.warning(f"⚠️ Google Generative AI SDK not available: {e}")
 
 # Import LangChain dependencies with graceful fallbacks
 try:
     from langchain_google_genai import ChatGoogleGenerativeAI
-    from langchain.prompts import PromptTemplate
+    from langchain_core.prompts import PromptTemplate
     LANGCHAIN_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     LANGCHAIN_AVAILABLE = False
-    logger = logging.getLogger(__name__)
     logger.warning(f"⚠️ LangChain dependencies not available: {e}")
 
 # Import RAG service
 try:
     from backend.rag_service import WeatherRAGService
     RAG_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     RAG_AVAILABLE = False
-    print(f"⚠️ RAG service not available: {e}")
+    logger.warning(f"⚠️ RAG service not available: {e}")
 
 # Import LM Studio service
 try:
     from backend.lmstudio_service import LMStudioService
     LM_STUDIO_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     LM_STUDIO_AVAILABLE = False
-    print(f"⚠️ LM Studio service not available: {e}")
+    logger.warning(f"⚠️ LM Studio service not available: {e}")
 
 # Import LangChain + RAG service
 try:
     from backend.langchain_rag_service import LangChainRAGService
     LANGCHAIN_RAG_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     LANGCHAIN_RAG_AVAILABLE = False
-    print(f"⚠️ LangChain + RAG service not available: {e}")
+    logger.warning(f"⚠️ LangChain + RAG service not available: {e}")
 
 # Import LangGraph service
 try:
     from backend.langgraph_service import LangGraphWeatherService, LangGraphForecastService
     LANGGRAPH_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     LANGGRAPH_AVAILABLE = False
-    print(f"⚠️ LangGraph service not available: {e}")
+    logger.warning(f"⚠️ LangGraph service not available: {e}")
 
 # Import Ensemble service
 try:
     from backend.ensemble_service import EnsemblePredictionService
     ENSEMBLE_AVAILABLE = True
-except ImportError as e:
+except Exception as e:
     ENSEMBLE_AVAILABLE = False
-    print(f"⚠️ Ensemble service not available: {e}")
+    logger.warning(f"⚠️ Ensemble service not available: {e}")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -85,40 +94,44 @@ class WeatherPredictionService:
             # Try to load environment variables
             self.gemini_api_key = os.getenv('GEMINI_API_KEY')
             if self.gemini_api_key:
-                try:
-                    # Configure the Gemini AI
-                    genai.configure(api_key=self.gemini_api_key)
-                    
-                    # Initialize the LangChain Gemini model (if available)
-                    if LANGCHAIN_AVAILABLE:
-                        self.llm = ChatGoogleGenerativeAI(
-                            model="gemini-2.0-flash-exp",
-                            google_api_key=self.gemini_api_key,
-                            temperature=0.7,
-                            max_tokens=2000,
-                            convert_system_message_to_human=True
-                        )
-                        logger.info("✅ Gemini AI with LangChain initialized successfully")
-                    else:
-                        self.llm = None
-                        logger.warning("⚠️ LangChain not available, using basic Gemini API")
-                    
-                    self.gemini_available = True
-                    
-                    # Initialize RAG service with Gemini
-                    if RAG_AVAILABLE:
-                        try:
-                            self.rag_service = WeatherRAGService(
-                                weather_data_path=self.csv_path,
-                                gemini_api_key=self.gemini_api_key
-                            )
-                            logger.info("✅ RAG service initialized successfully")
-                        except Exception as rag_error:
-                            logger.warning(f"⚠️ RAG service initialization failed: {rag_error}")
-                            
-                except Exception as gemini_error:
-                    logger.warning(f"⚠️ Gemini AI initialization failed: {gemini_error}")
+                if not GEMINI_SDK_AVAILABLE:
+                    logger.warning("⚠️ GEMINI_API_KEY is set but Gemini SDK is unavailable - disabling Gemini features")
                     self.gemini_available = False
+                else:
+                    try:
+                        # Configure the Gemini AI
+                        genai.configure(api_key=self.gemini_api_key)
+
+                        # Initialize the LangChain Gemini model (if available)
+                        if LANGCHAIN_AVAILABLE:
+                            self.llm = ChatGoogleGenerativeAI(
+                                model="gemini-2.0-flash-exp",
+                                google_api_key=self.gemini_api_key,
+                                temperature=0.7,
+                                max_tokens=2000,
+                                convert_system_message_to_human=True
+                            )
+                            logger.info("✅ Gemini AI with LangChain initialized successfully")
+                        else:
+                            self.llm = None
+                            logger.warning("⚠️ LangChain not available, using basic Gemini API")
+
+                        self.gemini_available = True
+
+                        # Initialize RAG service with Gemini
+                        if RAG_AVAILABLE:
+                            try:
+                                self.rag_service = WeatherRAGService(
+                                    weather_data_path=self.csv_path,
+                                    gemini_api_key=self.gemini_api_key
+                                )
+                                logger.info("✅ RAG service initialized successfully")
+                            except Exception as rag_error:
+                                logger.warning(f"⚠️ RAG service initialization failed: {rag_error}")
+
+                    except Exception as gemini_error:
+                        logger.warning(f"⚠️ Gemini AI initialization failed: {gemini_error}")
+                        self.gemini_available = False
             else:
                 logger.warning("⚠️ GEMINI_API_KEY not found - Gemini AI features disabled")
                 
@@ -459,11 +472,8 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
             # Create the weather prompt
             prompt_result = self.create_weather_prompt(location, prediction_days)
             if prompt_result is None:
-                logger.error("❌ Failed to create weather prompt")
-                return {
-                    "error": "Unable to load weather data for prediction",
-                    "success": False
-                }
+                logger.warning("⚠️ Failed to create weather prompt - using statistical fallback")
+                return self.generate_statistical_prediction(location, prediction_days)
             
             prompt_template, prompt_vars = prompt_result
             
@@ -480,6 +490,10 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
             
             # Generate prediction using LangChain with proper 2024 syntax
             try:
+                if not self.llm:
+                    logger.warning("⚠️ Gemini LLM not available - using statistical fallback")
+                    return self.generate_statistical_prediction(location, prediction_days, prompt_vars)
+
                 logger.info("🤖 Calling Gemini AI through LangChain...")
                 
                 # Call the LLM directly with the formatted prompt string
@@ -511,11 +525,8 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
                     logger.info("🔄 Quota exceeded - using statistical fallback prediction...")
                     return self.generate_statistical_prediction(location, prediction_days, prompt_vars)
                 else:
-                    return {
-                        "error": f"AI prediction failed: {str(e)}",
-                        "success": False,
-                        "fallback_available": True
-                    }
+                    logger.warning("⚠️ AI prediction failed - using statistical fallback")
+                    return self.generate_statistical_prediction(location, prediction_days, prompt_vars)
             
         except Exception as e:
             logger.error(f"❌ Overall prediction error: {str(e)}")

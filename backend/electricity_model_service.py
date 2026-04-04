@@ -69,6 +69,7 @@ class ElectricityModelService:
         self._lock       = threading.Lock()
         self._load_error: Optional[str] = None
         self._artifacts_by_path: dict[str, dict] = {}
+        self._failed_artifact_mtime_by_path: dict[str, Optional[float]] = {}
         self._quantile_packs_by_path: dict[str, dict] = {}
 
     # ── Internal ──────────────────────────────────────────────────────────
@@ -80,22 +81,32 @@ class ElectricityModelService:
     def _load_artifact_for_path(self, model_path: str) -> Optional[dict]:
         """Load a model artifact by path and cache it."""
 
+        path = Path(model_path)
+        current_mtime = path.stat().st_mtime if path.exists() else None
+
         if model_path in self._artifacts_by_path:
             return self._artifacts_by_path[model_path]
+        if self._failed_artifact_mtime_by_path.get(model_path) == current_mtime:
+            return None
 
         with self._lock:
+            path = Path(model_path)
+            current_mtime = path.stat().st_mtime if path.exists() else None
             if model_path in self._artifacts_by_path:
                 return self._artifacts_by_path[model_path]
+            if self._failed_artifact_mtime_by_path.get(model_path) == current_mtime:
+                return None
             try:
                 import joblib
-                path = Path(model_path)
                 if not path.exists():
                     self._load_error = f"Model file not found: {model_path}"
                     log.warning("⚡ %s", self._load_error)
+                    self._failed_artifact_mtime_by_path[model_path] = None
                     return None
 
                 artifact = joblib.load(path)
                 self._artifacts_by_path[model_path] = artifact
+                self._failed_artifact_mtime_by_path.pop(model_path, None)
                 if model_path == self.PKL_PATH:
                     self._artifact = artifact
 
@@ -113,6 +124,7 @@ class ElectricityModelService:
             except Exception as exc:
                 self._load_error = str(exc)
                 log.error("⚡ Failed to load electricity model: %s", exc)
+                self._failed_artifact_mtime_by_path[model_path] = current_mtime
                 return None
 
     def _resolve_model_path(self, location: str | None) -> str:

@@ -30,7 +30,7 @@ def is_logged_in():
 
 def get_current_user():
     if is_logged_in():
-        return User.query.get(session['user_id'])
+        return db.session.get(User, session['user_id'])
     return None
 
 
@@ -531,7 +531,7 @@ def api_login():
 def api_get_profile():
     """Get current user profile (API)"""
     current_user_id = get_jwt_identity()
-    user = User.query.get(current_user_id)
+    user = db.session.get(User, current_user_id)
     
     if not user:
         return jsonify({'message': 'User not found'}), 404
