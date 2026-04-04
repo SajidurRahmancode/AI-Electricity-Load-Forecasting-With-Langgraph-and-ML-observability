@@ -6,14 +6,14 @@ from datetime import datetime
 
 # Import RAG dependencies
 try:
-    from langchain.vectorstores import Chroma
+    from langchain_community.vectorstores import Chroma
     from langchain_google_genai import GoogleGenerativeAIEmbeddings
-    from langchain.schema import Document
-    from langchain.text_splitter import RecursiveCharacterTextSplitter
+    from langchain_core.documents import Document
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
     RAG_IMPORTS_AVAILABLE = True
     logger = logging.getLogger(__name__)
     logger.info("✅ RAG dependencies imported successfully")
-except ImportError as e:
+except Exception as e:
     RAG_IMPORTS_AVAILABLE = False
     logger = logging.getLogger(__name__)
     logger.error(f"❌ RAG imports failed: {e}")

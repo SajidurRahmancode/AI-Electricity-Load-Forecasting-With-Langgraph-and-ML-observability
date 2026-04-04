@@ -39,6 +39,8 @@ class TierConfig:
 TIER_CONFIGS: Dict[str, TierConfig] = {
     "anonymous":     TierConfig(requests_per_hour=10,  burst_limit=1),
     "authenticated": TierConfig(requests_per_hour=60,  burst_limit=5),
+    # Service principals ingesting meter/SCADA actuals typically run in bursts.
+    "service_ingestion": TierConfig(requests_per_hour=600, burst_limit=20),
 }
 
 

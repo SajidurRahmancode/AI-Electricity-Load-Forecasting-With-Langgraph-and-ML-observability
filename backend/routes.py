@@ -1,15 +1,34 @@
 from flask import Blueprint, request, jsonify, render_template, session
-from flask_jwt_extended import jwt_required, get_jwt_identity
-from backend.models import db, User, Image, ForecastHealthSnapshot
+from flask_jwt_extended import jwt_required, get_jwt_identity, create_access_token
+from backend.models import (
+    db,
+    User,
+    Image,
+    ForecastHealthSnapshot,
+    LoadForecast,
+    LoadForecastAudit,
+    ForecastActualLoadLink,
+    ServiceReplayNonceGuard,
+    ServicePrincipalAuditLog,
+)
 from backend.extensions import csrf
 import json
+import hashlib
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
+import threading
+import time
 from functools import wraps
 from typing import Optional, Any, Dict, List
+from sqlalchemy import func
 
-from backend.auth_guard import require_auth, get_session_user_id
+from backend.auth_guard import (
+    require_auth,
+    require_auth_or_service,
+    get_session_user_id,
+    get_request_actor,
+)
 
 # ---------------------------------------------------------------------------
 # Production AI/ML infrastructure
@@ -42,6 +61,10 @@ except Exception as _prod_err:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+_SERVICE_REPLAY_LOCK = threading.Lock()
+_SERVICE_REPLAY_CACHE: Dict[str, float] = {}
+_SERVICE_AUDIT_FALLBACK: List[Dict[str, Any]] = []
+
 api = Blueprint('api', __name__)
 
 
@@ -56,7 +79,7 @@ def _get_jwt_user() -> Optional[User]:
     user_id = _coerce_user_id(get_jwt_identity())
     if user_id is None:
         return None
-    return User.query.get(user_id)
+    return db.session.get(User, user_id)
 
 
 def _admin_email_set() -> set:
@@ -139,6 +162,59 @@ def api_session_login():
     return jsonify({
         'message': 'Login successful',
         'user': user.to_dict_safe(),
+    }), 200
+
+
+@api.route('/auth/service-token', methods=['POST'])
+@csrf.exempt
+@require_auth
+def api_issue_service_token():
+    """Issue scoped JWT service token for machine-to-machine ingestion clients."""
+    actor_id = _coerce_user_id(session.get('user_id'))
+    actor = db.session.get(User, actor_id) if actor_id is not None else None
+    admin_check = _require_admin(actor)
+    if admin_check is not None:
+        return admin_check
+
+    data = request.get_json(silent=True) or {}
+    service_name = str(data.get('service_name') or '').strip()
+    if not service_name:
+        return jsonify({'error': 'service_name is required'}), 400
+
+    raw_scopes = data.get('scopes', ['actual-load:ingest'])
+    if isinstance(raw_scopes, str):
+        scopes = [s.strip() for s in raw_scopes.split() if s.strip()]
+    elif isinstance(raw_scopes, list):
+        scopes = [str(s).strip() for s in raw_scopes if str(s).strip()]
+    else:
+        scopes = []
+
+    if not scopes:
+        return jsonify({'error': 'At least one scope is required'}), 400
+
+    try:
+        expires_minutes = int(data.get('expires_minutes', 30))
+    except (TypeError, ValueError):
+        expires_minutes = 30
+    expires_minutes = max(5, min(expires_minutes, 24 * 60))
+
+    token = create_access_token(
+        identity=f"service:{service_name}",
+        expires_delta=timedelta(minutes=expires_minutes),
+        additional_claims={
+            'token_type': 'service',
+            'service_name': service_name,
+            'scopes': scopes,
+            'issued_by_user_id': actor.id if actor else None,
+        },
+    )
+
+    return jsonify({
+        'success': True,
+        'service_name': service_name,
+        'scopes': scopes,
+        'expires_minutes': expires_minutes,
+        'access_token': token,
     }), 200
 
 # Initialize weather service and WebSocket integration
@@ -290,7 +366,7 @@ def create_image():
     else:
         return jsonify({'message': 'Forbidden: cannot create images for another user'}), 403
 
-    if not User.query.get(target_user_id):
+    if not db.session.get(User, target_user_id):
         return jsonify({'message': 'User does not exist'}), 400
     
     new_image = Image(
@@ -435,6 +511,7 @@ def test_weather_service():
         }), 500
 
 @api.route('/weather/predict', methods=['GET', 'POST'])
+@csrf.exempt
 @require_auth
 def predict_weather():
     """Weather prediction endpoint using LangChain and Gemini AI"""
@@ -877,30 +954,54 @@ def predict_weather_multiquery_rag():
                 "error": "Weather service not available",
                 "success": False
             }), 500
+
+        # Get request data
+        data = request.get_json(silent=True) or {}
+        if not data:
+            return jsonify({"error": "No data provided"}), 400
+
+        location = data.get('location', 'Tokyo')
+        try:
+            days = int(data.get('days', data.get('timeframe', 3)))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Days/timeframe must be an integer"}), 400
+        season = data.get('season', None)
+        try:
+            k = int(data.get('k', 10))
+        except (TypeError, ValueError):
+            k = 10
+
+        # Validate inputs
+        if days < 1 or days > 14:
+            return jsonify({"error": "Days must be between 1 and 14"}), 400
+
+        if k < 5 or k > 20:
+            k = 10  # Default to 10
         
         if not ws.rag_service or not ws.rag_service.is_available():
-            logger.error("❌ RAG service not available")
+            logger.warning("⚠️ RAG service not available - falling back to hybrid prediction")
+            fallback_result = ws.predict_weather_hybrid(
+                location=location,
+                prediction_days=days,
+                prefer_local=True
+            )
+            if fallback_result and fallback_result.get('success'):
+                fallback_result['method'] = 'multi-query-rag-fallback-hybrid'
+                fallback_result['fallback_reason'] = 'rag_service_unavailable'
+                ledger_entry = _persist_forecast_ledger_entry(
+                    result=fallback_result,
+                    request_data=data,
+                    default_location=location,
+                    default_method='multiquery_rag_fallback',
+                )
+                if ledger_entry:
+                    fallback_result.update(ledger_entry)
+                return jsonify(fallback_result), 200
+
             return jsonify({
                 "error": "RAG service not available",
                 "success": False
             }), 503
-        
-        # Get request data
-        data = request.get_json()
-        if not data:
-            return jsonify({"error": "No data provided"}), 400
-        
-        location = data.get('location', 'Tokyo')
-        days = int(data.get('days', 3))
-        season = data.get('season', None)
-        k = int(data.get('k', 10))
-        
-        # Validate inputs
-        if days < 1 or days > 14:
-            return jsonify({"error": "Days must be between 1 and 14"}), 400
-        
-        if k < 5 or k > 20:
-            k = 10  # Default to 10
         
         logger.info(f"🔍 Multi-Query RAG for {location}, {days} days, season={season}, k={k}")
         
@@ -1014,6 +1115,15 @@ Format your response as a clear, day-by-day forecast."""
             'method': f'multi-query-rag-{method_used}',
             'timestamp': datetime.now().isoformat()
         }
+
+        ledger_entry = _persist_forecast_ledger_entry(
+            result=response,
+            request_data=data,
+            default_location=location,
+            default_method=response.get('method') or 'multiquery_rag_forecast',
+        )
+        if ledger_entry:
+            response.update(ledger_entry)
         
         logger.info(f"✅ Multi-Query RAG prediction successful: {method_used}")
         return jsonify(response), 200
@@ -1329,6 +1439,15 @@ def predict_weather_langgraph():
                     result['forecast_days']     = parsed_forecast['predictions']
                     result['forecast_analysis'] = parsed_forecast.get('analysis', '')
                     logger.info(f"✅ Forecast parsed server-side: {len(result['forecast_days'])} days")
+
+            ledger_entry = _persist_forecast_ledger_entry(
+                result=result,
+                request_data=data,
+                default_location=location,
+                default_method='langgraph_forecast',
+            )
+            if ledger_entry:
+                result.update(ledger_entry)
             return jsonify(result), 200
         else:
             logger.error(f"❌ LangGraph multi-agent prediction failed")
@@ -1606,6 +1725,14 @@ def predict_weather_ensemble():
             }), 504
 
         if result and result.get('success'):
+            ledger_entry = _persist_forecast_ledger_entry(
+                result=result,
+                request_data=data,
+                default_location=location,
+                default_method='ensemble_forecast',
+            )
+            if ledger_entry:
+                result.update(ledger_entry)
             logger.info("✅ Ensemble prediction successful")
             return jsonify(result), 200
         else:
@@ -1692,6 +1819,546 @@ def _as_float(value: Any) -> Optional[float]:
             return None
         return float(value)
     except (TypeError, ValueError):
+        return None
+
+
+def _as_int(value: Any) -> Optional[int]:
+    try:
+        if value is None:
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_iso_datetime(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        # Support UTC suffix while keeping local naive behavior used by existing code.
+        return datetime.fromisoformat(text.replace('Z', '+00:00')).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _parse_service_request_timestamp(raw_value: Any) -> Optional[datetime]:
+    """Parse service timestamp from epoch-seconds or ISO-8601 header values."""
+    if raw_value is None:
+        return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+
+    try:
+        # Accept whole-second unix timestamps.
+        if text.isdigit():
+            return datetime.utcfromtimestamp(int(text))
+        as_float = float(text)
+        if as_float > 1_000_000_000:
+            return datetime.utcfromtimestamp(as_float)
+    except (TypeError, ValueError, OverflowError):
+        pass
+
+    return _as_iso_datetime(text)
+
+
+def _service_replay_window_seconds() -> int:
+    try:
+        value = int(os.getenv('SERVICE_REPLAY_WINDOW_SECONDS', '300'))
+    except (TypeError, ValueError):
+        value = 300
+    return max(30, min(value, 3600))
+
+
+def _cleanup_service_replay_cache(now_epoch: float) -> None:
+    expired = [key for key, expiry in _SERVICE_REPLAY_CACHE.items() if expiry <= now_epoch]
+    for key in expired:
+        _SERVICE_REPLAY_CACHE.pop(key, None)
+
+
+def _validate_service_replay_guard(actor: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate timestamp+nonce and enforce dedupe for service ingestion requests."""
+    if (actor or {}).get('actor_type') != 'service_account':
+        return {'success': True, 'mode': 'not_service'}
+
+    service_name = str(actor.get('service_name') or '').strip() or 'unknown_service'
+    nonce = str(request.headers.get('X-Service-Nonce') or '').strip()
+    ts_raw = request.headers.get('X-Service-Timestamp')
+    request_ts = _parse_service_request_timestamp(ts_raw)
+
+    if not nonce:
+        return {
+            'success': False,
+            'status_code': 400,
+            'error': 'Missing X-Service-Nonce header',
+            'service_name': service_name,
+            'nonce': nonce,
+        }
+    if len(nonce) < 8 or len(nonce) > 128:
+        return {
+            'success': False,
+            'status_code': 400,
+            'error': 'X-Service-Nonce must be between 8 and 128 characters',
+            'service_name': service_name,
+            'nonce': nonce,
+        }
+    if request_ts is None:
+        return {
+            'success': False,
+            'status_code': 400,
+            'error': 'Missing or invalid X-Service-Timestamp header',
+            'service_name': service_name,
+            'nonce': nonce,
+        }
+
+    now = datetime.utcnow()
+    now_epoch = time.time()
+    window_seconds = _service_replay_window_seconds()
+    drift = abs((now - request_ts).total_seconds())
+    if drift > window_seconds:
+        return {
+            'success': False,
+            'status_code': 401,
+            'error': f'Service timestamp outside allowed replay window ({window_seconds}s)',
+            'service_name': service_name,
+            'nonce': nonce,
+            'request_timestamp': request_ts,
+        }
+
+    request_hash = _hash_payload({
+        'service_name': service_name,
+        'path': request.path,
+        'method': request.method,
+        'payload': payload or {},
+        'timestamp': request_ts.isoformat(),
+    })
+
+    expires_at = now + timedelta(seconds=window_seconds)
+
+    # Primary dedupe store: DB table.
+    try:
+        existing = ServiceReplayNonceGuard.query.filter_by(
+            service_name=service_name,
+            nonce=nonce,
+        ).first()
+        if existing and existing.expires_at and existing.expires_at >= now:
+            return {
+                'success': False,
+                'status_code': 409,
+                'error': 'Replay detected: nonce already used in active replay window',
+                'service_name': service_name,
+                'nonce': nonce,
+                'request_timestamp': request_ts,
+            }
+
+        # Best-effort cleanup keeps dedupe table bounded.
+        ServiceReplayNonceGuard.query.filter(
+            ServiceReplayNonceGuard.expires_at < now
+        ).delete(synchronize_session=False)
+
+        if existing:
+            existing.request_hash = request_hash
+            existing.request_timestamp = request_ts
+            existing.expires_at = expires_at
+        else:
+            db.session.add(ServiceReplayNonceGuard(
+                service_name=service_name,
+                nonce=nonce,
+                request_hash=request_hash,
+                request_timestamp=request_ts,
+                expires_at=expires_at,
+            ))
+        db.session.commit()
+
+        return {
+            'success': True,
+            'mode': 'db',
+            'service_name': service_name,
+            'nonce': nonce,
+            'request_timestamp': request_ts,
+            'request_hash': request_hash,
+        }
+    except Exception as exc:
+        db.session.rollback()
+        logger.debug('Service replay DB guard fallback engaged: %s', exc)
+
+    # Fallback dedupe store: in-memory cache.
+    cache_key = f'{service_name}:{nonce}'
+    with _SERVICE_REPLAY_LOCK:
+        _cleanup_service_replay_cache(now_epoch)
+        existing_expiry = _SERVICE_REPLAY_CACHE.get(cache_key)
+        if existing_expiry and existing_expiry > now_epoch:
+            return {
+                'success': False,
+                'status_code': 409,
+                'error': 'Replay detected: nonce already used in active replay window',
+                'service_name': service_name,
+                'nonce': nonce,
+                'request_timestamp': request_ts,
+            }
+        _SERVICE_REPLAY_CACHE[cache_key] = now_epoch + window_seconds
+
+    return {
+        'success': True,
+        'mode': 'memory_fallback',
+        'service_name': service_name,
+        'nonce': nonce,
+        'request_timestamp': request_ts,
+        'request_hash': request_hash,
+    }
+
+
+def _record_service_principal_audit(
+    actor: Dict[str, Any],
+    response_status: int,
+    outcome: str,
+    details: Optional[Dict[str, Any]] = None,
+    *,
+    required_scope: str = 'actual-load:ingest',
+    nonce: Optional[str] = None,
+    request_timestamp: Optional[datetime] = None,
+    replay_blocked: bool = False,
+    rate_limited: bool = False,
+    latency_ms: Optional[float] = None,
+) -> None:
+    """Write service-principal audit row; fallback to memory if DB unavailable."""
+    if (actor or {}).get('actor_type') != 'service_account':
+        return
+
+    service_name = str(actor.get('service_name') or 'unknown_service')
+    payload = {
+        'service_name': service_name,
+        'endpoint': request.path,
+        'method': request.method,
+        'required_scope': required_scope,
+        'nonce': nonce,
+        'request_timestamp': request_timestamp.isoformat() if request_timestamp else None,
+        'response_status': int(response_status),
+        'outcome': str(outcome),
+        'replay_blocked': bool(replay_blocked),
+        'rate_limited': bool(rate_limited),
+        'latency_ms': latency_ms,
+        'details_json': json.dumps(details or {}, default=str),
+        'ip_address': request.remote_addr,
+        'created_at': datetime.utcnow().isoformat(),
+    }
+
+    try:
+        db.session.add(ServicePrincipalAuditLog(
+            service_name=payload['service_name'],
+            endpoint=payload['endpoint'],
+            method=payload['method'],
+            required_scope=payload['required_scope'],
+            nonce=payload['nonce'],
+            request_timestamp=request_timestamp,
+            response_status=payload['response_status'],
+            outcome=payload['outcome'],
+            replay_blocked=payload['replay_blocked'],
+            rate_limited=payload['rate_limited'],
+            latency_ms=payload['latency_ms'],
+            details_json=payload['details_json'],
+            ip_address=payload['ip_address'],
+        ))
+        db.session.commit()
+        return
+    except Exception as exc:
+        db.session.rollback()
+        logger.debug('Service principal audit DB fallback engaged: %s', exc)
+
+    with _SERVICE_REPLAY_LOCK:
+        _SERVICE_AUDIT_FALLBACK.append(payload)
+        if len(_SERVICE_AUDIT_FALLBACK) > 500:
+            del _SERVICE_AUDIT_FALLBACK[:-500]
+
+
+def _read_service_principal_audit(service_name: Optional[str], status_code: Optional[int], limit: int) -> List[Dict[str, Any]]:
+    """Read principal audit rows from DB, with memory fallback."""
+    safe_limit = max(1, min(limit, 200))
+
+    try:
+        query = ServicePrincipalAuditLog.query
+        if service_name:
+            query = query.filter(ServicePrincipalAuditLog.service_name == service_name)
+        if status_code is not None:
+            query = query.filter(ServicePrincipalAuditLog.response_status == int(status_code))
+        rows = query.order_by(ServicePrincipalAuditLog.created_at.desc()).limit(safe_limit).all()
+        out = []
+        for row in rows:
+            item = row.to_dict()
+            try:
+                item['details'] = json.loads(item.get('details_json') or '{}')
+            except Exception:
+                item['details'] = {}
+            out.append(item)
+        return out
+    except Exception:
+        pass
+
+    with _SERVICE_REPLAY_LOCK:
+        items = list(_SERVICE_AUDIT_FALLBACK)
+
+    if service_name:
+        items = [item for item in items if item.get('service_name') == service_name]
+    if status_code is not None:
+        items = [item for item in items if int(item.get('response_status', 0)) == int(status_code)]
+
+    items = sorted(items, key=lambda x: x.get('created_at') or '', reverse=True)
+    trimmed = items[:safe_limit]
+    out = []
+    for item in trimmed:
+        clone = dict(item)
+        try:
+            clone['details'] = json.loads(clone.get('details_json') or '{}')
+        except Exception:
+            clone['details'] = {}
+        out.append(clone)
+    return out
+
+
+def _hash_payload(payload: Any) -> str:
+    try:
+        serialized = json.dumps(payload, sort_keys=True, default=str)
+    except Exception:
+        serialized = str(payload)
+    return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
+
+
+def _extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:
+    if not isinstance(result, dict):
+        return None
+    for key in ('predicted_avg_mw', 'predicted_load_mw', 'forecast_load_mw'):
+        value = _as_float(result.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _infer_horizon_hours(request_data: Dict[str, Any], result: Dict[str, Any]) -> int:
+    hours = _as_float((request_data or {}).get('horizon_hours'))
+    if hours is None:
+        for key in ('days', 'prediction_days', 'timeframe'):
+            days = _as_float((request_data or {}).get(key))
+            if days is not None:
+                hours = days * 24.0
+                break
+    if hours is None:
+        for key in ('days', 'prediction_days', 'timeframe'):
+            days = _as_float((result or {}).get(key))
+            if days is not None:
+                hours = days * 24.0
+                break
+    if hours is None:
+        hours = 24.0
+    return int(max(1, min(24 * 14, round(hours))))
+
+
+def _persist_forecast_ledger_entry(
+    result: Dict[str, Any],
+    request_data: Dict[str, Any],
+    default_location: str,
+    default_method: str,
+) -> Optional[Dict[str, Any]]:
+    """Persist forecast output for auditability and deterministic feedback linking."""
+    if not isinstance(result, dict) or not result.get('success'):
+        return None
+
+    predicted = _extract_predicted_load_mw(result)
+    if predicted is None:
+        return None
+
+    location = str(
+        result.get('model_region')
+        or (request_data or {}).get('region')
+        or (request_data or {}).get('location')
+        or default_location
+        or 'default'
+    ).strip() or 'default'
+
+    method = str(result.get('method') or default_method)
+    horizon_hours = _infer_horizon_hours(request_data or {}, result)
+    actor = get_request_actor()
+    actor_id = _as_int(actor.get('actor_id'))
+    actor_type = str(actor.get('actor_type') or 'session_user')
+
+    model_info = (result.get('model_info') or {}) if isinstance(result.get('model_info'), dict) else {}
+    model_path = str(result.get('model_path') or model_info.get('model_path') or '') or None
+    model_version = str(
+        result.get('model_version')
+        or model_info.get('version')
+        or model_info.get('model_type')
+        or ''
+    ) or None
+
+    features_payload = {
+        'forecast_temp': (request_data or {}).get('forecast_temp'),
+        'forecast_humidity': (request_data or {}).get('forecast_humidity'),
+        'forecast_solar': (request_data or {}).get('forecast_solar'),
+        'forecast_wind': (request_data or {}).get('forecast_wind'),
+        'forecast_rain': (request_data or {}).get('forecast_rain'),
+        'forecast_cloud': (request_data or {}).get('forecast_cloud'),
+        'belnder_forecast': (request_data or {}).get('belnder_forecast'),
+        'is_holiday': (request_data or {}).get('is_holiday'),
+        'season': (request_data or {}).get('season'),
+        'days': (request_data or {}).get('days')
+        or (request_data or {}).get('prediction_days')
+        or (request_data or {}).get('timeframe'),
+    }
+
+    try:
+        forecast_row = LoadForecast(
+            location=location,
+            forecast_datetime=datetime.now(),
+            horizon_hours=horizon_hours,
+            method=method,
+            predicted_load_mw=float(predicted),
+        )
+        db.session.add(forecast_row)
+        db.session.flush()
+
+        audit_row = LoadForecastAudit(
+            forecast_id=forecast_row.id,
+            region=(location or 'default').strip().lower(),
+            model_path=model_path,
+            model_version=model_version,
+            features_hash=_hash_payload(features_payload),
+            request_fingerprint=_hash_payload(request_data or {}),
+            actor_type=actor_type,
+            actor_id=actor_id,
+        )
+        db.session.add(audit_row)
+        db.session.commit()
+
+        return {
+            'forecast_id': forecast_row.id,
+            'forecast_datetime': forecast_row.forecast_datetime.isoformat() if forecast_row.forecast_datetime else None,
+            'horizon_hours': forecast_row.horizon_hours,
+            'model_path': audit_row.model_path,
+            'model_version': audit_row.model_version,
+            'features_hash': audit_row.features_hash,
+        }
+    except Exception as exc:
+        db.session.rollback()
+        logger.warning('⚠️ Failed to persist forecast ledger entry: %s', exc)
+        return None
+
+
+def _resolve_forecast_for_actual_submission(
+    payload: Dict[str, Any],
+    region_hint: str,
+) -> Dict[str, Any]:
+    """Resolve a forecast row deterministically via forecast_id or composite key."""
+    forecast_id = _as_int((payload or {}).get('forecast_id'))
+    if forecast_id is not None:
+        forecast_row = db.session.get(LoadForecast, forecast_id)
+        if forecast_row is None:
+            return {
+                'success': False,
+                'status_code': 404,
+                'error': f'forecast_id {forecast_id} was not found',
+            }
+        return {
+            'success': True,
+            'record': forecast_row,
+            'match_method': 'forecast_id',
+            'matcher_inputs': {'forecast_id': forecast_id},
+        }
+
+    composite_dt = _as_iso_datetime((payload or {}).get('forecast_datetime'))
+    horizon_hours = _as_int((payload or {}).get('horizon_hours'))
+
+    if composite_dt is None or horizon_hours is None:
+        return {
+            'success': False,
+            'status_code': 400,
+            'error': (
+                'Provide forecast_id or all composite keys: '
+                'region, forecast_datetime, horizon_hours'
+            ),
+        }
+
+    region_key = (region_hint or '').strip().lower()
+    rows = (
+        LoadForecast.query
+        .filter(func.lower(LoadForecast.location) == region_key)
+        .filter(LoadForecast.horizon_hours == horizon_hours)
+        .filter(
+            LoadForecast.forecast_datetime >= (composite_dt - timedelta(minutes=1)),
+            LoadForecast.forecast_datetime <= (composite_dt + timedelta(minutes=1)),
+        )
+        .order_by(LoadForecast.forecast_datetime.desc())
+        .limit(2)
+        .all()
+    )
+
+    if not rows:
+        return {
+            'success': False,
+            'status_code': 404,
+            'error': 'No forecast matched region + forecast_datetime + horizon_hours',
+        }
+    if len(rows) > 1:
+        return {
+            'success': False,
+            'status_code': 409,
+            'error': 'Ambiguous forecast match for provided composite key',
+        }
+
+    return {
+        'success': True,
+        'record': rows[0],
+        'match_method': 'composite_key',
+        'matcher_inputs': {
+            'region': region_key,
+            'forecast_datetime': composite_dt.isoformat(),
+            'horizon_hours': horizon_hours,
+        },
+    }
+
+
+def _get_actual_link_by_forecast_id(forecast_id: int) -> Optional[ForecastActualLoadLink]:
+    try:
+        return ForecastActualLoadLink.query.filter_by(forecast_id=int(forecast_id)).first()
+    except Exception:
+        return None
+
+
+def _persist_forecast_actual_link(
+    forecast_row: LoadForecast,
+    actual_load_mw: float,
+    match_method: str,
+    matcher_inputs: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    predicted = _as_float(forecast_row.predicted_load_mw)
+    actual = _as_float(actual_load_mw)
+    if predicted is None or actual is None or actual <= 0:
+        return None
+
+    try:
+        actor = get_request_actor()
+        actor_type = str(actor.get('actor_type') or 'session_user')
+
+        row = ForecastActualLoadLink(
+            forecast_id=forecast_row.id,
+            region=(forecast_row.location or 'default').strip().lower(),
+            forecast_datetime=forecast_row.forecast_datetime,
+            horizon_hours=int(forecast_row.horizon_hours or 24),
+            predicted_load_mw=float(predicted),
+            actual_load_mw=float(actual),
+            error_pct=round(abs(actual - predicted) / actual, 6),
+            match_method=match_method,
+            matcher_inputs_json=json.dumps(matcher_inputs or {}, sort_keys=True),
+            ingested_by=actor_type,
+            ingested_by_id=_as_int(actor.get('actor_id')),
+        )
+        db.session.add(row)
+        db.session.commit()
+        return row.to_dict()
+    except Exception as exc:
+        db.session.rollback()
+        logger.warning('⚠️ Failed to persist forecast actual link: %s', exc)
         return None
 
 
@@ -1855,69 +2522,176 @@ def _build_forecast_health_status_flags(metrics: Dict[str, Any], thresholds: Dic
 
 @api.route('/forecast/actual-load', methods=['POST'])
 @csrf.exempt
-@require_auth
+@require_auth_or_service(required_scope='actual-load:ingest')
 def forecast_submit_actual_load():
     """Submit actual load observations to close the forecast feedback loop."""
+    start_ts = time.time()
+    actor = get_request_actor()
+    service_rate_key = None
+    replay_meta: Dict[str, Any] = {}
+
+    def _audit_service(status_code: int, outcome: str, details: Optional[Dict[str, Any]] = None, *, replay_blocked: bool = False, rate_limited: bool = False):
+        _record_service_principal_audit(
+            actor=actor,
+            response_status=status_code,
+            outcome=outcome,
+            details=details,
+            nonce=replay_meta.get('nonce'),
+            request_timestamp=replay_meta.get('request_timestamp'),
+            replay_blocked=replay_blocked,
+            rate_limited=rate_limited,
+            latency_ms=round((time.time() - start_ts) * 1000.0, 3),
+        )
+
     if not (PRODUCTION_GUARDS and observability):
+        _audit_service(503, 'observability_unavailable', {'error': 'Forecast observability unavailable'})
         return jsonify({
             'success': False,
             'error': 'Forecast observability is not available',
         }), 503
 
     data = request.get_json(silent=True) or {}
+
+    if actor.get('actor_type') == 'service_account':
+        service_name = str(actor.get('service_name') or 'unknown_service').strip()
+        service_rate_key = f'service:{service_name}'
+        if PRODUCTION_GUARDS and rate_limiter:
+            allowed, rl_info = rate_limiter.check(service_rate_key, 'service_ingestion')
+            if not allowed:
+                _audit_service(429, 'rate_limited', rl_info, rate_limited=True)
+                return jsonify({'success': False, **rl_info}), 429
+
+        replay_meta = _validate_service_replay_guard(actor, data)
+        if not replay_meta.get('success'):
+            code = int(replay_meta.get('status_code') or 400)
+            _audit_service(
+                code,
+                'replay_validation_failed',
+                {'error': replay_meta.get('error')},
+                replay_blocked=(code == 409),
+            )
+            return jsonify({
+                'success': False,
+                'error': replay_meta.get('error') or 'Replay validation failed',
+            }), code
+
     region = str(data.get('region') or data.get('location') or 'default').strip() or 'default'
 
-    actual_load = _as_float(data.get('actual_load_mw'))
-    if actual_load is None or actual_load <= 0:
-        return jsonify({
-            'success': False,
-            'error': 'actual_load_mw must be a positive numeric value',
-        }), 400
-
-    predicted_load = _as_float(data.get('predicted_load_mw'))
-    high_load_quantile = _as_float(data.get('high_load_quantile'))
-    window_size = data.get('window_size', 200)
     try:
-        window_size = int(window_size)
-    except (TypeError, ValueError):
-        window_size = 200
+        actual_load = _as_float(data.get('actual_load_mw'))
+        if actual_load is None or actual_load <= 0:
+            _audit_service(400, 'validation_failed', {'error': 'actual_load_mw must be positive'})
+            return jsonify({
+                'success': False,
+                'error': 'actual_load_mw must be a positive numeric value',
+            }), 400
 
-    features = data.get('features') if isinstance(data.get('features'), dict) else {
-        'forecast_temp': data.get('forecast_temp'),
-        'forecast_humidity': data.get('forecast_humidity'),
-        'forecast_solar': data.get('forecast_solar'),
-        'forecast_wind': data.get('forecast_wind'),
-        'forecast_rain': data.get('forecast_rain'),
-        'forecast_cloud': data.get('forecast_cloud'),
-        'is_holiday': data.get('is_holiday'),
-        'days': data.get('days'),
-    }
+        resolution = _resolve_forecast_for_actual_submission(data, region)
+        if not resolution.get('success'):
+            code = int(resolution.get('status_code') or 400)
+            _audit_service(code, 'forecast_resolution_failed', {'error': resolution.get('error')})
+            return jsonify({
+                'success': False,
+                'error': resolution.get('error') or 'Unable to resolve forecast record',
+            }), code
 
-    submission = observability.record_actual_load_observation(
-        region=region,
-        actual_load_mw=actual_load,
-        predicted_load_mw=predicted_load,
-        method='forecast_actual_ingestion',
-        features=features,
-        degraded_mode=bool(data.get('degraded_mode')),
-    )
+        forecast_row = resolution['record']
+        forecast_id = int(forecast_row.id)
+        resolved_predicted = _as_float(forecast_row.predicted_load_mw)
+        if resolved_predicted is None:
+            _audit_service(500, 'resolved_prediction_invalid', {'forecast_id': forecast_id})
+            return jsonify({
+                'success': False,
+                'error': 'Resolved forecast has invalid predicted_load_mw',
+            }), 500
 
-    if not submission.get('success'):
-        return jsonify(submission), 400
+        provided_predicted = _as_float(data.get('predicted_load_mw'))
+        if provided_predicted is not None and abs(provided_predicted - resolved_predicted) > 1e-6:
+            _audit_service(409, 'prediction_mismatch', {'forecast_id': forecast_id})
+            return jsonify({
+                'success': False,
+                'error': 'predicted_load_mw does not match resolved forecast prediction',
+                'forecast_id': forecast_id,
+                'resolved_predicted_load_mw': resolved_predicted,
+            }), 409
 
-    metrics = observability.compute_forecast_health_metrics(
-        region=submission.get('region', region),
-        window_size=window_size,
-        high_load_quantile=high_load_quantile if high_load_quantile is not None else 0.90,
-    )
-    snapshot = _persist_forecast_health_snapshot(submission.get('region', region), metrics)
+        existing_link = _get_actual_link_by_forecast_id(forecast_id)
+        if existing_link is not None:
+            _audit_service(409, 'already_linked', {'forecast_id': forecast_id}, replay_blocked=False)
+            return jsonify({
+                'success': False,
+                'error': 'Forecast already has an attached actual load',
+                'forecast_id': forecast_id,
+                'existing_link': existing_link.to_dict(),
+            }), 409
 
-    return jsonify({
-        'success': True,
-        'submission': submission,
-        'forecast_health': metrics,
-        'snapshot': snapshot,
-    }), 200
+        high_load_quantile = _as_float(data.get('high_load_quantile'))
+        window_size = data.get('window_size', 200)
+        try:
+            window_size = int(window_size)
+        except (TypeError, ValueError):
+            window_size = 200
+
+        features = data.get('features') if isinstance(data.get('features'), dict) else {
+            'forecast_temp': data.get('forecast_temp'),
+            'forecast_humidity': data.get('forecast_humidity'),
+            'forecast_solar': data.get('forecast_solar'),
+            'forecast_wind': data.get('forecast_wind'),
+            'forecast_rain': data.get('forecast_rain'),
+            'forecast_cloud': data.get('forecast_cloud'),
+            'is_holiday': data.get('is_holiday'),
+            'days': data.get('days'),
+        }
+
+        region = str(forecast_row.location or region).strip().lower() or 'default'
+
+        submission = observability.record_actual_load_observation(
+            region=region,
+            actual_load_mw=actual_load,
+            predicted_load_mw=resolved_predicted,
+            forecast_id=forecast_id,
+            forecast_datetime=forecast_row.forecast_datetime.isoformat() if forecast_row.forecast_datetime else None,
+            horizon_hours=int(forecast_row.horizon_hours or 24),
+            method='forecast_actual_ingestion',
+            features=features,
+            degraded_mode=bool(data.get('degraded_mode')),
+        )
+
+        if not submission.get('success'):
+            _audit_service(400, 'submission_failed', {'submission': submission})
+            return jsonify(submission), 400
+
+        link_payload = _persist_forecast_actual_link(
+            forecast_row=forecast_row,
+            actual_load_mw=float(actual_load),
+            match_method=resolution.get('match_method') or 'forecast_id',
+            matcher_inputs=resolution.get('matcher_inputs') or {},
+        )
+
+        metrics = observability.compute_forecast_health_metrics(
+            region=submission.get('region', region),
+            window_size=window_size,
+            high_load_quantile=high_load_quantile if high_load_quantile is not None else 0.90,
+        )
+        snapshot = _persist_forecast_health_snapshot(submission.get('region', region), metrics)
+
+        _audit_service(200, 'ingestion_success', {'forecast_id': forecast_id, 'link_persisted': bool(link_payload)})
+        return jsonify({
+            'success': True,
+            'forecast_id': forecast_id,
+            'match_method': resolution.get('match_method') or 'forecast_id',
+            'submission': submission,
+            'forecast_actual_link': link_payload,
+            'link_persisted': bool(link_payload),
+            'forecast_health': metrics,
+            'snapshot': snapshot,
+        }), 200
+    finally:
+        if service_rate_key and PRODUCTION_GUARDS and rate_limiter:
+            try:
+                rate_limiter.release(service_rate_key)
+            except Exception:
+                pass
 
 
 @api.route('/forecast/health', methods=['GET'])
@@ -2073,6 +2847,45 @@ def reset_rate_limit_user(user_id: str):
     }), 200
 
 
+@api.route('/monitoring/service-principal-audit', methods=['GET'])
+@require_auth
+def monitoring_service_principal_audit():
+    """Admin endpoint for principal-level service ingestion audit records."""
+    actor_id = _coerce_user_id(session.get('user_id'))
+    actor = db.session.get(User, actor_id) if actor_id is not None else None
+    admin_check = _require_admin(actor)
+    if admin_check is not None:
+        return admin_check
+
+    service_name = str(request.args.get('service_name') or '').strip() or None
+
+    raw_status = request.args.get('status_code')
+    try:
+        status_code = int(raw_status) if raw_status is not None else None
+    except (TypeError, ValueError):
+        status_code = None
+
+    try:
+        limit = int(request.args.get('limit', 50))
+    except (TypeError, ValueError):
+        limit = 50
+
+    rows = _read_service_principal_audit(
+        service_name=service_name,
+        status_code=status_code,
+        limit=limit,
+    )
+
+    return jsonify({
+        'success': True,
+        'service_name': service_name,
+        'status_code_filter': status_code,
+        'count': len(rows),
+        'rows': rows,
+        'generated_at': datetime.now().isoformat(),
+    }), 200
+
+
 # ---------------------------------------------------------------------------
 # Electricity load models
 """Electricity load model services.
@@ -2144,6 +2957,9 @@ def _record_electricity_prediction_observability(result: dict, request_data: dic
             ),
             predicted_load_mw=float(predicted),
             actual_load_mw=request_data.get("actual_load_mw"),
+            forecast_id=_as_int(result.get("forecast_id")),
+            forecast_datetime=result.get("forecast_datetime"),
+            horizon_hours=_as_int(result.get("horizon_hours")),
             degraded_mode=bool(result.get("degraded_mode")),
             method=result.get("method") or default_method,
             features={
@@ -2243,6 +3059,15 @@ def predict_electricity_load():
                 result["method"] = "electricity_model_rf_primary"
             elif "gradientboosting" in model_type:
                 result["method"] = "electricity_model_gb_legacy"
+
+            ledger_entry = _persist_forecast_ledger_entry(
+                result=result,
+                request_data=data,
+                default_location=location,
+                default_method=result.get("method") or "electricity_model_primary",
+            )
+            if ledger_entry:
+                result.update(ledger_entry)
 
         _record_electricity_prediction_observability(
             result=result,
@@ -2370,6 +3195,14 @@ def predict_electricity_load_rf():
         )
         if result.get("success"):
             result["method"] = "electricity_model_rf_experiment"
+            ledger_entry = _persist_forecast_ledger_entry(
+                result=result,
+                request_data=data,
+                default_location=location,
+                default_method=result.get("method") or "electricity_model_rf_experiment",
+            )
+            if ledger_entry:
+                result.update(ledger_entry)
             logger.info(
                 "⚡ RF electricity prediction success user_id=%s location=%s days=%s avg_mw=%s",
                 user_id,
@@ -2453,6 +3286,14 @@ def predict_electricity_load_gb():
 
         if result.get("success"):
             result["method"] = "electricity_model_gb_legacy"
+            ledger_entry = _persist_forecast_ledger_entry(
+                result=result,
+                request_data=data,
+                default_location=location,
+                default_method=result.get("method") or "electricity_model_gb_legacy",
+            )
+            if ledger_entry:
+                result.update(ledger_entry)
             logger.info(
                 "⚡ GB electricity prediction success user_id=%s location=%s days=%s avg_mw=%s",
                 user_id,

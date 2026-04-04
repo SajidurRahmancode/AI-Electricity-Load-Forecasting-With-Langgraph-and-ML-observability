@@ -103,7 +103,7 @@ def create_app():
         current_user = None
         if 'user_id' in session:
             try:
-                current_user = User.query.get(session['user_id'])
+                current_user = db.session.get(User, session['user_id'])
             except:
                 pass
         return dict(current_user=current_user)
@@ -241,6 +241,27 @@ def warmup_load_forecast_service():
         logger.warning("⚠️ Load Forecast service pre-warm failed: %s", exc)
 
 
+def hydrate_observability_state():
+    """Restore observability drift/retrain context from DB-backed snapshots."""
+    try:
+        from backend.ml_observability import observability
+
+        result = observability.hydrate_state_from_db()
+        if result.get("success"):
+            logger.info(
+                "✅ Observability state hydrated: records=%s regions=%s",
+                result.get("records_loaded", 0),
+                len(result.get("regions_loaded") or []),
+            )
+        else:
+            logger.info(
+                "ℹ️ Observability hydration skipped: %s",
+                result.get("reason", "no_reason"),
+            )
+    except Exception as exc:
+        logger.warning("⚠️ Observability hydration failed: %s", exc)
+
+
 # Create app and socketio
 app, socketio = create_app()
 
@@ -250,6 +271,13 @@ if os.getenv('SYNC_DB_ON_BOOT', 'true').lower() == 'true':
     initialize_database_and_tables(app)
 else:
     logger.info("⏭️ SYNC_DB_ON_BOOT=false; skipping automatic DB initialization.")
+
+# Hydrate observability state before schedulers begin drift/retrain checks.
+if IS_DB_READY and os.getenv('OBSERVABILITY_HYDRATE_ON_BOOT', 'true').lower() == 'true':
+    with app.app_context():
+        hydrate_observability_state()
+elif IS_DB_READY:
+    logger.info("⏭️ OBSERVABILITY_HYDRATE_ON_BOOT=false; skipping observability hydration.")
 
 # Pre-warm load forecast service
 if os.getenv('WARMUP_WEATHER_ON_BOOT', 'false').lower() == 'true':

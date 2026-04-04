@@ -372,8 +372,9 @@ The goal is to align the **actual codebase** with the electricity load forecasti
 
 ### Forecast Feedback Loop and Business KPI Health Status (as of 2026-04-04)
 - ✅ Added authenticated feedback ingestion endpoint in `backend/routes.py`:
-  - `POST /api/forecast/actual-load` accepts `actual_load_mw` with optional `predicted_load_mw` and region/context features,
-  - attaches actuals to unmatched recent predictions when explicit predicted values are omitted.
+  - `POST /api/forecast/actual-load` now requires deterministic forecast resolution using either `forecast_id` or composite keys (`region`, `forecast_datetime`, `horizon_hours`),
+  - rejects ambiguous or already-matched submissions with explicit conflict responses,
+  - persists one-to-one forecast/actual linkage rows for auditability.
 - ✅ Added business-facing forecast quality metrics in `backend/ml_observability.py`:
   - peak-period error,
   - over/under bias,
@@ -389,3 +390,89 @@ The goal is to align the **actual codebase** with the electricity load forecasti
   - actual-to-prediction attachment behavior,
   - authenticated ingestion route,
   - forecast health endpoint response contract.
+
+### Forecast Ledger, Hydration Persistence, and Service JWT Auth (as of 2026-04-04)
+- ✅ Added forecast-ledger persistence on forecast-producing routes in `backend/routes.py`:
+  - every successful forecast now records a ledger row (`LoadForecast`) and audit row (`LoadForecastAudit`),
+  - responses include `forecast_id`, `forecast_datetime`, `horizon_hours`, `model_path`, `model_version`, and `features_hash` when persistence succeeds.
+- ✅ Added deterministic feedback-link persistence models in `backend/models.py`:
+  - `ForecastActualLoadLink` for immutable forecast-to-actual mapping,
+  - `ObservabilityPredictionRecord` and `ObservabilityStateSnapshot` for restart-safe observability state.
+- ✅ Extended observability internals in `backend/ml_observability.py`:
+  - prediction traces now carry optional `forecast_id` / `forecast_datetime` / `horizon_hours`,
+  - actual attachment supports forecast-id/composite matching metadata,
+  - drift/retrain state can be persisted and hydrated via DB-backed snapshot helpers.
+- ✅ Added startup hydration flow in `app.py`:
+  - observability state hydration runs after DB initialization and before scheduler startup when enabled.
+- ✅ Added JWT service-account ingestion auth in `backend/auth_guard.py` + `backend/routes.py`:
+  - new `require_auth_or_service(...)` decorator supports scoped service JWT claims,
+  - `/api/forecast/actual-load` now accepts session-auth users or service JWTs with `actual-load:ingest` scope,
+  - admin endpoint `/api/auth/service-token` issues scoped short-lived service JWTs.
+- ✅ Added tests:
+  - `test_service_account_ingestion_auth.py` validates service JWT success/failure scope enforcement,
+  - `test_forecast_health_endpoints.py` expanded for deterministic forecast-key requirements.
+- ✅ Validation results after this slice:
+  - `test_service_account_ingestion_auth.py` + `test_forecast_health_endpoints.py` + `test_phase3_forecast_endpoints.py`: **13 passed**,
+  - `test_drift_retrain_policy.py` + `test_phase1_phase2_endpoints.py`: **9 passed**.
+
+### Service Replay Protection, Principal Audit, and Alembic Migrations (as of 2026-04-04)
+- ✅ Added replay-protection controls for service ingestion in `backend/routes.py`:
+  - requires `X-Service-Nonce` and `X-Service-Timestamp` headers for service-principal submissions,
+  - enforces replay-window timestamp validation,
+  - blocks nonce reuse (DB-backed `ServiceReplayNonceGuard` with in-memory fallback).
+- ✅ Added principal-aware service throttling + audit trail:
+  - new `service_ingestion` rate-limit tier in `backend/rate_limiter.py`,
+  - `/api/forecast/actual-load` now records principal-level outcomes (success, replay failure, validation failure, rate-limited),
+  - new admin monitoring endpoint `GET /api/monitoring/service-principal-audit`.
+- ✅ Added persistence models in `backend/models.py`:
+  - `ServiceReplayNonceGuard`,
+  - `ServicePrincipalAuditLog`.
+- ✅ Added Alembic migration framework and first revision:
+  - `alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`,
+  - revision `20260804_0001` creates forecast-ledger/observability/service-security tables with key constraints/indexes,
+  - revision supports online idempotent checks and offline SQL generation.
+- ✅ Added/updated tests in `test_service_account_ingestion_auth.py`:
+  - service token happy path with replay headers,
+  - missing-scope rejection,
+  - replay nonce reuse rejection,
+  - service-principal rate-limit rejection,
+  - principal audit endpoint response contract.
+- ✅ Validation results after this slice:
+  - `test_service_account_ingestion_auth.py`: **5 passed**,
+  - `test_forecast_health_endpoints.py` + `test_phase3_forecast_endpoints.py`: **11 passed**,
+  - Alembic smoke checks: `history` and `upgrade head --sql` successful.
+
+### Migration Rollout Validation + Phase 5 Docs/Test Delta (as of 2026-04-04)
+- ✅ Live migration rollout validation completed against target TiDB-style environment:
+  - patched `alembic/env.py` to build DB URLs safely from env vars and auto-enable TLS for non-local MySQL targets,
+  - patched revision `20260804_0001` to create prerequisite `load_forecast` when absent,
+  - executed `alembic -c alembic.ini upgrade head` and verified `alembic -c alembic.ini current` => `20260804_0001 (head)`.
+- ✅ Added new negative security test coverage in `test_service_account_ingestion_auth.py`:
+  - non-admin denial for `GET /api/monitoring/service-principal-audit`,
+  - stale timestamp replay-window rejection for service ingestion.
+- ✅ Added endpoint-level contract tests for `POST /api/auth/service-token`:
+  - authentication-required contract (`401`),
+  - non-admin denial contract (`403`),
+  - validation contracts (`service_name` required, non-empty scopes required),
+  - admin success contract including response shape (`success`, `service_name`, `scopes`, `expires_minutes`, `access_token`),
+  - claim-level JWT decode assertions (`token_type`, `service_name`, `scopes`, `issued_by_user_id`).
+- ✅ Updated API docs in `README.md` for service ingestion contract:
+  - documented required service headers (`X-Service-Nonce`, `X-Service-Timestamp`),
+  - documented deterministic payload keys for `/api/forecast/actual-load`,
+  - documented principal audit endpoint and failure status semantics.
+- ✅ Cleaned residual websocket regression gap:
+  - converted `test_websocket_integration.py` from script-style `sys.exit` behavior to pytest-safe tests,
+  - added optional-dependency skip behavior when Gemini transport module is unavailable.
+- ✅ Validation results after this delta:
+  - `test_service_account_ingestion_auth.py`: **12 passed**,
+  - broader auth + forecast + monitoring regression batch:
+    `test_service_account_ingestion_auth.py` +
+    `test_forecast_health_endpoints.py` +
+    `test_phase3_forecast_endpoints.py` +
+    `test_phase1_phase2_endpoints.py` +
+    `test_drift_retrain_policy.py` => **32 passed**,
+  - expanded security + websocket release gate:
+    previous batch +
+    `test_security_regressions.py` +
+    `test_websocket_fix.py` +
+    `test_websocket_integration.py` => **39 passed, 1 skipped**.

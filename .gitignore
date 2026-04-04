@@ -27,6 +27,7 @@ __pycache__/
 *.sqlite3
 database.db
 !data/vector_db/
+/data/jma_raw/jma_*.json
 
 
 # Logs
@@ -99,6 +100,7 @@ WEATHER_AI_SETUP.md
 backend/weather_service_simple.py
 frontend/README.md
 /flasking_py311
+/flasking_py311_rebuild_backup_*/
 WEEK3_LANGGRAPH_COT_COMPLETE.md
 WEEK2_MULTIQUERY_RAG_COMPLETE.md
 TESTING_RESULTS_WEEK1_WEEK2.md

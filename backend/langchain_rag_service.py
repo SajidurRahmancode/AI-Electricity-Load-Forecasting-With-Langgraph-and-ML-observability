@@ -19,15 +19,15 @@ def _check_langchain_imports():
     if LANGCHAIN_AVAILABLE is not None:
         return LANGCHAIN_AVAILABLE
     try:
-        from langchain.chains import LLMChain
+        from langchain_classic.chains import LLMChain
         from langchain_core.prompts import PromptTemplate
         from langchain_core.documents import Document
-        from langchain.memory import ConversationBufferWindowMemory
+        from langchain_classic.memory import ConversationBufferWindowMemory
         from langchain_core.language_models.llms import LLM
         from langchain_core.callbacks.manager import CallbackManagerForLLMRun
         LANGCHAIN_AVAILABLE = True
         logger.info("✅ LangChain dependencies verified and available")
-    except ImportError as e:
+    except Exception as e:
         LANGCHAIN_AVAILABLE = False
         logger.warning(f"⚠️ LangChain imports failed: {e}")
     return LANGCHAIN_AVAILABLE
@@ -83,7 +83,7 @@ class LangChainRAGService:
         """Setup LangChain chains and components"""
         try:
             # Initialize conversation memory for context retention
-            from langchain.memory import ConversationBufferWindowMemory
+            from langchain_classic.memory import ConversationBufferWindowMemory
             self.memory = ConversationBufferWindowMemory(
                 k=3,  # Remember last 3 interactions
                 memory_key="conversation_history",
@@ -119,7 +119,7 @@ class LangChainRAGService:
             self.direct_prompt_template = self._create_direct_prompt_template()
             
             # Create LangChain chains
-            from langchain.chains import LLMChain
+            from langchain_classic.chains import LLMChain
             self.rag_chain = LLMChain(
                 llm=self.llm,
                 prompt=self.rag_prompt_template,
