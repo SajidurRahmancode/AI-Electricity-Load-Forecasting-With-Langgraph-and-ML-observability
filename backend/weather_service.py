@@ -1275,7 +1275,7 @@ Use the historical patterns to inform your predictions while accounting for seas
                     "details": f"LangChain error: {str(e)}, Fallback error: {str(fallback_error)}"
                 }
     
-    def predict_weather_with_langgraph(self, location="Tokyo", prediction_days=3):
+    def predict_weather_with_langgraph(self, location="Tokyo", prediction_days=3, workflow_id=None):
         """Advanced weather prediction using LangGraph multi-agent system"""
         try:
             logger.info(f"🧠 Starting LangGraph multi-agent prediction for {location}, {prediction_days} days...")
@@ -1303,7 +1303,11 @@ Use the historical patterns to inform your predictions while accounting for seas
                     return result
             
             # Use LangGraph multi-agent system for the most advanced prediction
-            result = self.langgraph_service.predict_weather_with_langgraph(location, prediction_days)
+            result = self.langgraph_service.predict_weather_with_langgraph(
+                location,
+                prediction_days,
+                workflow_id=workflow_id,
+            )
             
             if result and result.get('success'):
                 logger.info("✅ LangGraph multi-agent prediction completed successfully")
