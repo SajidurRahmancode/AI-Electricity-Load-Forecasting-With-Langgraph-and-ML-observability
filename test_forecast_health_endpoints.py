@@ -3,6 +3,7 @@
 from datetime import datetime
 
 import pytest
+from sqlalchemy.sql import column
 
 import app as app_module
 from app import app as flask_app
@@ -247,3 +248,113 @@ def test_forecast_health_endpoint_applies_alert_thresholds(client, monkeypatch, 
     assert payload["success"] is True
     assert payload["status_flags"]["flags"]["high_load_miss_rate_alert"] is True
     assert payload["status_flags"]["has_alerts"] is True
+
+
+def test_persist_forecast_actual_link_normalizes_region_slug(monkeypatch):
+    class _DummyForecastActualLoadLink:
+        def __init__(self, **kwargs):
+            self.id = 9001
+            for key, value in kwargs.items():
+                setattr(self, key, value)
+
+        def to_dict(self):
+            return {
+                "id": self.id,
+                "forecast_id": self.forecast_id,
+                "region": self.region,
+                "actual_load_mw": self.actual_load_mw,
+            }
+
+    class _DummySession:
+        def __init__(self):
+            self.added = []
+
+        def add(self, row):
+            self.added.append(row)
+
+        def commit(self):
+            return None
+
+        def rollback(self):
+            return None
+
+    class _DummyForecastRow:
+        id = 77
+        location = "Tokyo, Japan"
+        forecast_datetime = datetime(2026, 4, 5, 9, 0, 0)
+        horizon_hours = 24
+        predicted_load_mw = 980.0
+
+    session = _DummySession()
+    monkeypatch.setattr(routes_module, "ForecastActualLoadLink", _DummyForecastActualLoadLink, raising=False)
+    monkeypatch.setattr(routes_module, "get_request_actor", lambda: {"actor_type": "session_user", "actor_id": 1}, raising=False)
+    monkeypatch.setattr(routes_module.db, "session", session, raising=False)
+
+    payload = routes_module._persist_forecast_actual_link(
+        forecast_row=_DummyForecastRow(),
+        actual_load_mw=1000.0,
+        match_method="forecast_id",
+        matcher_inputs={"forecast_id": 77},
+    )
+
+    assert payload is not None
+    assert payload["region"] == "tokyo_japan"
+    assert session.added[0].region == "tokyo_japan"
+
+
+def test_resolve_forecast_composite_key_uses_raw_and_slug_region_candidates(monkeypatch):
+    class _DummyForecastRow:
+        id = 42
+        location = "tokyo, japan"
+        forecast_datetime = datetime(2026, 4, 5, 10, 0, 0)
+        horizon_hours = 24
+        predicted_load_mw = 900.0
+
+    class _DummyQuery:
+        def __init__(self, row):
+            self._row = row
+            self.region_candidates = []
+
+        def filter(self, *expressions):
+            for expression in expressions:
+                right = getattr(expression, "right", None)
+                values = getattr(right, "value", None)
+                if isinstance(values, list):
+                    self.region_candidates = values
+            return self
+
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            if self._row.location.lower() in self.region_candidates:
+                return [self._row]
+            return []
+
+    query = _DummyQuery(_DummyForecastRow())
+
+    class _DummyLoadForecastModel:
+        location = column("location")
+        horizon_hours = column("horizon_hours")
+        forecast_datetime = column("forecast_datetime")
+
+    _DummyLoadForecastModel.query = query
+
+    monkeypatch.setattr(routes_module, "LoadForecast", _DummyLoadForecastModel, raising=False)
+
+    out = routes_module._resolve_forecast_for_actual_submission(
+        {
+            "region": "Tokyo, Japan",
+            "forecast_datetime": "2026-04-05T10:00:00",
+            "horizon_hours": 24,
+        },
+        "Tokyo, Japan",
+    )
+
+    assert out["success"] is True
+    assert out["matcher_inputs"]["region"] == "tokyo_japan"
+    assert "tokyo, japan" in query.region_candidates
+    assert "tokyo_japan" in query.region_candidates

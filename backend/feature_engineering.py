@@ -31,6 +31,8 @@ def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFram
     df = df.copy()
 
     df["Datetime"] = pd.to_datetime(df["Datetime"])
+    # Ensure lag and rolling features follow temporal order.
+    df = df.sort_values("Datetime").reset_index(drop=True)
     df["hour"] = df["Datetime"].dt.hour
     df["minute"] = df["Datetime"].dt.minute
     df["month"] = df["Datetime"].dt.month
@@ -64,10 +66,52 @@ def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFram
         temp_series = pd.to_numeric(df[temp_col], errors="coerce")
         df["Forecast_Temp_Lag_1H"] = temp_series.shift(2).fillna(temp_series)
         df["Forecast_Temp_Lag_24H"] = temp_series.shift(48).fillna(temp_series)
+        df["Forecast_Temp_Lag_3H"] = temp_series.shift(6).fillna(temp_series)
+        df["Forecast_Temp_Lag_12H"] = temp_series.shift(24).fillna(temp_series)
+        df["Forecast_Temp_Lag_48H"] = temp_series.shift(96).fillna(temp_series)
+        df["Forecast_Temp_RollingMean_6H"] = temp_series.rolling(window=12, min_periods=1).mean()
+        df["Forecast_Temp_RollingStd_24H"] = (
+            temp_series.rolling(window=48, min_periods=2).std().fillna(0.0)
+        )
 
     if humidity_col in df.columns:
         humidity_series = pd.to_numeric(df[humidity_col], errors="coerce")
         df["Forecast_Humidity_Lag_1H"] = humidity_series.shift(2).fillna(humidity_series)
+        df["Forecast_Humidity_Lag_24H"] = humidity_series.shift(48).fillna(humidity_series)
+        df["Forecast_Humidity_RollingMean_6H"] = humidity_series.rolling(window=12, min_periods=1).mean()
+
+    wind_col = "Forecast_WindSpeed(m/s)"
+    if wind_col in df.columns:
+        wind_series = pd.to_numeric(df[wind_col], errors="coerce")
+        df["Forecast_Wind_Lag_1H"] = wind_series.shift(2).fillna(wind_series)
+
+    rain_col = "Forecast_Rainfall(mm)"
+    if rain_col in df.columns:
+        rain_series = pd.to_numeric(df[rain_col], errors="coerce")
+        df["Forecast_Rainfall_RollingSum_6H"] = rain_series.rolling(window=12, min_periods=1).sum()
+
+    if "Real_Used_Volume" in df.columns:
+        target_series = pd.to_numeric(df["Real_Used_Volume"], errors="coerce")
+        lag_steps = {
+            "Real_Used_Volume_Lag_1H": 2,
+            "Real_Used_Volume_Lag_2H": 4,
+            "Real_Used_Volume_Lag_4H": 8,
+            "Real_Used_Volume_Lag_12H": 24,
+            "Real_Used_Volume_Lag_24H": 48,
+            "Real_Used_Volume_Lag_48H": 96,
+            "Real_Used_Volume_Lag_7D": 336,
+        }
+        for name, step in lag_steps.items():
+            df[name] = target_series.shift(step)
+
+        # Use shifted target for rolling statistics so row t never uses target[t].
+        target_hist = target_series.shift(1)
+        df["Real_Used_Volume_RollingMean_4H"] = target_hist.rolling(window=8, min_periods=1).mean()
+        df["Real_Used_Volume_RollingMean_24H"] = target_hist.rolling(window=48, min_periods=1).mean()
+        df["Real_Used_Volume_RollingStd_24H"] = (
+            target_hist.rolling(window=48, min_periods=2).std().fillna(0.0)
+        )
+        df["Real_Used_Volume_RollingMax_24H"] = target_hist.rolling(window=48, min_periods=1).max()
 
     dates = df["Datetime"].dt.date
     location_series = df.get("Plant_Area", pd.Series(["Tokyo"] * len(df)))

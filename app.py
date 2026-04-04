@@ -302,13 +302,13 @@ def initialize_database_and_tables(app):
 def warmup_ml_models():
     """Warm-load electricity models so joblib.load runs at startup."""
     try:
-        from backend.electricity_model_service import electricity_model
         from backend.random_forest_electricity_service import rf_electricity_model
+        from backend.routes import _get_canary_electricity_model
 
-        for name, svc in [("GB", electricity_model), ("RF", rf_electricity_model)]:
+        for name, svc in [("RF", rf_electricity_model), ("CANARY", _get_canary_electricity_model())]:
             try:
                 logger.info("🔁 Warming %s electricity model...", name)
-                available = svc.is_available()
+                available = svc is not None and svc.is_available()
                 if available:
                     logger.info("✅ %s electricity model warmup successful", name)
                 else:

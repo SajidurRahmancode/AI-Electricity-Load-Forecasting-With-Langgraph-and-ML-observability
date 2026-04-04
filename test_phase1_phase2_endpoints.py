@@ -171,27 +171,7 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
 
 
 def test_weather_predict_electricity_gb_endpoint(client, monkeypatch):
-    """POST /api/weather/predict-electricity-gb uses legacy GB method tag."""
-
-    class _DummyGBModel:
-        def is_available(self) -> bool:
-            return True
-
-        def predict_for_weather(self, **kwargs):
-            return {
-                "success": True,
-                "method": "electricity_model_pkl",
-                "location": kwargs.get("location", "Tokyo"),
-                "prediction_days": kwargs.get("days", 1),
-                "predicted_avg_mw": 900.0,
-                "predicted_peak_mw": 950.0,
-                "predicted_low_mw": 850.0,
-                "confidence_level": "Medium",
-                "prediction": "stub GB forecast",
-                "model_info": {"model_type": "GradientBoosting"},
-            }
-
-    monkeypatch.setattr(routes_module, "_get_gb_electricity_model", lambda: _DummyGBModel())
+    """POST /api/weather/predict-electricity-gb returns explicit retirement contract."""
 
     payload = {
         "location": "Tokyo",
@@ -203,11 +183,90 @@ def test_weather_predict_electricity_gb_endpoint(client, monkeypatch):
         content_type="application/json",
     )
 
+    assert resp.status_code == 410
+    data = resp.get_json()
+    assert data.get("success") is False
+    assert data.get("status") == "retired"
+
+
+def test_forecast_predict_electricity_v2_alias(client, monkeypatch):
+    """POST /api/forecast/predict-electricity-v2 delegates to canary model endpoint."""
+
+    class _DummyCanaryModel:
+        def is_available(self) -> bool:
+            return True
+
+        def predict_for_weather(self, **kwargs):
+            return {
+                "success": True,
+                "method": "electricity_model_pkl",
+                "location": kwargs.get("location", "Tokyo"),
+                "prediction_days": kwargs.get("days", 1),
+                "predicted_avg_mw": 1010.0,
+                "predicted_peak_mw": 1220.0,
+                "predicted_low_mw": 810.0,
+                "confidence_level": "High",
+                "prediction": "stub canary forecast",
+                "model_info": {"model_type": "RandomForest"},
+            }
+
+    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: _DummyCanaryModel())
+
+    payload = {
+        "location": "Tokyo",
+        "days": 2,
+    }
+    resp = client.post(
+        "/api/forecast/predict-electricity-v2",
+        data=json.dumps(payload),
+        content_type="application/json",
+    )
+
     assert resp.status_code == 200
     data = resp.get_json()
     assert data.get("success") is True
-    assert data.get("method") == "electricity_model_gb_legacy"
-    assert data.get("prediction_days") == 2
+    assert data.get("method") == "electricity_model_canary_v2"
+    assert data.get("predicted_avg_mw") == 1010.0
+
+
+def test_forecast_predict_electricity_compare_alias(client, monkeypatch):
+    """POST /api/forecast/predict-electricity-compare returns side-by-side payload."""
+
+    class _DummyModel:
+        def __init__(self, avg_mw: float):
+            self._avg_mw = avg_mw
+
+        def is_available(self) -> bool:
+            return True
+
+        def predict_for_weather(self, **kwargs):
+            return {
+                "success": True,
+                "location": kwargs.get("location", "Tokyo"),
+                "prediction_days": kwargs.get("days", 1),
+                "predicted_avg_mw": self._avg_mw,
+                "degraded_mode": False,
+                "model_info": {"model_type": "RandomForest"},
+            }
+
+    monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: _DummyModel(1000.0))
+    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: _DummyModel(1012.5))
+
+    payload = {
+        "location": "Tokyo",
+        "days": 3,
+    }
+    resp = client.post(
+        "/api/forecast/predict-electricity-compare",
+        data=json.dumps(payload),
+        content_type="application/json",
+    )
+
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data.get("success") is True
+    assert data.get("method") == "electricity_model_v1_vs_v2_compare"
+    assert data.get("comparison", {}).get("predicted_avg_mw_delta") == 12.5
 
 
 def test_weather_rag_stats_endpoint(client, monkeypatch):

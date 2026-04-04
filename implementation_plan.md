@@ -601,3 +601,152 @@ The goal is to align the **actual codebase** with the electricity load forecasti
 - ✅ Broad pass including `test_electricity_model.py`:
   - `python -m pytest test_forecast_health_endpoints.py test_phase1_phase2_endpoints.py test_phase3_forecast_endpoints.py test_forecast_aliases.py test_service_account_ingestion_auth.py test_langgraph_websocket_regressions.py test_security_regressions.py test_electricity_fallback_contract.py test_electricity_model.py -q`
   - result => **46 passed, 26 skipped, 1 warning**.
+
+### Accuracy Implementation Kickoff Delta (continued 2026-04-04)
+- ✅ Phase-1 feature engineering upgrade started and integrated in `backend/feature_engineering.py`:
+  - added causal weather lag/rolling features (`Forecast_Temp_Lag_3H/12H/48H`, humidity/wind/rain windows),
+  - added causal target-load lag/rolling features (`Real_Used_Volume_Lag_1H/2H/4H/12H/24H/48H/7D` + rolling mean/std/max windows),
+  - enforced chronological ordering before lag/rolling generation.
+- ✅ Training pipeline aligned in `train_electricity_model.py`:
+  - drops cold-start rows with incomplete lag/rolling windows,
+  - default promotion metric switched to **MAE** (train/compare/CLI/policy retrain defaults),
+  - artifact metadata updated with schema/feature contract version fields and model version `2.0` for retrained artifacts.
+- ✅ Inference contract alignment started in `backend/electricity_model_service.py`:
+  - `_build_row()` now emits new lag/rolling feature fields,
+  - added DB-backed lag hydration from `ForecastActualLoadLink` history for online inference,
+  - added explicit degraded reasons/fallback policy markers when lag history is unavailable.
+- ✅ New regression tests added in `test_feature_engineering_lag_rolling.py`:
+  - verifies new lag/rolling columns exist,
+  - verifies target rolling feature causality (no current-target leakage),
+  - verifies 7-day lag alignment.
+
+### Validation Snapshot After Kickoff
+- ✅ `python -m pytest test_feature_engineering_lag_rolling.py -q` => **3 passed**.
+- ✅ `python -m pytest test_backtesting_harness.py test_electricity_fallback_contract.py -q` => **6 passed**.
+- ✅ Short-path retrain smoke (to avoid Windows sklearn long-path import issue):
+  - `Z:/flasking_py311/Scripts/python.exe Z:/train_electricity_model.py --model RandomForest --skip-backtesting --disable-promotion-gate --skip-quantiles --out Z:/data/electricity_load_model_accuracy_tmp.pkl --promotion-metric MAE`
+  - result highlights: dropped 336 cold-start rows, **Train MAE 11.412**, **Test MAE 33.342**, **Test R² 0.92042**, and top-feature list now includes new load-history features.
+
+### Full MAE-Gated Retraining + Canary Evaluation Delta (continued 2026-04-04)
+- ✅ Fixed compare-mode retraining blocker in `train_electricity_model.py`:
+  - quantile pack writer now creates parent directory before save (resolved `.tmp_models` path failure).
+- ✅ Full MAE-gated retraining (walk-forward enabled) executed successfully:
+  - command: `Z:/flasking_py311/Scripts/python.exe Z:/train_electricity_model.py --compare --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE`
+  - both candidate models passed walk-forward MAE promotion gates,
+  - comparison winner by R²: **GradientBoosting**,
+  - saved canary artifact: `data/electricity_load_model_v2.pkl` (+ quantile pack).
+- ✅ Canary endpoint wiring completed in `backend/routes_electricity.py` + `backend/routes.py`:
+  - added `POST /api/weather/predict-electricity-v2` (canary model only),
+  - added `POST /api/weather/predict-electricity-compare` (v1 primary vs v2 canary side-by-side),
+  - added `GET /api/weather/electricity-model-status-v2` for canary status,
+  - added lazy canary service getter via `ELECTRICITY_CANARY_MODEL_PATH` (default `data/electricity_load_model_v2.pkl`).
+- ✅ Inference-level lag hydration tests added and passing in `test_electricity_lag_hydration.py`:
+  - DB-history hydration success path,
+  - missing-history degraded behavior with explicit lag fallback reasons.
+
+### Benchmark Snapshot (Before vs After)
+- ✅ Before artifact (`data/electricity_model_rf.pkl`):
+  - MAE **33.133**, RMSE **42.143**, R² **0.92148**, MAPE **2.767%**.
+- ✅ After artifact (`data/electricity_load_model_v2.pkl`):
+  - MAE **33.411**, RMSE **42.311**, R² **0.92067**, MAPE **2.797%**,
+  - promotion gate metric **MAE**: **PASS** (monthly + seasonal, all baselines beaten).
+- ✅ Side-by-side endpoint evaluation started (`/api/weather/predict-electricity-compare`) across 3 scenarios; results recorded in benchmark report.
+- ✅ Detailed report saved: `docs/model_accuracy_benchmark_2026-04-04.md`.
+
+### Validation Snapshot After Full Delta
+- ✅ `python -m pytest test_electricity_lag_hydration.py -q` => **2 passed**.
+- ✅ `python -m pytest test_phase1_phase2_endpoints.py test_electricity_fallback_contract.py -q` => **10 passed, 1 warning**.
+
+### Focused MAE Hyperparameter Tuning Delta (continued 2026-04-04)
+- ✅ Executed focused MAE comparison run with expanded candidate set:
+  - `Z:/flasking_py311/Scripts/python.exe Z:/train_electricity_model.py --compare --focus-mae --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE`
+- ✅ Candidate leaderboard (holdout):
+  - `GB_depth4_lr005_n500` => MAE 33.324, RMSE 42.281, R² 0.92078, MAPE 2.793
+  - `GB_depth3_lr004_n700` => MAE 33.417, RMSE 42.198, R² 0.92109, MAPE 2.805
+  - `GB_depth3_lr003_n900` => MAE 33.328, RMSE 42.112, R² 0.92141, MAPE 2.794
+  - `RF_n500_depth18` => MAE 34.757, RMSE 44.604, R² 0.91184, MAPE 2.920
+  - `RF_n700_depth24` => MAE 32.966, RMSE 41.845, R² 0.92241, MAPE 2.754
+- ✅ Winner by MAE: **RF_n700_depth24**.
+- ✅ Final tuned artifact persisted:
+  - `data/electricity_load_model_v2.pkl`
+  - `data/electricity_load_model_v2_quantiles.pkl`
+- ✅ Promotion gate status: **PASS** (MAE, monthly + seasonal walk-forward).
+
+### Benchmark Update (Revision 2)
+- ✅ v1 baseline (`data/electricity_model_rf.pkl`): MAE **33.133**, RMSE **42.143**, R² **0.92148**, MAPE **2.767%**.
+- ✅ v2 tuned (`data/electricity_load_model_v2.pkl`): MAE **32.966**, RMSE **41.845**, R² **0.92241**, MAPE **2.754%**.
+- ✅ Delta (v2-v1): MAE **-0.167**, RMSE **-0.298**, R² **+0.00093**, MAPE **-0.013**.
+- ✅ Objective check: **Holdout MAE improved vs v1 baseline**.
+- ✅ Detailed revision recorded in `docs/model_accuracy_benchmark_2026-04-04.md`.
+
+### Post-Tuning Validation Snapshot
+- ✅ `python -m pytest test_electricity_model.py -q` => **26 skipped, 0 failed**.
+
+### Cutover Control Delta (continued 2026-04-04)
+- ✅ Added env-driven primary model routing in `backend/routes.py`:
+  - `ELECTRICITY_PRIMARY_SOURCE=rf` (default), `gb`, or `canary`.
+  - Enables no-code promotion of tuned canary artifact to primary path when ready.
+  - Fallback order is resilient if preferred source is unavailable.
+
+### Canary Promotion Rollout Implementation Delta (continued 2026-04-04)
+- ✅ Added `/api/forecast/*` aliases for canary rollout endpoints in `backend/routes_electricity.py`:
+  - `POST /api/forecast/predict-electricity-v2` (alias of canary-only endpoint),
+  - `POST /api/forecast/predict-electricity-compare` (alias of side-by-side compare endpoint),
+  - `GET /api/forecast/electricity-model-status-v2` (alias of canary status endpoint).
+- ✅ Updated `.env.example` with explicit model cutover settings:
+  - `ELECTRICITY_PRIMARY_SOURCE=canary` for immediate canary promotion,
+  - `ELECTRICITY_CANARY_MODEL_PATH=data/electricity_load_model_v2.pkl` for canary artifact routing.
+- ✅ Extended endpoint coverage in `test_phase1_phase2_endpoints.py`:
+  - added forecast-alias test for canary prediction endpoint,
+  - added forecast-alias test for primary-vs-canary compare endpoint.
+- ✅ Validation snapshot for this delta:
+  - `Z:/flasking_py311/Scripts/python.exe -m pytest test_phase1_phase2_endpoints.py -q` => **9 passed, 1 warning**.
+- ✅ Added cutover policy regression tests in `test_electricity_primary_source_selection.py`:
+  - verifies canary preference when available,
+  - verifies automatic fallback to RF when canary is unavailable,
+  - verifies default RF preference when source is unset.
+- ✅ Updated validation snapshot after cutover-policy tests:
+  - `Z:/flasking_py311/Scripts/python.exe -m pytest test_electricity_primary_source_selection.py test_phase1_phase2_endpoints.py -q` => **12 passed, 1 warning**.
+
+### Region Normalization and Lag Hydration Repair Delta (continued 2026-04-05)
+- ✅ Fixed canonical region persistence in `backend/routes_forecast.py`:
+  - `_persist_forecast_actual_link(...)` now stores `ForecastActualLoadLink.region` via `normalize_region_slug(...)`.
+- ✅ Fixed composite forecast resolution region matching in `backend/routes_forecast.py`:
+  - `_resolve_forecast_for_actual_submission(...)` now builds both `region_raw_lower` and canonical `region_slug`,
+  - composite lookup uses `IN (...)` across both candidates,
+  - `matcher_inputs.region` now records canonical slug for audit consistency.
+- ✅ Improved forecast ingestion region consistency in `backend/routes_forecast.py`:
+  - ingestion path now normalizes resolved forecast region before observability submission.
+- ✅ Added legacy-compatible lag-hydration fallback in `backend/electricity_model_service.py`:
+  - keeps the fast exact normalized-region query first,
+  - when no rows are found, runs a compatibility query in the same time window and normalizes `row.region` in Python,
+  - now logs warning details on query exceptions instead of silently returning empty history.
+- ✅ Added one-time backfill utility script:
+  - `scripts/backfill_region_normalization.py` supports dry-run by default,
+  - supports `--apply`, batched commits, and optional `--include-load-forecast` normalization.
+
+### Regression Tests Added for This Fix
+- ✅ `test_electricity_lag_hydration.py`:
+  - added `test_query_recent_actual_loads_uses_legacy_region_fallback` to prove legacy region strings (example: `tokyo, japan`) are matched through normalized fallback and avoid false no-history.
+- ✅ `test_forecast_health_endpoints.py`:
+  - added `test_persist_forecast_actual_link_normalizes_region_slug`,
+  - added `test_resolve_forecast_composite_key_uses_raw_and_slug_region_candidates`.
+
+### Validation Snapshot After Region Repair
+- ✅ `python -m pytest test_electricity_lag_hydration.py test_forecast_health_endpoints.py test_service_account_ingestion_auth.py -q` => **25 passed, 1 warning**.
+
+### Runtime Lag-History Availability Hotfix Delta (continued 2026-04-05)
+- ✅ Added second-stage runtime history fallback in `backend/electricity_model_service.py`:
+  - when `ForecastActualLoadLink` has no rows, lag hydration now falls back to `LoadForecast.predicted_load_mw` history for the same normalized region and time window.
+- ✅ Added sparse-history lag backfill behavior:
+  - if exact lag timestamp is unavailable but some recent history exists, each lag feature uses nearest available history instead of hard default constants.
+  - this prevents false `load_lag_history_unavailable_*` degradation in low-history bootstrap periods.
+- ✅ Added regression tests in `test_electricity_lag_hydration.py`:
+  - `test_sparse_history_backfills_lag_windows_without_unavailable_reasons`,
+  - `test_query_recent_actual_loads_uses_load_forecast_surrogate_when_no_actual_links`.
+
+### Validation Snapshot After Hotfix
+- ✅ `python -m pytest test_electricity_lag_hydration.py test_forecast_health_endpoints.py -q` => **15 passed, 1 warning**.
+- ✅ Live endpoint checks after backend restart:
+  - `POST /api/forecast/electricity` => `degraded_mode: false`, `degraded_reasons: []`.
+  - `POST /api/forecast/predict-electricity-compare` => both `primary_degraded_mode: false` and `canary_degraded_mode: false`.

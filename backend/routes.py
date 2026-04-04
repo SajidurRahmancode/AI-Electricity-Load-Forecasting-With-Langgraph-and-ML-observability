@@ -637,24 +637,9 @@ def _persist_forecast_ledger_entry(
 # Electricity load models
 """Electricity load model services.
 
-Historically the app used a GradientBoosting pkl via
-backend.electricity_model_service. A RandomForest model trained on the
-experiments multi-year dataset now replaces it as the primary service.
-
-Both services expose the same public API so routes can call
-predict_for_weather(...) and get_model_info() uniformly. The helpers
-below return whichever implementation we need.
+The legacy GradientBoosting artifact has been retired.
+Primary traffic is routed between RandomForest and canary artifacts.
 """
-
-
-def _get_gb_electricity_model():
-    """Lazy import for the legacy GradientBoosting model service."""
-    try:
-        from backend.electricity_model_service import electricity_model
-        return electricity_model
-    except Exception as exc:
-        logger.error("⚡ Could not load electricity_model_service: %s", exc)
-        return None
 
 
 def _get_rf_electricity_model():
@@ -670,15 +655,54 @@ def _get_rf_electricity_model():
 
 
 def _get_primary_electricity_model():
-    """Return the primary electricity model service (RF by default)."""
-    # For now we always treat RF as the primary implementation. If needed,
-    # this helper can later look at an env var or config flag.
-    em = _get_rf_electricity_model()
-    if em is not None and em.is_available():
-        return em
-    # Fallback to legacy GB model if RF is unavailable.
-    gb = _get_gb_electricity_model()
-    return gb
+    """Return the primary electricity model service based on env-configured priority.
+
+    ELECTRICITY_PRIMARY_SOURCE supports:
+      - rf (default)
+      - canary
+    """
+    preferred = os.getenv("ELECTRICITY_PRIMARY_SOURCE", "rf").strip().lower()
+
+    def _is_ready(model):
+        return model is not None and model.is_available()
+
+    if preferred == "canary":
+        canary = _get_canary_electricity_model()
+        rf = _get_rf_electricity_model()
+
+        if _is_ready(canary):
+            return canary
+        if _is_ready(rf):
+            return rf
+        return canary or rf
+
+    # Default: RF primary, then canary.
+    rf = _get_rf_electricity_model()
+    canary = _get_canary_electricity_model()
+
+    if _is_ready(rf):
+        return rf
+    if _is_ready(canary):
+        return canary
+    return rf or canary
+
+
+_CANARY_ELECTRICITY_MODEL = None
+
+
+def _get_canary_electricity_model():
+    """Lazy model service for canary artifact side-by-side evaluation."""
+    global _CANARY_ELECTRICITY_MODEL
+    try:
+        if _CANARY_ELECTRICITY_MODEL is None:
+            from backend.electricity_model_service import ElectricityModelService
+
+            canary_path = os.getenv('ELECTRICITY_CANARY_MODEL_PATH', 'data/electricity_load_model_v2.pkl')
+            _CANARY_ELECTRICITY_MODEL = ElectricityModelService(pkl_path=canary_path)
+        return _CANARY_ELECTRICITY_MODEL
+    except Exception as exc:
+        logger.error("⚡ Could not load canary electricity_model_service: %s", exc)
+        return None
 
 
 def _record_electricity_prediction_observability(result: dict, request_data: dict, default_method: str) -> None:
@@ -731,8 +755,8 @@ register_electricity_routes(
     require_auth=require_auth,
     logger=logger,
     get_primary_electricity_model=lambda: _get_primary_electricity_model(),
+    get_canary_electricity_model=lambda: _get_canary_electricity_model(),
     get_rf_electricity_model=lambda: _get_rf_electricity_model(),
-    get_gb_electricity_model=lambda: _get_gb_electricity_model(),
     persist_forecast_ledger_entry=lambda **kwargs: _persist_forecast_ledger_entry(**kwargs),
     record_electricity_prediction_observability=lambda **kwargs: _record_electricity_prediction_observability(**kwargs),
 )
