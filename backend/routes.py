@@ -30,6 +30,11 @@ from backend.auth_guard import (
     get_request_actor,
 )
 
+try:
+    from backend.websocket_service import websocket_service
+except Exception:
+    websocket_service = None
+
 # ---------------------------------------------------------------------------
 # Production AI/ML infrastructure
 # ---------------------------------------------------------------------------
