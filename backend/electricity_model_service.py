@@ -267,9 +267,11 @@ class ElectricityModelService:
             "model_type": "heuristic_fallback",
             "model_region": region,
             "model_path": model_path,
-            "model_r2": 0.0,
-            "model_mape_pct": 0.0,
-            "model_mae_mw": 0.0,
+            "model_r2": None,
+            "model_mape_pct": None,
+            "model_mae_mw": None,
+            "model_metrics_available": False,
+            "model_metrics_status": "degraded_unavailable",
             "degraded_mode": True,
             "degraded_reasons": [reason],
             "fallback_policy": "deterministic_heuristic_load_estimate",
@@ -346,10 +348,17 @@ class ElectricityModelService:
                     "method": "mape_band_fallback",
                 }
 
-            r2 = m.get("R2", 0.0)
-            if r2 >= 0.90:
+            r2 = m.get("R2") if isinstance(m, dict) else None
+            mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None
+            mae_mw = m.get("MAE") if isinstance(m, dict) else None
+            metrics_available = all(
+                isinstance(metric, (int, float))
+                for metric in (r2, mape_pct, mae_mw)
+            )
+
+            if isinstance(r2, (int, float)) and r2 >= 0.90:
                 conf_level = "High"
-            elif r2 >= 0.80:
+            elif isinstance(r2, (int, float)) and r2 >= 0.80:
                 conf_level = "Medium"
             else:
                 conf_level = "Low"
@@ -363,9 +372,11 @@ class ElectricityModelService:
                 "model_type":         art.get("model_type", "unknown"),
                 "model_region":       art.get("region", normalize_region_slug(kwargs.get("location"))),
                 "model_path":         model_path,
-                "model_r2":           m.get("R2", 0.0),
-                "model_mape_pct":     m.get("MAPE_%", 0.0),
-                "model_mae_mw":       m.get("MAE", 0.0),
+                "model_r2":           float(r2) if isinstance(r2, (int, float)) else None,
+                "model_mape_pct":     float(mape_pct) if isinstance(mape_pct, (int, float)) else None,
+                "model_mae_mw":       float(mae_mw) if isinstance(mae_mw, (int, float)) else None,
+                "model_metrics_available": metrics_available,
+                "model_metrics_status": "available" if metrics_available else "missing",
                 "degraded_mode":      bool(degraded_reasons),
                 "degraded_reasons":   degraded_reasons,
                 "fallback_policy":    "mape_band_only" if degraded_reasons else None,
@@ -424,8 +435,19 @@ class ElectricityModelService:
 
         art = self._artifact
         m = art.get("test_metrics", {}) if art else {}
-        r2 = m.get("R2", 0.0) if m else 0.0
-        conf_level = "High" if r2 >= 0.90 else "Medium"
+        r2 = m.get("R2") if isinstance(m, dict) else None
+        mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None
+        mae_mw = m.get("MAE") if isinstance(m, dict) else None
+        metrics_available = all(
+            isinstance(metric, (int, float))
+            for metric in (r2, mape_pct, mae_mw)
+        )
+        if isinstance(r2, (int, float)) and r2 >= 0.90:
+            conf_level = "High"
+        elif isinstance(r2, (int, float)) and r2 >= 0.80:
+            conf_level = "Medium"
+        else:
+            conf_level = "Low"
 
         degraded_mode = any(item.get("degraded_mode") for item in slot_details)
         degraded_reasons = sorted(
@@ -441,6 +463,24 @@ class ElectricityModelService:
         if degraded_mode and not art:
             conf_level = "Low"
 
+        if metrics_available and not degraded_mode:
+            prediction_text = (
+                f"Based on the trained {(art or {}).get('model_type', 'ML')} model "
+                f"(R²={float(r2):.3f}, "
+                f"MAPE={float(mape_pct):.2f}%), the predicted electricity load for "
+                f"{location} over the next {days} days averages {avg:.1f} MW "
+                f"(peak {peak:.1f} MW, low {low:.1f} MW). "
+                f"The model was trained on 365 days of Tokyo Hydropower data and captures "
+                f"seasonal, weather, and demand patterns without accessing the original CSV."
+            )
+        else:
+            prediction_text = (
+                f"Electricity load forecast generated for {location} over the next {days} days "
+                f"(average {avg:.1f} MW, peak {peak:.1f} MW, low {low:.1f} MW). "
+                f"Model quality metrics are unavailable for this response because fallback/degraded "
+                f"execution path was used."
+            )
+
         return {
             "success":            True,
             "method":             "electricity_model_pkl",
@@ -450,22 +490,16 @@ class ElectricityModelService:
             "predicted_peak_mw":  peak,
             "predicted_low_mw":   low,
             "confidence_level":   conf_level,
-            "prediction": (
-                f"Based on the trained {(art or {}).get('model_type', 'ML')} model "
-                f"(R²={m.get('R2', 0):.3f}, "
-                f"MAPE={m.get('MAPE_%', 0):.2f}%), the predicted electricity load for "
-                f"{location} over the next {days} days averages {avg:.1f} MW "
-                f"(peak {peak:.1f} MW, low {low:.1f} MW). "
-                f"The model was trained on 365 days of Tokyo Hydropower data and captures "
-                f"seasonal, weather, and demand patterns without accessing the original CSV."
-            ),
+            "prediction": prediction_text,
             "degraded_mode":      degraded_mode,
             "degraded_reasons":   degraded_reasons,
             "model_info": {
                 "model_type":   model_type,
-                "r2_score":     m.get("R2", 0.0),
-                "mape_pct":     m.get("MAPE_%", 0.0),
-                "mae_mw":       m.get("MAE", 0.0),
+                "r2_score":     float(r2) if isinstance(r2, (int, float)) else None,
+                "mape_pct":     float(mape_pct) if isinstance(mape_pct, (int, float)) else None,
+                "mae_mw":       float(mae_mw) if isinstance(mae_mw, (int, float)) else None,
+                "model_metrics_available": metrics_available and not degraded_mode,
+                "metrics_status": "available" if (metrics_available and not degraded_mode) else "unavailable",
                 "trained_at":   str((art or {}).get("trained_at", "unknown"))[:19],
                 # Use .get() with fallback so missing 'version' never raises KeyError
                 "version":      (art or {}).get("version", "1.0"),

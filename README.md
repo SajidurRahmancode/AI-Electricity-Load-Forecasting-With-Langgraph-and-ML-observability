@@ -269,6 +269,11 @@ python app.py
 # 🌤️ Weather: http://localhost:5000/auth/weather
 ```
 
+### Render Config Note (Deferred Local-Dev Debt)
+- Local development is the primary workflow and uses XAMPP MySQL + root `.env`.
+- `render.yaml` is retained as a legacy/optional cloud helper and may show editor schema warnings depending on VS Code YAML schemas.
+- These warnings are currently non-blocking for local development and are tracked as deferred cleanup work rather than an immediate implementation blocker.
+
 ### 5️⃣ Access Weather Dashboard
 1. **Register/Login** at `http://localhost:5000/auth/signup`
 2. **Navigate to Weather Dashboard** (automatically available after login)

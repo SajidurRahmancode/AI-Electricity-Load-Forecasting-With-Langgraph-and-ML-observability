@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 import json
 from datetime import datetime, timedelta
 import logging
+from backend.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ except Exception as e:
     logger.warning(f"⚠️ Ensemble service not available: {e}")
 
 # Configure logging
-logging.basicConfig(level=logging.INFO)
+configure_logging()
 logger = logging.getLogger(__name__)
 
 load_dotenv()

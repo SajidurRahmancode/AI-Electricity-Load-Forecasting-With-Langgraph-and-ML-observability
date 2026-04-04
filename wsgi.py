@@ -31,18 +31,17 @@ except Exception:
 
 import logging
 import os
+from backend.logging_config import configure_logging
 
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s: %(message)s'
-)
+configure_logging()
 logger = logging.getLogger('wsgi')
 
 logger.info("🚀 WSGI entry point starting (Python %s)", os.sys.version)
 
 try:
-    from app import app, socketio
+    from app import app, socketio, run_boot_hooks
     logger.info("✅ App and SocketIO imported successfully")
+    run_boot_hooks(app, debug_mode=False, source='wsgi')
 except Exception as e:
     logger.error("❌ Failed to import app: %s", e, exc_info=True)
     raise
