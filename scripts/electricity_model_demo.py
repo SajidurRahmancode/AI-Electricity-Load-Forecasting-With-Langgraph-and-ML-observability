@@ -1,4 +1,4 @@
-"""Quick demo runner for electricity_load_model.pkl predictions."""
+"""Quick demo runner for active electricity model artifact predictions."""
 
 from pathlib import Path
 

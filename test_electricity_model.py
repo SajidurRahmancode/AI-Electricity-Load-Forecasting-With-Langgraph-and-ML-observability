@@ -1,7 +1,7 @@
 """
 test_electricity_model.py
 =========================
-Smoke-test and validation suite for the trained electricity_load_model.pkl.
+Smoke-test and validation suite for the active electricity model artifact.
 
 Tests:
   1. PKL loads successfully
@@ -25,7 +25,7 @@ import pandas as pd
 import joblib
 import pytest
 
-PKL_PATH = "data/electricity_load_model.pkl"
+PKL_PATH = "data/electricity_model_rf.pkl"
 CSV_PATH = "data/Generated_electricity_load_japan_past365days.csv"
 
 
@@ -157,7 +157,7 @@ class TestArtifactStructure:
 
     def test_version(self):
         art = load_artifact()
-        assert art["version"] == "1.0"
+        assert art["version"] in {"1.0", "2.0"}
 
     def test_feature_names_is_list(self):
         art = load_artifact()

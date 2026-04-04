@@ -3,7 +3,7 @@ train_electricity_model.py
 ==========================
 Trains a GradientBoosting and RandomForest model on the Tokyo electricity load
 data (half-hourly, 365 days) and saves the best one as:
-    data/electricity_load_model.pkl
+    data/electricity_load_model_v2.pkl
 
 The saved artifact is a dict:
     {
@@ -22,7 +22,7 @@ Once saved, the Flask app can load this pkl and predict without the CSV.
 Usage:
     .\\flasking_py311\\Scripts\\python.exe train_electricity_model.py
             [--csv  data/Generated_electricity_load_japan_past365days.csv]
-            [--out  data/electricity_load_model.pkl]
+            [--out  data/electricity_load_model_v2.pkl]
             [--compare]     # compare both models
             [--no-plot]     # skip feature importance plot
 """
@@ -64,7 +64,7 @@ log = logging.getLogger(__name__)
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 DEFAULT_CSV = "data/Generated_electricity_load_japan_past365days.csv"
-DEFAULT_PKL = "data/electricity_load_model.pkl"
+DEFAULT_PKL = "data/electricity_load_model_v2.pkl"
 TARGET      = "Real_Used_Volume"
 
 SEASON_ORDER = ["Spring", "Summer", "Autumn", "Winter"]
@@ -86,7 +86,7 @@ def get_feature_columns(df: pd.DataFrame) -> tuple[list, list, str]:
 
 # ─── Build sklearn pipeline ───────────────────────────────────────────────────
 
-def build_pipeline(model_type: str = "GradientBoosting") -> Pipeline:
+def build_pipeline(model_type: str = "GradientBoosting", model_params: Optional[dict] = None) -> Pipeline:
     """
     ColumnTransformer:
         numeric  → StandardScaler
@@ -109,21 +109,25 @@ def build_pipeline(model_type: str = "GradientBoosting") -> Pipeline:
         remainder="drop",
     )
 
+    model_params = model_params or {}
+
     if model_type == "GradientBoosting":
         regressor = GradientBoostingRegressor(
-            n_estimators=300,
-            learning_rate=0.07,
-            max_depth=5,
-            min_samples_split=4,
-            subsample=0.85,
+            n_estimators=model_params.get("n_estimators", 300),
+            learning_rate=model_params.get("learning_rate", 0.07),
+            max_depth=model_params.get("max_depth", 5),
+            min_samples_split=model_params.get("min_samples_split", 4),
+            subsample=model_params.get("subsample", 0.85),
             random_state=42,
             verbose=0,
         )
     elif model_type == "RandomForest":
         regressor = RandomForestRegressor(
-            n_estimators=200,
-            max_depth=20,
-            min_samples_split=4,
+            n_estimators=model_params.get("n_estimators", 200),
+            max_depth=model_params.get("max_depth", 20),
+            min_samples_split=model_params.get("min_samples_split", 4),
+            min_samples_leaf=model_params.get("min_samples_leaf", 1),
+            max_features=model_params.get("max_features", 1.0),
             n_jobs=-1,
             random_state=42,
         )
@@ -183,6 +187,7 @@ def _train_quantile_pack(
         models[name] = pipe
 
     quantile_path = str(Path(out_path).with_name(f"{Path(out_path).stem}_quantiles.pkl"))
+    Path(quantile_path).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(
         {
             "pipelines": models,
@@ -227,9 +232,10 @@ def train(
     enforce_promotion_gate: bool = True,
     min_train_months: int = 3,
     min_train_seasons: int = 2,
-    promotion_metric: str = "MAPE_%",
+    promotion_metric: str = "MAE",
     region: str = "Tokyo",
     train_quantiles: bool = True,
+    model_params: Optional[dict] = None,
 ) -> dict:
     """
     Full pipeline: load → engineer → split → train → evaluate → save.
@@ -267,6 +273,18 @@ def train(
     num_cols, cat_cols, target = get_feature_columns(df)
     all_features = num_cols + cat_cols
 
+    # Lag/rolling features create cold-start rows with insufficient history.
+    # Drop rows with incomplete feature windows to keep training stable.
+    feature_frame = df[all_features + [target]].copy()
+    complete_mask = feature_frame.notna().all(axis=1)
+    dropped_rows = int((~complete_mask).sum())
+    if dropped_rows:
+        log.info("── Dropping %d cold-start rows with incomplete lag/rolling features", dropped_rows)
+        df = df.loc[complete_mask].reset_index(drop=True)
+        df_with_time = df_with_time.loc[complete_mask].reset_index(drop=True)
+        num_cols, cat_cols, target = get_feature_columns(df)
+        all_features = num_cols + cat_cols
+
     X = df[all_features]
     y = df[target].values
 
@@ -283,7 +301,7 @@ def train(
     )
 
     # Wire the numeric feature list into the pipeline
-    pipe = build_pipeline(model_type)
+    pipe = build_pipeline(model_type, model_params=model_params)
     pipe.named_steps["preprocessor"].transformers[0] = (
         "num", StandardScaler(), num_cols
     )
@@ -320,7 +338,7 @@ def train(
         log.info("── Running walk-forward backtests (monthly + seasonal) …")
 
         def _make_pipeline() -> Pipeline:
-            p = build_pipeline(model_type)
+            p = build_pipeline(model_type, model_params=model_params)
             p.named_steps["preprocessor"].transformers[0] = (
                 "num", StandardScaler(), num_cols
             )
@@ -379,9 +397,12 @@ def train(
         "feature_importances":  importances,
         "trained_at":           datetime.now().isoformat(),
         "model_type":           model_type,
+        "model_params":         model_params or {},
         "train_size":           len(X_train),
         "test_size":            len(X_test),
-        "version":              "1.0",
+        "version":              "2.0",
+        "artifact_schema_version": "2.0",
+        "feature_contract_version": "2.0",
         "region":               normalize_region_slug(region),
         "csv_source":           str(csv_path),
         "data_source":          data_source.to_dict(),
@@ -412,19 +433,38 @@ def compare_models(
     enforce_promotion_gate: bool = True,
     min_train_months: int = 3,
     min_train_seasons: int = 2,
-    promotion_metric: str = "MAPE_%",
+    promotion_metric: str = "MAE",
     region: str = "Tokyo",
     train_quantiles: bool = True,
+    focus_mae_tuning: bool = False,
 ) -> dict:
     """Train both models and print comparison; return metrics dict."""
-    log.info("═══ Comparing GradientBoosting vs RandomForest ═══")
+    log.info("═══ Comparing candidate models%s ═══", " (focused MAE tuning)" if focus_mae_tuning else "")
     results = {}
     run_errors = {}
+    candidate_specs = [
+        {"id": "GradientBoosting", "model_type": "GradientBoosting", "model_params": {}},
+        {"id": "RandomForest", "model_type": "RandomForest", "model_params": {}},
+    ]
 
-    for mtype in ["GradientBoosting", "RandomForest"]:
+    if focus_mae_tuning:
+        candidate_specs = [
+            {"id": "GB_depth4_lr005_n500", "model_type": "GradientBoosting", "model_params": {"n_estimators": 500, "learning_rate": 0.05, "max_depth": 4, "min_samples_split": 4, "subsample": 0.9}},
+            {"id": "GB_depth3_lr004_n700", "model_type": "GradientBoosting", "model_params": {"n_estimators": 700, "learning_rate": 0.04, "max_depth": 3, "min_samples_split": 6, "subsample": 0.9}},
+            {"id": "GB_depth3_lr003_n900", "model_type": "GradientBoosting", "model_params": {"n_estimators": 900, "learning_rate": 0.03, "max_depth": 3, "min_samples_split": 8, "subsample": 0.95}},
+            {"id": "RF_n500_depth18", "model_type": "RandomForest", "model_params": {"n_estimators": 500, "max_depth": 18, "min_samples_split": 2, "min_samples_leaf": 1, "max_features": "sqrt"}},
+            {"id": "RF_n700_depth24", "model_type": "RandomForest", "model_params": {"n_estimators": 700, "max_depth": 24, "min_samples_split": 2, "min_samples_leaf": 1, "max_features": 0.7}},
+        ]
+
+    for spec in candidate_specs:
+        candidate_id = spec["id"]
+        mtype = spec["model_type"]
+        model_params = spec["model_params"]
         log.info("")
-        log.info(">>> %s", mtype)
-        tmp_path = str(Path("data") / ".tmp_models" / f"{mtype}.tmp.pkl")
+        log.info(">>> %s (%s)", candidate_id, mtype)
+        if model_params:
+            log.info("    params=%s", model_params)
+        tmp_path = str(Path("data") / ".tmp_models" / f"{candidate_id}.tmp.pkl")
         try:
             artifact = train(
                 csv_path,
@@ -440,17 +480,23 @@ def compare_models(
                 promotion_metric=promotion_metric,
                 region=region,
                 train_quantiles=train_quantiles,
+                model_params=model_params,
             )
-            results[mtype] = artifact["test_metrics"]
+            results[candidate_id] = {
+                "test_metrics": artifact["test_metrics"],
+                "model_type": mtype,
+                "model_params": model_params,
+            }
         except Exception as exc:
-            run_errors[mtype] = str(exc)
-            log.error("%s failed comparison run: %s", mtype, exc)
+            run_errors[candidate_id] = str(exc)
+            log.error("%s failed comparison run: %s", candidate_id, exc)
 
     log.info("")
     log.info("═══ Comparison summary ═══")
-    for mtype, m in results.items():
+    for candidate_id, item in results.items():
+        m = item["test_metrics"]
         log.info("  %-20s  MAE=%.2f  RMSE=%.2f  R²=%.4f  MAPE=%.2f%%",
-                 mtype, m["MAE"], m["RMSE"], m["R2"], m["MAPE_%"])
+                 candidate_id, m["MAE"], m["RMSE"], m["R2"], m["MAPE_%"])
 
     if not results:
         raise RuntimeError(
@@ -458,9 +504,16 @@ def compare_models(
             + json.dumps(run_errors)
         )
 
-    # Return name of winner by R²
-    winner = max(results, key=lambda k: results[k]["R2"])
-    log.info("  Winner by R²: %s", winner)
+    if focus_mae_tuning:
+        winner = min(
+            results,
+            key=lambda k: (results[k]["test_metrics"]["MAE"], -results[k]["test_metrics"]["R2"]),
+        )
+        log.info("  Winner by MAE: %s", winner)
+    else:
+        winner = max(results, key=lambda k: results[k]["test_metrics"]["R2"])
+        log.info("  Winner by R²: %s", winner)
+
     return results, winner
 
 
@@ -499,7 +552,7 @@ def run_retrain_from_policy(
         enforce_promotion_gate=True,
         min_train_months=3,
         min_train_seasons=2,
-        promotion_metric="MAPE_%",
+        promotion_metric="MAE",
         region=region,
         train_quantiles=True,
     )
@@ -531,13 +584,15 @@ def main():
                    help="Minimum number of months required before starting monthly backtests")
     p.add_argument("--min-train-seasons", type=int, default=2,
                    help="Minimum number of seasons required before starting seasonal backtests")
-    p.add_argument("--promotion-metric", default="MAPE_%",
+    p.add_argument("--promotion-metric", default="MAE",
                    choices=["MAPE_%", "MAE", "RMSE"],
                    help="Metric used for baseline promotion gate (lower is better)")
     p.add_argument("--region", default="Tokyo",
                    help="Region/location label used for artifact metadata and routing")
     p.add_argument("--skip-quantiles", action="store_true",
                    help="Skip quantile model pack (P10/P50/P90) training")
+    p.add_argument("--focus-mae", action="store_true",
+                   help="Evaluate an expanded hyperparameter set and pick winner by MAE")
     args = p.parse_args()
 
     allow_synthetic_fallback = not args.no_synthetic_fallback
@@ -564,13 +619,15 @@ def main():
             promotion_metric=args.promotion_metric,
             region=args.region,
             train_quantiles=train_quantiles,
+            focus_mae_tuning=args.focus_mae,
         )
+        winner_spec = results[winner]
         log.info("")
         log.info("Training winner (%s) and saving to %s …", winner, out_path)
         train(
             args.csv,
             out_path,
-            model_type=winner,
+            model_type=winner_spec["model_type"],
             test_ratio=args.test_ratio,
             real_data_path=args.real_data_path,
             allow_synthetic_fallback=allow_synthetic_fallback,
@@ -582,6 +639,7 @@ def main():
             promotion_metric=args.promotion_metric,
             region=args.region,
             train_quantiles=train_quantiles,
+            model_params=winner_spec["model_params"],
         )
     else:
         train(

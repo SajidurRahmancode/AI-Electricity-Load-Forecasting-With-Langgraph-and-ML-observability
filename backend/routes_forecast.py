@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional
 from flask import jsonify, request
 from sqlalchemy import func
 
+from backend.model_registry import normalize_region_slug
+
 
 def register_forecast_routes(
     api,
@@ -78,10 +80,15 @@ def register_forecast_routes(
                 ),
             }
 
-        region_key = (region_hint or '').strip().lower()
+        region_raw_lower = (region_hint or '').strip().lower() or 'default'
+        region_slug = normalize_region_slug(region_hint)
+        region_candidates = [region_raw_lower]
+        if region_slug not in region_candidates:
+            region_candidates.append(region_slug)
+
         rows = (
             load_forecast_model.query
-            .filter(func.lower(load_forecast_model.location) == region_key)
+            .filter(func.lower(load_forecast_model.location).in_(region_candidates))
             .filter(load_forecast_model.horizon_hours == horizon_hours)
             .filter(
                 load_forecast_model.forecast_datetime >= (composite_dt - timedelta(minutes=1)),
@@ -110,7 +117,7 @@ def register_forecast_routes(
             'record': rows[0],
             'match_method': 'composite_key',
             'matcher_inputs': {
-                'region': region_key,
+                'region': region_slug,
                 'forecast_datetime': composite_dt.isoformat(),
                 'horizon_hours': horizon_hours,
             },
@@ -142,7 +149,7 @@ def register_forecast_routes(
 
             row = forecast_actual_link_model(
                 forecast_id=forecast_row.id,
-                region=(forecast_row.location or 'default').strip().lower(),
+                region=normalize_region_slug(forecast_row.location),
                 forecast_datetime=forecast_row.forecast_datetime,
                 horizon_hours=int(forecast_row.horizon_hours or 24),
                 predicted_load_mw=float(predicted),
@@ -450,7 +457,7 @@ def register_forecast_routes(
                 'days': data.get('days'),
             }
 
-            region = str(forecast_row.location or region).strip().lower() or 'default'
+            region = normalize_region_slug(forecast_row.location or region)
 
             submission = observability.record_actual_load_observation(
                 region=region,
@@ -552,7 +559,7 @@ def register_forecast_routes(
 
         return jsonify({
             'success': True,
-            'region': (region or 'all').strip().lower(),
+            'region': normalize_region_slug(region) if (region or '').strip().lower() != 'all' else 'all',
             'forecast_health': metrics,
             'status_flags': status_flags,
             'alert_thresholds': thresholds,

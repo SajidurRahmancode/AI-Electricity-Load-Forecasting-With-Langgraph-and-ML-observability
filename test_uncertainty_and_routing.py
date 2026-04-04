@@ -19,9 +19,9 @@ def test_quantile_pack_path_resolution():
 
 
 def test_regional_model_path_falls_back_to_default():
-    default_model = "data/electricity_load_model.pkl"
+    default_model = "data/electricity_model_rf.pkl"
     resolved = resolve_regional_model_path(default_model, "UnknownRegion")
-    assert Path(resolved).name in {"electricity_load_model.pkl", "electricity_load_model_unknownregion.pkl"}
+    assert Path(resolved).name in {"electricity_model_rf.pkl", "electricity_model_rf_unknownregion.pkl"}
 
 
 def test_build_features_adds_exogenous_columns():

@@ -1,15 +1,14 @@
 """
 backend/electricity_model_service.py
 =====================================
-Production service wrapping the trained GradientBoosting pkl model.
-Fixed: KeyError on 'version' when artifact was saved without that key.
+Generic production service wrapping electricity model artifacts.
 """
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -62,9 +61,11 @@ class ElectricityModelService:
     Thread-safe: model is loaded once on first call.
     """
 
-    PKL_PATH = "data/electricity_load_model.pkl"
+    PKL_PATH = "data/electricity_model_rf.pkl"
 
-    def __init__(self):
+    def __init__(self, pkl_path: Optional[str] = None):
+        if pkl_path:
+            self.PKL_PATH = pkl_path
         self._artifact   = None
         self._lock       = threading.Lock()
         self._load_error: Optional[str] = None
@@ -149,7 +150,158 @@ class ElectricityModelService:
             log.warning("⚡ Failed to load quantile pack %s: %s", pack_path, exc)
             return None
 
-    def _build_row(self, **kwargs) -> pd.DataFrame:
+    def _query_recent_actual_loads(
+        self,
+        location: str,
+        as_of: datetime,
+        lookback_hours: int = 24 * 9,
+    ) -> List[tuple[datetime, float]]:
+        """Read recent actual-load history for lag hydration in online inference."""
+        try:
+            from sqlalchemy import func
+
+            from backend.models import ForecastActualLoadLink
+
+            region = normalize_region_slug(location)
+            window_start = as_of - timedelta(hours=lookback_hours)
+
+            rows = (
+                ForecastActualLoadLink.query
+                .filter(func.lower(ForecastActualLoadLink.region) == region)
+                .filter(ForecastActualLoadLink.forecast_datetime <= as_of)
+                .filter(ForecastActualLoadLink.forecast_datetime >= window_start)
+                .order_by(ForecastActualLoadLink.forecast_datetime.asc())
+                .all()
+            )
+
+            hydrated = [
+                (row.forecast_datetime, float(row.actual_load_mw))
+                for row in rows
+                if row.forecast_datetime is not None and row.actual_load_mw is not None
+            ]
+
+            if hydrated:
+                return hydrated
+
+            # Compatibility fallback for legacy rows stored with non-canonical region strings.
+            legacy_rows = (
+                ForecastActualLoadLink.query
+                .filter(ForecastActualLoadLink.forecast_datetime <= as_of)
+                .filter(ForecastActualLoadLink.forecast_datetime >= window_start)
+                .order_by(ForecastActualLoadLink.forecast_datetime.asc())
+                .all()
+            )
+            hydrated = [
+                (row.forecast_datetime, float(row.actual_load_mw))
+                for row in legacy_rows
+                if row.forecast_datetime is not None
+                and row.actual_load_mw is not None
+                and normalize_region_slug(getattr(row, "region", None)) == region
+            ]
+            if hydrated:
+                return hydrated
+
+            # Final fallback: use forecast-ledger predicted load as surrogate history
+            # when no actual-load links exist yet.
+            from backend.models import LoadForecast
+
+            ledger_rows = (
+                LoadForecast.query
+                .filter(LoadForecast.forecast_datetime <= as_of)
+                .filter(LoadForecast.forecast_datetime >= window_start)
+                .order_by(LoadForecast.forecast_datetime.asc())
+                .all()
+            )
+            return [
+                (row.forecast_datetime, float(row.predicted_load_mw))
+                for row in ledger_rows
+                if row.forecast_datetime is not None
+                and row.predicted_load_mw is not None
+                and normalize_region_slug(getattr(row, "location", None)) == region
+            ]
+        except Exception as exc:
+            log.warning("⚡ Failed to query recent actual load history for lag hydration: %s", exc)
+            return []
+
+    def _resolve_load_lag_values(
+        self,
+        location: str,
+        dt: datetime,
+        kwargs: Dict[str, Any],
+    ) -> tuple[Dict[str, float], List[str]]:
+        """Resolve load lag and rolling features from request override, DB history, or safe defaults."""
+
+        lag_specs = [
+            ("Real_Used_Volume_Lag_1H", "real_used_volume_lag_1h", 1),
+            ("Real_Used_Volume_Lag_2H", "real_used_volume_lag_2h", 2),
+            ("Real_Used_Volume_Lag_4H", "real_used_volume_lag_4h", 4),
+            ("Real_Used_Volume_Lag_12H", "real_used_volume_lag_12h", 12),
+            ("Real_Used_Volume_Lag_24H", "real_used_volume_lag_24h", 24),
+            ("Real_Used_Volume_Lag_48H", "real_used_volume_lag_48h", 48),
+            ("Real_Used_Volume_Lag_7D", "real_used_volume_lag_7d", 168),
+        ]
+
+        base_default = float(kwargs.get("belnder_forecast", _DEFAULTS["belnder_forecast"]))
+        series = self._query_recent_actual_loads(location=location, as_of=dt)
+        tolerance_seconds = 2 * 60 * 60
+
+        resolved: Dict[str, float] = {}
+        degraded_reasons: List[str] = []
+
+        for feature_name, kwarg_name, lag_hours in lag_specs:
+            explicit = kwargs.get(kwarg_name)
+            if explicit is not None:
+                try:
+                    resolved[feature_name] = float(explicit)
+                    continue
+                except (TypeError, ValueError):
+                    pass
+
+            lag_target = dt - timedelta(hours=lag_hours)
+            chosen = None
+            if series:
+                nearest_dt, nearest_val = min(
+                    series,
+                    key=lambda item: abs((item[0] - lag_target).total_seconds()),
+                )
+                if abs((nearest_dt - lag_target).total_seconds()) <= tolerance_seconds:
+                    chosen = float(nearest_val)
+
+            if chosen is None and series:
+                # If exact lag timestamp is unavailable but we have recent history,
+                # fall back to nearest available history instead of default constants.
+                nearest_dt, nearest_val = min(
+                    series,
+                    key=lambda item: abs((item[0] - lag_target).total_seconds()),
+                )
+                chosen = float(nearest_val)
+
+            if chosen is None:
+                chosen = base_default
+                degraded_reasons.append(f"load_lag_history_unavailable_{lag_hours}h")
+
+            resolved[feature_name] = float(chosen)
+
+        recent_4h = [val for ts, val in series if ts > (dt - timedelta(hours=4)) and ts <= dt]
+        recent_24h = [val for ts, val in series if ts > (dt - timedelta(hours=24)) and ts <= dt]
+        if recent_4h:
+            resolved["Real_Used_Volume_RollingMean_4H"] = float(np.mean(recent_4h))
+        else:
+            resolved["Real_Used_Volume_RollingMean_4H"] = float(resolved["Real_Used_Volume_Lag_1H"])
+
+        if recent_24h:
+            resolved["Real_Used_Volume_RollingMean_24H"] = float(np.mean(recent_24h))
+            resolved["Real_Used_Volume_RollingStd_24H"] = float(np.std(recent_24h))
+            resolved["Real_Used_Volume_RollingMax_24H"] = float(np.max(recent_24h))
+        else:
+            resolved["Real_Used_Volume_RollingMean_24H"] = float(resolved["Real_Used_Volume_Lag_24H"])
+            resolved["Real_Used_Volume_RollingStd_24H"] = 0.0
+            resolved["Real_Used_Volume_RollingMax_24H"] = float(resolved["Real_Used_Volume_Lag_24H"])
+            degraded_reasons.append("load_rolling_history_unavailable")
+
+        return resolved, sorted(set(degraded_reasons))
+
+    def _build_row(self, **kwargs) -> tuple[pd.DataFrame, List[str]]:
         """Construct a single-row DataFrame with all required model features."""
         dt_str   = kwargs.get("datetime_str") or datetime.now().isoformat()
         dt       = pd.to_datetime(dt_str)
@@ -160,6 +312,12 @@ class ElectricityModelService:
         month    = dt.month
         season   = kwargs.get("season") or _SEASON_FOR_MONTH.get(month, "Spring")
         location = kwargs.get("location", "Tokyo")
+
+        load_lag_values, lag_reasons = self._resolve_load_lag_values(
+            location=str(location),
+            dt=dt,
+            kwargs=kwargs,
+        )
 
         is_weekend = 1 if dow_num >= 5 else int(kwargs.get("is_weekend", 0))
         is_holiday = int(kwargs.get("is_holiday", 0))
@@ -198,9 +356,45 @@ class ElectricityModelService:
             "Forecast_Temp_Lag_24H": float(
                 kwargs.get("forecast_temp_lag_24h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
             ),
+            "Forecast_Temp_Lag_3H": float(
+                kwargs.get("forecast_temp_lag_3h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
+            "Forecast_Temp_Lag_12H": float(
+                kwargs.get("forecast_temp_lag_12h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
+            "Forecast_Temp_Lag_48H": float(
+                kwargs.get("forecast_temp_lag_48h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
             "Forecast_Humidity_Lag_1H": float(
                 kwargs.get("forecast_humidity_lag_1h", kwargs.get("forecast_humidity", _DEFAULTS["forecast_humidity"]))
             ),
+            "Forecast_Humidity_Lag_24H": float(
+                kwargs.get("forecast_humidity_lag_24h", kwargs.get("forecast_humidity", _DEFAULTS["forecast_humidity"]))
+            ),
+            "Forecast_Wind_Lag_1H": float(
+                kwargs.get("forecast_wind_lag_1h", kwargs.get("forecast_wind", _DEFAULTS["forecast_wind"]))
+            ),
+            "Forecast_Temp_RollingMean_6H": float(
+                kwargs.get("forecast_temp_rolling_mean_6h", kwargs.get("forecast_temp", _DEFAULTS["forecast_temp"]))
+            ),
+            "Forecast_Temp_RollingStd_24H": float(kwargs.get("forecast_temp_rolling_std_24h", 0.0)),
+            "Forecast_Humidity_RollingMean_6H": float(
+                kwargs.get("forecast_humidity_rolling_mean_6h", kwargs.get("forecast_humidity", _DEFAULTS["forecast_humidity"]))
+            ),
+            "Forecast_Rainfall_RollingSum_6H": float(
+                kwargs.get("forecast_rainfall_rolling_sum_6h", kwargs.get("forecast_rain", _DEFAULTS["forecast_rain"]))
+            ),
+            "Real_Used_Volume_Lag_1H": float(load_lag_values["Real_Used_Volume_Lag_1H"]),
+            "Real_Used_Volume_Lag_2H": float(load_lag_values["Real_Used_Volume_Lag_2H"]),
+            "Real_Used_Volume_Lag_4H": float(load_lag_values["Real_Used_Volume_Lag_4H"]),
+            "Real_Used_Volume_Lag_12H": float(load_lag_values["Real_Used_Volume_Lag_12H"]),
+            "Real_Used_Volume_Lag_24H": float(load_lag_values["Real_Used_Volume_Lag_24H"]),
+            "Real_Used_Volume_Lag_48H": float(load_lag_values["Real_Used_Volume_Lag_48H"]),
+            "Real_Used_Volume_Lag_7D": float(load_lag_values["Real_Used_Volume_Lag_7D"]),
+            "Real_Used_Volume_RollingMean_4H": float(load_lag_values["Real_Used_Volume_RollingMean_4H"]),
+            "Real_Used_Volume_RollingMean_24H": float(load_lag_values["Real_Used_Volume_RollingMean_24H"]),
+            "Real_Used_Volume_RollingStd_24H": float(load_lag_values["Real_Used_Volume_RollingStd_24H"]),
+            "Real_Used_Volume_RollingMax_24H": float(load_lag_values["Real_Used_Volume_RollingMax_24H"]),
             "Weather_Variability_Index":   float(kwargs.get("weather_var_idx",  _DEFAULTS["weather_var_idx"])),
             "Is_Holiday":        is_holiday,
             "Is_Weekend":        is_weekend,
@@ -213,7 +407,7 @@ class ElectricityModelService:
             "User_Amount":       int(kwargs.get("user_amount", _DEFAULTS["user_amount"])),
             "Season":            season,
         }
-        return pd.DataFrame([row])
+        return pd.DataFrame([row]), lag_reasons
 
     def _heuristic_fallback_estimate(self, **kwargs) -> tuple[float, float, float]:
         """Deterministic emergency estimate when trained artifacts are unavailable."""
@@ -295,7 +489,7 @@ class ElectricityModelService:
             )
 
         try:
-            df   = self._build_row(**kwargs)
+            df, row_degraded_reasons = self._build_row(**kwargs)
             feature_names = art.get("feature_names", [])
             missing_cols = [c for c in feature_names if c not in df.columns]
             if missing_cols:
@@ -315,7 +509,7 @@ class ElectricityModelService:
             lower = round(pred * (1 - band_pct), 1)
             upper = round(pred * (1 + band_pct), 1)
 
-            degraded_reasons = []
+            degraded_reasons = list(row_degraded_reasons)
 
             q_pack = self._load_quantile_pack(model_path)
             if q_pack and isinstance(q_pack, dict):
@@ -379,7 +573,11 @@ class ElectricityModelService:
                 "model_metrics_status": "available" if metrics_available else "missing",
                 "degraded_mode":      bool(degraded_reasons),
                 "degraded_reasons":   degraded_reasons,
-                "fallback_policy":    "mape_band_only" if degraded_reasons else None,
+                "fallback_policy":    (
+                    "lag_history_default_fallback"
+                    if any(reason.startswith("load_lag_history_unavailable") or reason == "load_rolling_history_unavailable" for reason in degraded_reasons)
+                    else ("mape_band_only" if degraded_reasons else None)
+                ),
                 "error":              None,
             }
 
