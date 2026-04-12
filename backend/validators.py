@@ -78,11 +78,8 @@ def check_prompt_injection(text: str) -> List[str]:
 # ---------------------------------------------------------------------------
 ALLOWED_METHODS = {
     "ensemble",
-    "rag_llm",
     "langgraph",
     "statistical",
-    "multiquery_rag",
-    "langchain_rag",
     "hybrid",
 }
 

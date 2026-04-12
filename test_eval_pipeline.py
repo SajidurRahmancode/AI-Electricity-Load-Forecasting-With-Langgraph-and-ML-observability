@@ -374,8 +374,8 @@ class TestMLObservability:
 
 VALID_CONFIDENCE_LEVELS = {"Low", "Medium", "High", "Very High"}
 VALID_METHODS = {
-    "ensemble", "lm_studio", "rag", "langchain_rag", "langgraph",
-    "multiquery_rag", "historical", "hybrid", "local", "unknown",
+    "ensemble", "lm_studio", "langgraph",
+    "historical", "hybrid", "local", "unknown",
 }
 
 

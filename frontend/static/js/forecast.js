@@ -470,6 +470,59 @@ function renderElectricityForecast(targetId, data) {
             </div>
         </div>
         ${summaryText ? `<div class="alert alert-light border text-start"><i class="fas fa-align-left me-2 text-warning"></i>${summaryText}</div>` : ''}
+        ${_buildHourlyChart(data.hourly_series, avg)}
+    `;
+}
+
+function _buildHourlyChart(series, avg) {
+    if (!Array.isArray(series) || series.length === 0) return '';
+
+    const values = series.map(s => s.load_mw);
+    const minVal = Math.min(...values);
+    const maxVal = Math.max(...values);
+    const range = maxVal - minVal || 1;
+    const chartHeight = 180;
+
+    const bars = series.map((s, i) => {
+        const pct = ((s.load_mw - minVal) / range);
+        const height = Math.max(4, Math.round(pct * chartHeight));
+        const dt = new Date(s.datetime);
+        const hourLabel = dt.getHours().toString().padStart(2, '0') + ':00';
+        const dateLabel = (dt.getMonth() + 1) + '/' + dt.getDate();
+
+        let color;
+        if (avg && s.load_mw > avg * 1.02) color = '#dc3545';
+        else if (avg && s.load_mw < avg * 0.98) color = '#28a745';
+        else color = '#ffc107';
+
+        const showDateSep = i > 0 && new Date(series[i - 1].datetime).getDate() !== dt.getDate();
+        const dateSep = showDateSep
+            ? `<div style="position:absolute;top:-18px;left:-2px;font-size:0.6rem;color:#6c757d;white-space:nowrap;">${dateLabel}</div>`
+            : (i === 0 ? `<div style="position:absolute;top:-18px;left:0;font-size:0.6rem;color:#6c757d;white-space:nowrap;">${dateLabel}</div>` : '');
+
+        const showHourLabel = series.length <= 24 ? true : (dt.getHours() % 6 === 0);
+
+        return `<div style="position:relative;flex:1;display:flex;flex-direction:column;align-items:center;min-width:0;" title="${dateLabel} ${hourLabel} — ${s.load_mw.toFixed(1)} MW">
+            ${dateSep}
+            <div style="flex:1;display:flex;align-items:flex-end;width:100%;justify-content:center;">
+                <div style="width:70%;max-width:14px;height:${height}px;background:${color};border-radius:2px 2px 0 0;transition:height 0.3s;"></div>
+            </div>
+            ${showHourLabel ? `<div style="font-size:0.55rem;color:#888;margin-top:2px;white-space:nowrap;">${hourLabel}</div>` : `<div style="height:0.55rem;margin-top:2px;"></div>`}
+        </div>`;
+    }).join('');
+
+    return `
+        <div class="mt-3">
+            <h6 class="text-muted mb-2"><i class="fas fa-chart-bar me-2"></i>Hourly Load Profile (${series.length}h)</h6>
+            <div style="display:flex;align-items:flex-end;height:${chartHeight + 30}px;padding-top:20px;gap:1px;overflow-x:auto;">
+                ${bars}
+            </div>
+            <div class="d-flex justify-content-center gap-3 mt-2" style="font-size:0.75rem;">
+                <span><span style="display:inline-block;width:10px;height:10px;background:#28a745;border-radius:2px;"></span> Below avg</span>
+                <span><span style="display:inline-block;width:10px;height:10px;background:#ffc107;border-radius:2px;"></span> Near avg</span>
+                <span><span style="display:inline-block;width:10px;height:10px;background:#dc3545;border-radius:2px;"></span> Above avg</span>
+            </div>
+        </div>
     `;
 }
 
