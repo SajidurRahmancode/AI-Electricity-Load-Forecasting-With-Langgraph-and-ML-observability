@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(flasking_py311/Scripts/python.exe -m pytest test_forecast_aliases.py test_electricity_service_routing.py test_security_regressions.py test_forecast_service.py -v --no-header)",
+      "Bash(python -m pytest test_forecast_health_endpoints.py test_phase1_phase2_endpoints.py test_phase3_forecast_endpoints.py -x --tb=short)",
+      "Bash(python -m pytest test_forecast_health_endpoints.py -x --tb=short)",
+      "Bash(python -m pytest test_phase1_phase2_endpoints.py test_phase3_forecast_endpoints.py -x --tb=short)",
+      "Bash(python -m pytest test_phase1_phase2_endpoints.py::test_weather_predict_hybrid_endpoint -x --tb=short)",
+      "Bash(python -m pytest test_phase3_forecast_endpoints.py::test_forecast_predict_ensemble_alias -x --tb=short)",
+      "Bash(python -m pytest test_forecast_health_endpoints.py test_phase1_phase2_endpoints.py test_phase3_forecast_endpoints.py --tb=short)",
+      "Bash(python -m pytest test_forecast_aliases.py test_forecast_service.py test_forecast_health_endpoints.py test_phase1_phase2_endpoints.py test_phase3_forecast_endpoints.py test_data_pipeline_foundation.py test_electricity_service_routing.py test_drift_retrain_policy.py test_service_account_ingestion_auth.py test_websocket_integration.py test_backtesting_harness.py --tb=short)",
+      "Bash(python -m pytest test_service_account_ingestion_auth.py -x --tb=short)"
+    ]
+  }
+}

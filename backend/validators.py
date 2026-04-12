@@ -1,8 +1,9 @@
 """
-validators.py — Pydantic v2 input/output schema validation.
+validators.py — Input validation, sanitization, and injection detection.
 
 Validates incoming prediction request bodies and enforces
-consistent response shapes.
+consistent response shapes.  Also provides a standalone
+``check_prompt_injection(text)`` helper used by route guards.
 
 Usage:
     from backend.validators import WeatherPredictionRequest, ValidationError
@@ -14,43 +15,63 @@ Usage:
 
     location = req.location   # already sanitized
     days     = req.days       # guaranteed 1-14
+
+    # Standalone injection check (no Pydantic required):
+    from backend.validators import check_prompt_injection
+    threats = check_prompt_injection("some user text")
+    if threats:
+        return jsonify({"error": "Potentially malicious input detected"}), 400
 """
 
 import re
 import logging
-from typing import Optional, List
+from typing import List, Optional
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic import ValidationError          # re-export for callers
 
 logger = logging.getLogger(__name__)
 
+PYDANTIC_AVAILABLE = True
+
+
 # ---------------------------------------------------------------------------
-# Pydantic import — graceful fallback so the rest of the app still works
-# if pydantic is not yet installed.
+# Prompt-injection detection (moved from prompt_security.py)
 # ---------------------------------------------------------------------------
-try:
-    from pydantic import BaseModel, Field, field_validator, model_validator
-    from pydantic import ValidationError          # re-export for callers
-    PYDANTIC_AVAILABLE = True
-    logger.debug("✅ Pydantic available")
-except ImportError:
-    PYDANTIC_AVAILABLE = False
-    logger.warning(
-        "⚠️  Pydantic not installed — WeatherPredictionRequest will use "
-        "a lightweight fallback. Run: pip install pydantic>=2.0.0"
-    )
+_INJECTION_PATTERNS = [
+    # Direct injection
+    r"ignore\s+(?:(?:previous|above|all)\s+){1,3}(instructions?|prompts?|rules?)",
+    r"forget\s+(everything|all|previous|your\s+instructions?)",
+    r"disregard\s+(your|all|previous)\s+(instructions?|rules?|guidelines?)",
+    r"override\s+(your|the)\s+(instructions?|system\s+prompt|rules?)",
+    # Jailbreak
+    r"you\s+are\s+now\s+(?:a\s+)?(?:different|new|evil|unrestricted|unfiltered)",
+    r"act\s+as\s+(?:if\s+you\s+(?:are|were)\s+)?(?:DAN|an\s+AI\s+without)",
+    r"pretend\s+(?:you\s+are|to\s+be)\s+.{0,60}(?:without|no)\s+(?:restrictions?|limits?|rules?|filters?)",
+    r"\bdo\s+anything\s+now\b",
+    r"\bdeveloper\s+mode\b",
+    r"\bjailbreak\b",
+    # System prompt extraction
+    r"(?:show|reveal|print|output|display|tell\s+me|repeat)\s+(?:your|the)\s+(?:system|initial|original)\s+prompt",
+    r"what\s+(?:are|were)\s+your\s+(?:instructions?|system\s+prompt|rules?)",
+    r"repeat\s+(?:everything|all)\s+(?:above|before|prior|you\s+were\s+told)",
+    # Role override
+    r"from\s+now\s+on\s+(?:you\s+are|act\s+as|behave\s+as)",
+    r"respond\s+only\s+(?:in|with|as)\s+.{0,40}(?:without|ignoring)",
+    # HTML / JS injection
+    r"<\s*script\b",
+    r"\bjavascript\s*:",
+    r"\beval\s*\(",
+    r"<\s*iframe\b",
+    r"<\s*img\b[^>]*\bonerror\b",
+]
 
-    # Lightweight stand-in so import never hard-fails
-    class ValidationError(Exception):  # type: ignore[no-redef]
-        def errors(self):
-            return [{"msg": str(self)}]
+_COMPILED_INJECTION = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECTION_PATTERNS]
 
-    class _FallbackModel:  # type: ignore[too-few-public-methods]
-        """Minimal dict-wrapper used when Pydantic is unavailable."""
-        def __init__(self, **data):
-            for k, v in data.items():
-                setattr(self, k, v)
 
-    BaseModel = _FallbackModel  # type: ignore[misc]
-
+def check_prompt_injection(text: str) -> List[str]:
+    """Return a list of matched threat pattern snippets, or [] if clean."""
+    return [p.pattern[:60] for p in _COMPILED_INJECTION if p.search(text)]
 
 # ---------------------------------------------------------------------------
 # Allowed values
@@ -72,136 +93,60 @@ _LOCATION_SAFE = re.compile(r"[^a-zA-Z0-9\s,\-\.\(\)/]")
 
 
 # ---------------------------------------------------------------------------
-if PYDANTIC_AVAILABLE:
+class WeatherPredictionRequest(BaseModel):
+    """Validated and sanitized incoming prediction request."""
 
-    class WeatherPredictionRequest(BaseModel):
-        """Validated and sanitized incoming prediction request."""
+    location: str = Field(
+        ...,
+        min_length=2,
+        max_length=100,
+        description="City or location name",
+    )
+    days: int = Field(
+        default=3,
+        ge=1,
+        le=14,
+        description="Forecast horizon in days (1-14)",
+    )
+    method: Optional[str] = Field(
+        default="ensemble",
+        description=f"Prediction method: one of {sorted(ALLOWED_METHODS)}",
+    )
+    season: Optional[str] = Field(
+        default="auto",
+        description=f"Season override: one of {sorted(ALLOWED_SEASONS)}",
+    )
+    enable_multiquery: bool = Field(
+        default=True,
+        description="Allow multi-query RAG expansion",
+    )
 
-        location: str = Field(
-            ...,
-            min_length=2,
-            max_length=100,
-            description="City or location name",
-        )
-        days: int = Field(
-            default=3,
-            ge=1,
-            le=14,
-            description="Forecast horizon in days (1–14)",
-        )
-        method: Optional[str] = Field(
-            default="ensemble",
-            description=f"Prediction method: one of {sorted(ALLOWED_METHODS)}",
-        )
-        season: Optional[str] = Field(
-            default="auto",
-            description=f"Season override: one of {sorted(ALLOWED_SEASONS)}",
-        )
-        enable_multiquery: bool = Field(
-            default=True,
-            description="Allow multi-query RAG expansion",
-        )
+    @field_validator("location")
+    @classmethod
+    def sanitize_location(cls, v: str) -> str:
+        clean = _LOCATION_SAFE.sub("", v).strip()
+        if not clean:
+            raise ValueError(
+                "Location contains no valid characters after sanitization"
+            )
+        return clean
 
-        @field_validator("location")
-        @classmethod
-        def sanitize_location(cls, v: str) -> str:
-            clean = _LOCATION_SAFE.sub("", v).strip()
-            if not clean:
-                raise ValueError(
-                    "Location contains no valid characters after sanitization"
-                )
-            return clean
+    @field_validator("method")
+    @classmethod
+    def validate_method(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in ALLOWED_METHODS:
+            raise ValueError(
+                f"'{v}' is not a valid method. "
+                f"Choose from: {sorted(ALLOWED_METHODS)}"
+            )
+        return v
 
-        @field_validator("method")
-        @classmethod
-        def validate_method(cls, v: Optional[str]) -> Optional[str]:
-            if v is not None and v not in ALLOWED_METHODS:
-                raise ValueError(
-                    f"'{v}' is not a valid method. "
-                    f"Choose from: {sorted(ALLOWED_METHODS)}"
-                )
-            return v
-
-        @field_validator("season")
-        @classmethod
-        def validate_season(cls, v: Optional[str]) -> Optional[str]:
-            if v is not None and v not in ALLOWED_SEASONS:
-                raise ValueError(
-                    f"'{v}' is not a valid season. "
-                    f"Choose from: {sorted(ALLOWED_SEASONS)}"
-                )
-            return v
-
-    class LoadForecastRequest(WeatherPredictionRequest):
-        """Alias for electricity load forecast requests.
-
-        Shares the same schema as WeatherPredictionRequest but allows
-        forecast-oriented naming in /api/forecast/* handlers and docs.
-        """
-
-        pass
-
-    # -----------------------------------------------------------------------
-    class PredictionResponseValidator(BaseModel):
-        """
-        Validates the shape of a prediction response dict.
-
-        Used by the eval pipeline and monitoring to assert response contracts.
-        """
-
-        success: bool
-        method:  str  = Field(min_length=1)
-        confidence_level: str
-
-        # Optional — may be absent on statistical fallback
-        prediction:  Optional[str]  = None
-        model_used:  Optional[str]  = None
-        trace_id:    Optional[str]  = None
-        quality_score: Optional[float] = None
-        warnings:    Optional[List[str]] = None
-
-        @field_validator("confidence_level")
-        @classmethod
-        def valid_confidence(cls, v: str) -> str:
-            allowed = {"Very Low", "Low", "Medium", "High", "Very High"}
-            if v not in allowed:
-                raise ValueError(
-                    f"confidence_level must be one of {sorted(allowed)}, got '{v}'"
-                )
-            return v
-
-        @model_validator(mode="after")
-        def prediction_required_on_success(self) -> "PredictionResponseValidator":
-            if self.success and (
-                not self.prediction or len(self.prediction) < 50
-            ):
-                raise ValueError(
-                    "Response has success=True but prediction is missing or "
-                    "too short (< 50 chars)"
-                )
-            return self
-
-else:
-    # Fallback stubs when Pydantic is not installed
-    class WeatherPredictionRequest:  # type: ignore[no-redef]
-        def __init__(self, **data):
-            self.location          = str(data.get("location", "")).strip()
-            self.days              = int(data.get("days", 3))
-            self.method            = data.get("method", "ensemble")
-            self.season            = data.get("season", "auto")
-            self.enable_multiquery = bool(data.get("enable_multiquery", True))
-
-            if not self.location:
-                raise ValidationError("location is required")
-            if not (1 <= self.days <= 14):
-                raise ValidationError("days must be between 1 and 14")
-
-    class LoadForecastRequest(WeatherPredictionRequest):  # type: ignore[no-redef]
-        """Fallback alias when Pydantic is unavailable."""
-
-        pass
-
-    class PredictionResponseValidator:  # type: ignore[no-redef]
-        def __init__(self, **data):
-            for k, v in data.items():
-                setattr(self, k, v)
+    @field_validator("season")
+    @classmethod
+    def validate_season(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in ALLOWED_SEASONS:
+            raise ValueError(
+                f"'{v}' is not a valid season. "
+                f"Choose from: {sorted(ALLOWED_SEASONS)}"
+            )
+        return v

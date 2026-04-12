@@ -1,33 +1,14 @@
 """
 wsgi.py — Gunicorn entry point.
 
-CRITICAL: eventlet.monkey_patch() MUST be the very first thing that runs,
-before any other import. This patches the standard socket/ssl/threading
-modules so that blocking I/O (including requests.post to Groq) yields
-control to the eventlet hub instead of blocking the whole worker process.
-
-Without this, a blocking requests.post() call (e.g. to Groq API, which can
-take 30-60 s) freezes the eventlet worker and gunicorn kills it with SIGKILL
-after the timeout, producing:
-  - WORKER TIMEOUT (pid:N)
-  - OSError: [Errno 9] Bad file descriptor
+CRITICAL: gevent monkey patching MUST run before any other imports so
+blocking network calls yield cooperatively inside gevent workers.
 """
 
-import eventlet
-# Patch ALL stdlib modules (socket, ssl, select, threading, subprocess, os)
-# before anything else is imported. This is the canonical fix for
-# "blocking call in eventlet worker" timeouts.
-eventlet.monkey_patch(all=True)
+from gevent import monkey
 
-# Also patch the 'requests' library's underlying urllib3 connection pool
-# so that DNS lookups and HTTPS connections yield to eventlet.
-try:
-    import eventlet.green.urllib3
-    import urllib3
-    urllib3.connectionpool.HTTPConnectionPool = eventlet.green.urllib3.HTTPConnectionPool  # type: ignore
-    urllib3.connectionpool.HTTPSConnectionPool = eventlet.green.urllib3.HTTPSConnectionPool  # type: ignore
-except Exception:
-    pass  # Non-fatal — the monkey_patch(all=True) above covers most cases
+# Patch stdlib modules before app import.
+monkey.patch_all()
 
 import logging
 import os

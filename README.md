@@ -1,6 +1,6 @@
 # ⚡ AI-Powered Electricity Load Forecasting App
 
-A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, LangChain + RAG orchestration, Qwen3-14B local LLM via LM Studio, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
+A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, Qwen3-14B local LLM via LM Studio, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
 
 ![Forecast Dashboard](Weather.png)
 
@@ -9,7 +9,7 @@ A comprehensive Flask application for **electricity load forecasting driven by w
 |---|---|
 | [PROJECT_PROPOSAL.docx](PROJECT_PROPOSAL.docx) | Problem statement, proposed solution, AI approach, tech stack |
 | [FINAL_REPORT.docx](FINAL_REPORT.docx) | Design decisions, AI workflow, results, metrics, conclusions |
-| [docs/AI_METHODOLOGY.docx](docs/AI_METHODOLOGY.docx) | LangGraph agents, RAG pipeline, ML model technical deep-dive |
+| [docs/AI_METHODOLOGY.docx](docs/AI_METHODOLOGY.docx) | LangGraph agents pipeline, ML model technical deep-dive |
 
 ---
 
@@ -20,7 +20,7 @@ Accurate, multi-day electricity load forecasting, conditioned on weather and cal
 **This project solves one real-world problem:**
 - **Electricity load forecasting gap**: No affordable, privacy-preserving, multi-day load forecast tool exists for general users, especially when paired with detailed weather context.
 
-The solution is a fully local AI platform — no paid API subscriptions required for core functionality — that uses a LangGraph multi-agent system and RAG with historical embeddings.
+The solution is a fully local AI platform — no paid API subscriptions required for core functionality — that uses a LangGraph multi-agent system.
 
 ### 🇯🇵 Why Japan-First Scope?
 
@@ -28,7 +28,7 @@ This capstone is intentionally scoped as **Japan-first**, not Japan-only.
 
 - **Methodological validity**: Restricting initial model development to one geography reduces confounding climate and grid-policy variance, enabling cleaner evaluation.
 - **Data quality and reproducibility**: Historical weather data is kept internally consistent and reproducible for audit.
-- **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, RAG, local LLM, observability) within practical compute/time limits.
+- **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, local LLM, observability) within practical compute/time limits.
 - **Transferable architecture**: The orchestration and API design are location-agnostic; scaling to additional countries is primarily a data onboarding and calibration task.
 
 Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with local-first LM Studio inference and Groq cloud fallback when configured.
@@ -41,11 +41,10 @@ This application combines traditional web development with modern AI technologie
 
 - **🕸️ LangGraph Multi-Agent System**: 5 specialized AI agents (Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator) collaborate for load-aware forecast quality
 - **🧠 Qwen3-14B Local LLM**: Chain-of-thought JSON forecasting via LM Studio — 3–14 day structured day cards, all AI-generated
-- **📚 RAG (Retrieval-Augmented Generation)**: Historical weather-to-load pattern retrieval from ChromaDB with local embeddings
-- **🏠 LangChain + RAG Orchestration**: Advanced multi-step reasoning with conversation memory
-- **🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
-- **🛡️ Circuit Breakers**: Fault isolation for LM Studio, RAG, LangGraph, and Ensemble services
-- **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, cache-hit rate
+
+- **�🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
+- **🛡️ Circuit Breakers**: Fault isolation for LM Studio, LangGraph, and Ensemble services
+- **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, fallback tracking
 - **⚡ Real-time Predictions**: WebSocket agent monitoring + multi-layer fallbacks ensuring reliability
 - **🎯 Structured Day Cards**: Server-side JSON parsing renders emoji day cards for every forecast length
 
@@ -55,23 +54,21 @@ This application combines traditional web development with modern AI technologie
 - **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
 - **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
 - **🗂️ KV Cache Management**: `clear_prompt_cache()` erases LM Studio slots before large requests, preventing generation stalls from cache pressure
-- **📚 LangChain + RAG Orchestration**: Advanced chain-of-thought reasoning with conversation memory and historical pattern retrieval
-- **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → LangChain + RAG → Statistical baseline (always returns structured day cards)
-- **🔍 Multi-Query RAG**: Multiple query expansion for richer historical pattern retrieval
+- **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
 
 ### Security & Reliability
 - **🔐 `@require_auth` Decorator**: Single decorator replaces 21 copy-pasted session checks
 - **⏱️ Token Bucket Rate Limiter**: Anonymous 10 req/hr, authenticated 60 req/hr, RFC-compliant headers
-- **🛡️ Prompt Injection Protection**: 18 block patterns, location/query/output sanitization
-- **🔌 Circuit Breakers**: 4 named breakers (LM Studio, RAG, LangGraph, Ensemble) — open circuits return immediately instead of blocking
+- **🛡️ Prompt Injection Protection**: 18 block patterns, location sanitization
+- **🔌 Circuit Breakers**: 3 named breakers (LM Studio, LangGraph, Ensemble) — open circuits return immediately instead of blocking
 - **🔑 Password Hash Fix**: `String(256)` column prevents scrypt hash truncation that silently broke all logins
 - **🛡️ CSRF**: Correct instance exemption applied to all API blueprints
 
 ### Observability & Infrastructure
-- **📈 ML Observability**: Per-request JSONL tracing with `trace_id`, latency, method, cache-hit, fallback flags
+- **📈 ML Observability**: Per-request JSONL tracing with `trace_id`, latency, method, fallback flags
 - **📊 Live Metrics Endpoint**: Rolling p50/p95/p99 latency + success rate at `GET /api/monitoring/dashboard`
 - **🌐 WebSocket Agent Monitor**: Real-time LangGraph agent progress streamed to frontend via Flask-SocketIO
-- **🗂️ Pydantic v2 Schemas**: Typed request/response validation with automatic fallback
+- **🗂️ Pydantic v2 Schemas**: Typed request/response validation
 
 ### User Experience
 - **🃏 Structured Day Cards**: Every forecast (3–14 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
@@ -121,10 +118,11 @@ The setup script will:
 - Initialize all required tables
 - Test MySQL connection
 - Load historical weather-driver data used by load forecasting
-- Initialize vector store for RAG
 - Provide troubleshooting tips if issues occur
 
 ## 🏗️ Architecture & Project Structure
+
+Three separate DB initialization scripts exist: `setup_database.py` (Main CLI interface), `init_database.py` (Runtime schema fallback), `create_db.py` (Raw creation script). Run `setup_database.py` for all standard project setups.
 
 ```
 📁 AI-Powered-Electricity-Load-Forecasting/
@@ -133,45 +131,35 @@ The setup script will:
 ├── 🗃️ setup_database.py              # Automated MySQL setup
 ├── 📋 requirements.txt                # Python dependencies
 ├── 📊 data/                          # Weather datasets & ML models (Japan Scope)
-│   ├── Generated_electricity_load_...csv # Synthetic Japan load datasets
-│   └── vector_db/                    # ChromaDB with historical Japan patterns
+│   └── Generated_electricity_load_...csv # Synthetic Japan load datasets
 ├── 📑 docs/                          # Project Documentation & Methodology
-│   └── AI_METHODOLOGY.docx            # Detailed LangGraph & RAG technical deep-dive
+│   └── AI_METHODOLOGY.docx            # Detailed LangGraph technical deep-dive
 ├── 🧪 experiments/                   # Notebooks and research scripts
 ├── 📜 logs/                          # JSONL traces and app logs
 ├── 🔧 backend/                       # Backend services (Modular AI architecture)
-│   ├── 🌐 routes.py                  # API endpoints (45+ endpoints)
+│   ├── 🌐 routes.py                  # Route coordinator & shared helpers
+│   ├── 🌐 routes_forecast.py         # Forecast ingestion & health endpoints
+│   ├── 🌐 routes_weather.py          # Weather prediction endpoints
+│   ├── 🌐 routes_electricity.py      # Electricity load model endpoints
+│   ├── 🌐 routes_auth_user.py        # Auth/session & user management endpoints
+│   ├── 🌐 routes_monitoring.py       # Monitoring & audit endpoints
+│   ├── 🌐 routes_scraper.py          # JMA scraper endpoints
 │   ├── 🔐 auth.py                    # Authentication system
 │   ├── 🛡️ auth_guard.py             # @require_auth decorator
 │   ├── ⏱️ rate_limiter.py           # Token bucket rate limiter
-│   ├── 🔒 prompt_security.py        # Prompt injection protection
-│   ├── 🔌 circuit_breaker.py        # 4-service circuit breakers
+│   ├── 🔒 prompt_security.py        # Input validation (delegates to validators.py)
+│   ├── 🔌 circuit_breaker.py        # 3-service circuit breakers
 │   ├── 📈 ml_observability.py       # JSONL tracing + p99 metrics
 │   ├── 🗂️ models.py                 # Database models
 │   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
 │   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
-│   ├── 🧠 langchain_rag_service.py   # LangChain + RAG orchestration
 │   ├── 🏠 lmstudio_service.py        # Local LLM + cache management
 │   ├── ⚡ electricity_model_service.py # Random Forest load forecasting
 │   ├── 🎭 ensemble_service.py        # Weighted weather/load voting
 │   └── 🔌 websocket_service.py       # Progress streaming for agents
 ├── 💻 frontend/                      # React/Bootstrap frontend (built files)
+├── 🧪 test_eval_pipeline.py          # 64-test security/ML suite
 └── 🐚 start_app.ps1                  # One-click startup script (Windows)
-```
-│   ├── 📚 rag_service.py             # Vector database RAG
-│   ├── ⚡ websocket_service.py       # Real-time agent monitoring
-│   ├── 🎯 ensemble_service.py        # Ensemble prediction service
-├── 🧪 test_eval_pipeline.py          # 🆕 107-test security/ML suite
-├── 🎨 frontend/                      # Web interface
-│   ├── 📄 templates/
-│   │   ├── 🏠 base.html
-│   │   ├── 🔑 login.html
-│   │   ├── 📊 dashboard.html
-│   │   └── 🌤️ weather_dashboard.html  # Day-card rendering + WebSocket UI
-│   └── 🎯 static/
-│       ├── css/main.css
-│       └── js/main.js
-└── 🗄️ flasking_py311/               # Python 3.11 virtual environment
 ```
 
 ## 🛠️ Tech Stack
@@ -189,8 +177,6 @@ The setup script will:
 - **🧠 LangChain**: Advanced LLM orchestration with conversation memory
 - **🤖 Qwen3-14B via LM Studio**: Local CoT JSON forecasting, `/no_think` optimised
 - **☁️ Groq Cloud Fallback**: Llama-3.3-70B via OpenAI-compatible API, auto-used when LM Studio is offline (e.g. on Render)
-- **📚 ChromaDB**: Vector database with 263 local embeddings
-- **🔍 Sentence Transformers** (`all-MiniLM-L6-v2`): Local embeddings, no API key required
 - **🤖 Google Generative AI**: Cloud-based intelligence (optional)
 - **📊 Pandas + NumPy**: Data processing and analysis
 
@@ -202,11 +188,10 @@ The setup script will:
 
 ### Infrastructure
 - **⚡ Flask-SocketIO**: WebSocket support for real-time agent monitoring
-- **🔌 Pydantic v2**: Request/response schema validation
-- **🐳 ChromaDB**: Vector storage for pattern matching
+- **🔌 Pydantic v2**: Typed request/response schema validation
 - **🏠 XAMPP**: Local MySQL development
 - **🔧 Python-dotenv**: Environment configuration
-- **📝 Logging + JSONL Tracing**: Per-request traces with `trace_id`, latency, method, fallback flags
+- **📝 Logging + JSONL Tracing**: Per-request traces with `trace_id`, latency, method, and fallback flags
 
 ## 🚀 Quick Start Guide
 
@@ -233,12 +218,11 @@ python setup_database.py
 # ✅ Create MySQL database 'electricity_load_db'
 # ✅ Initialize user, weather, and electricity load tables
 # ✅ Load 274+ historical weather records
-# ✅ Setup ChromaDB vector store
 # ✅ Test all connections
 ```
 
 ### 3️⃣ Configuration (Optional)
-Create `.env` file for enhanced features:
+Create `.env` file in the **project root** (not `backend/.env`) for enhanced features:
 ```env
 # Database (auto-configured for XAMPP)
 DB_HOST=localhost
@@ -247,16 +231,18 @@ DB_NAME=electricity_load_db
 DB_USER=root
 DB_PASSWORD=
 
-# API Keys (optional)
+# Gemini AI (cloud LLM — used when LM Studio is offline)
 GEMINI_API_KEY=your_google_api_key_here
+
+# Groq Cloud (free fallback when both LM Studio and Gemini are unavailable)
+GROQ_API_KEY=your_groq_api_key_here
+GROQ_MODEL=llama-3.3-70b-versatile
 
 # Local LLM — default port for LM Studio
 LM_STUDIO_API_URL=http://127.0.0.1:1234
-
-# Groq Cloud LLM fallback (optional but recommended for cloud deployments)
-GROQ_API_KEY=your_groq_api_key_here
-GROQ_MODEL=llama-3.3-70b-versatile
 ```
+
+> **Important**: All API keys must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — keys in `backend/.env` are not auto-loaded.
 
 ### 4️⃣ Launch Application
 ```bash
@@ -278,8 +264,7 @@ python app.py
 1. **Register/Login** at `http://localhost:5000/auth/signup`
 2. **Navigate to Weather Dashboard** (automatically available after login)
 3. **Select Prediction Method**:
-   - **LangChain + RAG**: Ultimate AI with historical patterns
-   - **RAG + Local LLM**: Local AI with pattern matching
+   - **LangGraph Multi-Agent**: Ultimate AI with specialized agents
    - **Local LLM Only**: Privacy-focused predictions
    - **Statistical Analysis**: Mathematical baseline
 
@@ -291,17 +276,9 @@ python app.py
 - **Scaled Resources**: Token budget and HTTP timeout scale with day count (3d=600 tok/90s → 14d=1300 tok/225s)
 - **KV Cache Clearing**: Frees LM Studio cache before 7+ day requests, preventing mid-generation stalls
 - **WebSocket Monitoring**: Real-time agent progress streamed to the dashboard
-- **Robust Fallbacks**: Qwen3 CoT → LangChain + RAG → Statistical JSON (always returns structured cards)
+- **Robust Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical JSON (always returns structured cards)
 
 **Best for**: All forecast lengths (3–14 days), maximum AI quality
-
-### 🧠 LangChain + RAG
-- **Advanced Orchestration**: Multi-step reasoning with conversation memory
-- **Historical Patterns**: Retrieves similar conditions from 263 local embeddings
-- **Confidence Assessment**: Built-in prediction reliability scoring
-- **Multi-Query Expansion**: Multiple query variants for richer retrieval
-
-**Best for**: Historical-pattern-informed predictions
 
 ### 🏠 Local LLM via LM Studio
 - **Complete Privacy**: All processing happens locally, no data leaves the machine
@@ -311,13 +288,21 @@ python app.py
 
 **Best for**: Privacy-conscious users
 
+### ☁️ Groq Cloud (Automatic Gemini Fallback)
+- **Auto-Activates**: When Gemini API key expires or quota is exceeded, Groq Cloud is used automatically
+- **Llama-3.3-70B**: High-quality open-source model via Groq's fast inference API
+- **Same Output Format**: Returns prediction text processed by the same structured day-card pipeline
+- **Free Tier**: No cost for moderate usage
+
+**Best for**: Seamless continuity when Gemini is down — users see no difference
+
 ### 📊 Statistical Analysis (Always-Available Fallback)
 - **JSON Day Objects**: Returns same structured format as AI methods — renders day cards
 - **Current-Conditions Seeded**: Uses live temperature/humidity/wind as baseline
 - **Seasonal Variation**: Applies daily variation patterns
 - **Zero Dependencies**: No LM Studio, no API keys required
 
-**Best for**: Reliable baseline when AI services are unavailable
+**Best for**: Reliable baseline when all AI services are unavailable
 
 ## 🛡️ Security & Authentication
 
@@ -330,14 +315,14 @@ python app.py
 
 ### API Security
 - **Token Bucket Rate Limiter**: Anonymous 10 req/hr, authenticated 60 req/hr. Returns `429 Too Many Requests` with RFC-compliant `Retry-After` and `X-RateLimit-*` headers
-- **Prompt Injection Protection**: 18 block patterns catch `ignore all previous instructions`, jailbreak attempts, system-prompt leaks, and role-play attacks. Location and output fields are independently sanitised
+- **Prompt Injection Protection**: 18 block patterns catch `ignore all previous instructions`, jailbreak attempts, system-prompt leaks, and role-play attacks. Location fields are sanitised before reaching the AI layer
 - **Pydantic v2 Schemas**: All prediction requests validated with typed schemas before reaching the AI layer
 - **Error Handling**: Secure error messages without information leakage
 - **CORS Configuration**: Controlled cross-origin access
 
 ### Fault Isolation
-- **Circuit Breakers** (`backend/circuit_breaker.py`): 4 named breakers — `lm_studio`, `rag`, `langgraph`, `ensemble`. Trips after repeated failures, returns immediately while open, self-resets after cooldown
-- **Multi-Layer Fallbacks**: Every prediction path degrades gracefully — AI failure never surfaces as a 500 error to the user
+- **Circuit Breakers** (`backend/circuit_breaker.py`): 3 named breakers — `lm_studio`, `langgraph`, `ensemble`. Trips after repeated failures, returns immediately while open, self-resets after cooldown
+- **Multi-Layer Fallbacks**: Every prediction path degrades gracefully through LM Studio → Gemini → Groq Cloud → Statistical — AI failure never surfaces as a 500 error to the user
 
 ## 📊 API Endpoints
 
@@ -359,13 +344,9 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/weather/predict` | Standard AI prediction |
-| POST | `/api/weather/predict-rag` | RAG-enhanced prediction |
 | POST | `/api/weather/predict-local` | Local LLM prediction |
-| POST | `/api/weather/predict-rag-local` | RAG + Local LLM |
 | POST | `/api/weather/predict-hybrid` | Hybrid smart fallback |
-| POST | `/api/weather/predict-langchain-rag` | LangChain + RAG orchestration |
 | POST | `/api/weather/predict-langgraph` | **🆕 LangGraph 5-agent pipeline (3–14 day cards)** |
-| POST | `/api/weather/predict-multiquery-rag` | **🆕 Multi-Query RAG prediction** |
 | POST | `/api/weather/predict-ensemble` | **🆕 Ensemble of all methods** |
 
 ### Forecast / Electricity Load API
@@ -373,12 +354,10 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 |--------|----------|-------------|
 | POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features |
 | POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
-| POST | `/api/forecast/predict-multiquery-rag` | Multi-Query RAG forecast alias |
 | POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
 | POST | `/api/forecast/actual-load` | Deterministic forecast feedback ingestion (`forecast_id` or composite key) |
 
 All prediction endpoints accept:
-```json
 { "location": "Tokyo", "timeframe": 7 }
 ```
 And return `forecast_days[]` — a pre-parsed array of day objects for direct card rendering.
@@ -411,21 +390,18 @@ Admin monitoring:
 ### Data & Analysis API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/weather/rag-search` | Search weather patterns |
-| GET | `/api/weather/rag-stats` | RAG service statistics |
 | GET | `/api/weather/data-summary` | Weather data overview |
 | GET | `/api/weather/recent-data` | Recent weather observations |
-| GET | `/api/monitoring/dashboard` | **🆕 Live p50/p95/p99 latency + success metrics** |
+| GET | `/api/monitoring/dashboard` | **Live p50/p95/p99 latency + success metrics** |
 
 ### Service Status API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/weather/lm-studio-status` | LM Studio availability |
-| GET | `/api/weather/langchain-rag-status` | LangChain service status |
-| GET | `/api/weather/langgraph-status` | **🆕 LangGraph agent status** |
-| GET | `/api/health` | Overall system health |
-
-## 🔧 Advanced Configuration
+| GET | `/api/weather/langgraph-status` | LangGraph pipeline status |
+| GET | `/api/forecast/electricity/status` | Electricity model status |
+| GET | `/api/monitoring/circuit-breakers` | Circuit breaker states |
+| GET | `/health` | Application health check |
 
 ### LM Studio Setup
 ```bash
@@ -443,24 +419,10 @@ Admin monitoring:
 ### Google AI Integration
 ```bash
 # 1. Get API key from Google AI Studio
-# 2. Add to .env file: GEMINI_API_KEY=your_key
+# 2. Add to root .env file: GEMINI_API_KEY=your_key
 # 3. Restart application
-# 4. Enhanced predictions with Gemini Pro will be available
-```
-
-### Vector Database Optimization
-```bash
-# Reset vector store (if needed)
-python -c "
-import shutil
-shutil.rmtree('./chromadb_store', ignore_errors=True)
-python setup_database.py  # Rebuilds vector store
-"
-
-# The ChromaDB store contains:
-# ✅ 274+ weather observations
-# ✅ Semantic embeddings for pattern matching
-# ✅ Metadata for filtering (season, location, etc.)
+# 4. Enhanced predictions with Gemini will be available
+# 5. If Gemini quota expires, Groq Cloud takes over automatically
 ```
 
 ## 🚨 Troubleshooting Guide
@@ -511,23 +473,21 @@ curl http://127.0.0.1:1234/v1/models
 ### AI Service Issues
 ```bash
 # ❌ "Service not available" errors
-# 1. Check Google AI API key in .env file
-# 2. Verify internet connection for cloud AI
+# 1. Check GEMINI_API_KEY and GROQ_API_KEY in root .env file
+#    (NOT backend/.env — only root .env is auto-loaded)
+# 2. Verify internet connection for cloud AI (Gemini / Groq)
 # 3. Ensure LM Studio is running for local AI
-# 4. Application will fallback to statistical methods
-
-# ❌ ChromaDB/RAG errors
-python setup_database.py  # Rebuilds vector store
+# 4. Fallback chain: LM Studio → Gemini → Groq Cloud → Statistical
+#    At least statistical always works — you should never see a 500
 ```
 
 ### Common Fixes
 ```bash
 # Reset everything (nuclear option)
 # 1. Stop Flask application
-# 2. Delete chromadb_store/ directory
-# 3. Drop electricity_load_db database in phpMyAdmin
-# 4. Run: python setup_database.py
-# 5. Run: python app.py
+# 2. Drop electricity_load_db database in phpMyAdmin
+# 3. Run: python setup_database.py
+# 4. Run: python app.py
 
 # Reinstall dependencies
 pip install -r requirements.txt --force-reinstall --no-cache-dir
@@ -540,15 +500,9 @@ pip install -r requirements.txt --force-reinstall --no-cache-dir
 
 ### Running Tests
 ```bash
-# Full evaluation pipeline (107 tests)
+# Full evaluation pipeline (64 tests)
 python test_eval_pipeline.py      # auth, rate limiter, circuit breaker,
                                   # prompt security, validators, observability
-
-# Individual service tests
-python -m pytest test_forecast_service.py   # Weather-driven load forecast service
-python -m pytest test_lm_studio.py          # LM Studio connectivity
-python -m pytest test_langgraph_week3.py    # LangGraph 5-agent pipeline
-python -m pytest test_week4_ensemble.py     # Ensemble service
 
 # Manual API testing (all day counts — requires login cookie)
 curl -X POST http://localhost:5000/api/forecast/predict-langgraph \
@@ -571,9 +525,11 @@ python app.py  # Will show detailed debug information
 ### Adding New Features
 ```bash
 # Backend development
-# 1. Add routes in backend/routes.py
-# 2. Add services in backend/weather_service.py
-# 3. Update models in backend/models.py if needed
+# 1. Add routes in the relevant backend/routes_*.py module
+#    (routes_forecast.py, routes_weather.py, routes_electricity.py, etc.)
+# 2. Register new route modules in backend/routes.py if adding a new domain
+# 3. Add services in backend/weather_service.py or a new service file
+# 4. Update models in backend/models.py if needed
 
 # Frontend development
 # 1. Update templates in frontend/templates/
@@ -635,7 +591,6 @@ This project is licensed under the MIT License. See LICENSE file for details.
 ### Acknowledgments
 - **LangChain**: For powerful LLM orchestration framework
 - **LM Studio**: For local LLM hosting capabilities
-- **ChromaDB**: For efficient vector storage
 - **Google AI**: For Gemini API integration
 - **Flask Community**: For excellent web framework
 - **Bootstrap**: For responsive UI components
@@ -645,3 +600,4 @@ This project is licensed under the MIT License. See LICENSE file for details.
 **Made with ❤️ using Flask, LangChain, and AI technologies**
 
 *Experience the future of weather prediction with multiple AI approaches, local privacy, and intelligent fallbacks.*
+

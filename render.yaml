@@ -5,11 +5,12 @@
 services:
   - type: web
     name: flask-weather-app
-    env: python
+    runtime: python
+    plan: starter
     buildCommand: pip install -r requirements.txt
     # Single eventlet worker avoids RAM competition that caused SIGKILL.
     # Timeout raised to 300s to cover ensemble prediction warm-up.
-    startCommand: gunicorn --worker-class gevent -w 1 --timeout 300 --bind 0.0.0.0:$PORT wsgi:app
+    startCommand: gunicorn -w 1 --worker-class sync --timeout 300 --bind 0.0.0.0:$PORT wsgi:app
     disk:
       name: chromadb-data
       mountPath: /data
@@ -18,15 +19,15 @@ services:
       - key: PYTHON_VERSION
         value: 3.11.9
       - key: DB_HOST
-        sync: false   # set manually in Render dashboard
+        value: ${DB_HOST}   # set manually in Render dashboard
       - key: DB_PORT
         value: "3306"
       - key: DB_NAME
         value: flask_react_app
       - key: DB_USER
-        sync: false
+        value: ${DB_USER}
       - key: DB_PASSWORD
-        sync: false
+        value: ${DB_PASSWORD}
       - key: FLASK_SECRET_KEY
         generateValue: true
       - key: JWT_SECRET_KEY
@@ -34,15 +35,12 @@ services:
       - key: CSRF_SECRET_KEY
         generateValue: true
       - key: GEMINI_API_KEY
-        sync: false
+        value: ${GEMINI_API_KEY}
       - key: CHROMA_DB_PATH
         value: /data/vector_db
       - key: GROQ_API_KEY
-        sync: false
+        value: ${GROQ_API_KEY}
       - key: GROQ_MODEL
         value: llama-3.3-70b-versatile
-      # Pre-warm weather service at boot to prevent first-request timeout
-      - key: WARMUP_WEATHER_ON_BOOT
-        value: "true"
       - key: WARMUP_MODELS_ON_BOOT
         value: "true"

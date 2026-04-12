@@ -16,13 +16,6 @@ Usage:
         trace.errors.append(str(e))
         observability.end_trace(trace, success=False)
         raise
-
-    # Decorator shortcut (sync only)
-    from backend.ml_observability import trace_prediction
-
-    @trace_prediction("rag_llm")
-    def predict_with_rag(self, location, days):
-        ...
 """
 
 import os
@@ -92,22 +85,13 @@ class PredictionTrace:
     # Model / quality
     model_used:        str   = ""
     confidence_score:  float = 0.0
-    quality_score:     float = 0.0
-
-    # RAG
-    rag_docs_retrieved: int = 0
 
     # Ensemble breakdown
     methods_succeeded: int = 0
     methods_failed:    int = 0
 
-    # Cache
-    cache_hit:        bool  = False
-    cache_similarity: float = 0.0
-
     # Security
     security_risk_level:   str = "low"
-    injection_attempts:    int = 0
 
     # Diagnostics
     errors:        List[str] = field(default_factory=list)
@@ -147,8 +131,6 @@ class PredictionTrace:
             "duration_ms":   round(self.duration_ms or 0, 2),
             "model":         self.model_used,
             "confidence":    round(self.confidence_score, 3),
-            "cache_hit":     self.cache_hit,
-            "rag_docs":      self.rag_docs_retrieved,
             "agents_run":    len(self.agent_traces),
             "errors":        len(self.errors),
             "fallbacks":     len(self.fallbacks_used),
@@ -264,7 +246,6 @@ class MLObservabilityService:
             self._window.append({
                 "duration_ms": trace.duration_ms,
                 "confidence":  trace.confidence_score,
-                "cache_hit":   trace.cache_hit,
                 "success":     success,
                 "method":      trace.method,
                 "ts":          datetime.now().isoformat(),
@@ -276,11 +257,10 @@ class MLObservabilityService:
 
         status = "✅" if success else "❌"
         logger.info(
-            "%s Trace [%s] %.0fms | conf=%.2f | cache=%s | errors=%d",
+            "%s Trace [%s] %.0fms | conf=%.2f | errors=%d",
             status, trace.trace_id,
             trace.duration_ms or 0,
             trace.confidence_score,
-            "HIT" if trace.cache_hit else "MISS",
             len(trace.errors),
         )
         return trace
@@ -1036,7 +1016,6 @@ class MLObservabilityService:
 
         total     = len(window)
         successes = [m for m in window if m["success"]]
-        hits      = [m for m in window if m["cache_hit"]]
 
         durations    = [m["duration_ms"] for m in window if m["duration_ms"]]
         confidences  = [m["confidence"]  for m in window if m["confidence"] > 0]
@@ -1059,7 +1038,6 @@ class MLObservabilityService:
             "summary": {
                 "total_predictions": total,
                 "success_rate_pct":  pct(len(successes)),
-                "cache_hit_rate_pct": pct(len(hits)),
                 "active_traces":     active_count,
             },
             "latency": {
@@ -1093,41 +1071,5 @@ class MLObservabilityService:
 
 
 # ---------------------------------------------------------------------------
-# Decorator helper
-# ---------------------------------------------------------------------------
-
-def trace_prediction(method_name: str):
-    """
-    Sync decorator that automatically starts/ends an observability trace.
-
-    Usage:
-        @trace_prediction("ensemble")
-        def predict_weather_ensemble(self, location, days, ...):
-            ...
-    """
-    def decorator(fn):
-        @wraps(fn)
-        def wrapper(self, *args, **kwargs):
-            # Best-effort extraction of location / days
-            location = kwargs.get("location") or (args[0] if args else "unknown")
-            days     = kwargs.get("prediction_days") or kwargs.get("days") or (
-                args[1] if len(args) > 1 else 3
-            )
-
-            trace = observability.start_trace(str(location), int(days), method_name)
-            try:
-                result = fn(self, *args, **kwargs)
-                observability.end_trace(trace, success=True, result=result)
-                if isinstance(result, dict):
-                    result["trace_id"] = trace.trace_id
-                return result
-            except Exception as exc:
-                trace.errors.append(str(exc))
-                observability.end_trace(trace, success=False)
-                raise
-        return wrapper
-    return decorator
-
-
 # Global singleton
 observability = MLObservabilityService()

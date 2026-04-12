@@ -178,9 +178,8 @@ def create_app():
     # Serve favicon to prevent 404→500 cascade
     @app.route('/favicon.ico')
     def favicon():
-        import os as _os
-        favicon_path = _os.path.join(app.static_folder, 'favicon.ico')
-        if _os.path.exists(favicon_path):
+        favicon_path = os.path.join(app.static_folder, 'favicon.ico')
+        if os.path.exists(favicon_path):
             return app.send_static_file('favicon.ico')
         # Return empty 204 so browsers stop retrying
         from flask import make_response
@@ -303,9 +302,8 @@ def warmup_ml_models():
     """Warm-load electricity models so joblib.load runs at startup."""
     try:
         from backend.random_forest_electricity_service import rf_electricity_model
-        from backend.routes import _get_canary_electricity_model
 
-        for name, svc in [("RF", rf_electricity_model), ("CANARY", _get_canary_electricity_model())]:
+        for name, svc in [("RF", rf_electricity_model)]:
             try:
                 logger.info("🔁 Warming %s electricity model...", name)
                 available = svc is not None and svc.is_available()

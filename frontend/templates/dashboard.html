@@ -244,7 +244,7 @@
                 </p>
                 
                 <div class="d-flex gap-2">
-                    <a href="{{ url_for('auth.weather_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #6c5ce7;">
+                    <a href="{{ url_for('auth.forecasts_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #6c5ce7;">
                         <i class="fas fa-rocket me-1"></i>Open Weather Agents
                     </a>
                     <button class="btn btn-outline-light" onclick="checkLangGraphQuickStatus()" title="Quick Status Check">
@@ -305,7 +305,7 @@
                 </p>
                 
                 <div class="d-flex gap-2">
-                    <a href="{{ url_for('auth.realtime_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #00b894;">
+                    <a href="{{ url_for('auth.forecasts_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #00b894;">
                         <i class="fas fa-play-circle me-1"></i>Launch Live View
                     </a>
                     <button class="btn btn-outline-light" title="WebSocket Features">
@@ -326,7 +326,7 @@
                 <p class="card-text mb-3 small" style="opacity: 0.9;">
                     Single-agent weather forecasts using Japan's electricity data with LangChain and Gemini AI.
                 </p>
-                <small class="text-white-50 d-block mb-2">Also available: RAG enhanced, Local LLM, Hybrid methods</small>
+                <small class="text-white-50 d-block mb-2">Also available: LangGraph multi-agent and Hybrid fallback methods</small>
             </div>
         </div>
     </div>

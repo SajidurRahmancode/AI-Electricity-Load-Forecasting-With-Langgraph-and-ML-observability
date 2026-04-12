@@ -8,6 +8,9 @@ from flask_jwt_extended import create_access_token, decode_token
 import app as app_module
 from app import app as flask_app
 from backend import routes as routes_module
+from backend import routes_forecast as routes_forecast_module
+from backend import routes_auth_user as routes_auth_user_module
+from backend import routes_monitoring as routes_monitoring_module
 from backend.ml_observability import MLObservabilityService
 
 
@@ -43,10 +46,9 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
 
-    monkeypatch.setattr(routes_module, "PRODUCTION_GUARDS", True, raising=False)
-    monkeypatch.setattr(routes_module, "observability", obs, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_resolve_forecast_for_actual_submission",
         lambda payload, region_hint: {
             "success": True,
@@ -54,11 +56,10 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
             "match_method": "forecast_id",
             "matcher_inputs": {"forecast_id": _DummyForecastRecord.id},
         },
-        raising=False,
     )
-    monkeypatch.setattr(routes_module, "_get_actual_link_by_forecast_id", lambda _fid: None, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_actual_link_by_forecast_id", lambda _fid: None)
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_persist_forecast_actual_link",
         lambda forecast_row, actual_load_mw, match_method, matcher_inputs: {
             "id": 77,
@@ -66,13 +67,11 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
             "actual_load_mw": actual_load_mw,
             "match_method": match_method,
         },
-        raising=False,
     )
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_persist_forecast_health_snapshot",
         lambda region, metrics: {"id": 123, "region": region, "sample_count": metrics.get("sample_count", 0)},
-        raising=False,
     )
 
     token = _build_service_token(["actual-load:ingest"])
@@ -105,8 +104,7 @@ def test_actual_load_endpoint_rejects_service_token_without_scope(monkeypatch, t
     app_module.IS_DB_READY = True
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
-    monkeypatch.setattr(routes_module, "PRODUCTION_GUARDS", True, raising=False)
-    monkeypatch.setattr(routes_module, "observability", obs, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
 
     token = _build_service_token(["forecast:read"])
     headers = {
@@ -137,10 +135,9 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
     app_module.IS_DB_READY = True
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
-    monkeypatch.setattr(routes_module, "PRODUCTION_GUARDS", True, raising=False)
-    monkeypatch.setattr(routes_module, "observability", obs, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_resolve_forecast_for_actual_submission",
         lambda payload, region_hint: {
             "success": True,
@@ -148,11 +145,10 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
             "match_method": "forecast_id",
             "matcher_inputs": {"forecast_id": _DummyForecastRecord.id},
         },
-        raising=False,
     )
-    monkeypatch.setattr(routes_module, "_get_actual_link_by_forecast_id", lambda _fid: None, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_actual_link_by_forecast_id", lambda _fid: None)
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_persist_forecast_actual_link",
         lambda forecast_row, actual_load_mw, match_method, matcher_inputs: {
             "id": 91,
@@ -160,13 +156,11 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
             "actual_load_mw": actual_load_mw,
             "match_method": match_method,
         },
-        raising=False,
     )
     monkeypatch.setattr(
-        routes_module,
+        routes_forecast_module,
         "_persist_forecast_health_snapshot",
         lambda region, metrics: {"id": 124, "region": region, "sample_count": metrics.get("sample_count", 0)},
-        raising=False,
     )
     # Force deterministic in-memory replay guard behavior for this test run.
     routes_module._SERVICE_REPLAY_CACHE.clear()
@@ -200,8 +194,7 @@ def test_actual_load_endpoint_rejects_stale_service_timestamp(monkeypatch, tmp_p
     app_module.IS_DB_READY = True
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
-    monkeypatch.setattr(routes_module, "PRODUCTION_GUARDS", True, raising=False)
-    monkeypatch.setattr(routes_module, "observability", obs, raising=False)
+    monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
 
     token = _build_service_token(["actual-load:ingest"])
     headers = {
@@ -228,10 +221,11 @@ def test_actual_load_endpoint_service_rate_limit(monkeypatch, tmp_path):
     app_module.IS_DB_READY = True
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
-    monkeypatch.setattr(routes_module, "PRODUCTION_GUARDS", True, raising=False)
-    monkeypatch.setattr(routes_module, "observability", obs, raising=False)
-    monkeypatch.setattr(routes_module.rate_limiter, "check", lambda user_id, tier: (False, {"error": "Rate limit exceeded"}), raising=False)
-    monkeypatch.setattr(routes_module.rate_limiter, "release", lambda user_id: None, raising=False)
+    from backend.rate_limiter import rate_limiter as _rl
+    class _FakeRL:
+        def check(self, user_id, tier): return (False, {"error": "Rate limit exceeded"})
+        def release(self, user_id): return None
+    monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, _FakeRL()))
 
     token = _build_service_token(["actual-load:ingest"])
     headers = {
@@ -256,10 +250,10 @@ def test_service_principal_audit_endpoint_returns_rows_for_admin(monkeypatch):
     flask_app.config["TESTING"] = True
     app_module.IS_DB_READY = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: None, raising=False)
-    monkeypatch.setattr(routes_module, "_require_admin", lambda actor: None, raising=False)
+    monkeypatch.setattr(routes_monitoring_module, "coerce_user_id", lambda value: None)
+    monkeypatch.setattr(routes_monitoring_module, "require_admin", lambda actor: None)
     monkeypatch.setattr(
-        routes_module,
+        routes_monitoring_module,
         "_read_service_principal_audit",
         lambda service_name, status_code, limit: [
             {
@@ -270,7 +264,6 @@ def test_service_principal_audit_endpoint_returns_rows_for_admin(monkeypatch):
                 "details": {"forecast_id": 1},
             }
         ],
-        raising=False,
     )
 
     with flask_app.test_client() as client:
@@ -288,12 +281,12 @@ def test_service_principal_audit_endpoint_denies_non_admin(monkeypatch):
     flask_app.config["TESTING"] = True
     app_module.IS_DB_READY = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: None, raising=False)
+    from flask import jsonify as _jsonify
+    monkeypatch.setattr(routes_monitoring_module, "coerce_user_id", lambda value: None)
     monkeypatch.setattr(
-        routes_module,
-        "_require_admin",
-        lambda actor: (routes_module.jsonify({"error": "Admin privileges are required"}), 403),
-        raising=False,
+        routes_monitoring_module,
+        "require_admin",
+        lambda actor: (_jsonify({"error": "Admin privileges are required"}), 403),
     )
 
     with flask_app.test_client() as client:
@@ -323,12 +316,12 @@ def test_service_token_endpoint_requires_auth():
 def test_service_token_endpoint_denies_non_admin(monkeypatch):
     flask_app.config["TESTING"] = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: None, raising=False)
+    from flask import jsonify as _jsonify
+    monkeypatch.setattr(routes_auth_user_module, "coerce_user_id", lambda value: None)
     monkeypatch.setattr(
-        routes_module,
-        "_require_admin",
-        lambda actor: (routes_module.jsonify({"message": "Forbidden: admin privileges required"}), 403),
-        raising=False,
+        routes_auth_user_module,
+        "require_admin",
+        lambda actor: (_jsonify({"message": "Forbidden: admin privileges required"}), 403),
     )
 
     with flask_app.test_client() as client:
@@ -347,8 +340,8 @@ def test_service_token_endpoint_denies_non_admin(monkeypatch):
 def test_service_token_endpoint_rejects_missing_service_name(monkeypatch):
     flask_app.config["TESTING"] = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: None, raising=False)
-    monkeypatch.setattr(routes_module, "_require_admin", lambda actor: None, raising=False)
+    monkeypatch.setattr(routes_auth_user_module, "coerce_user_id", lambda value: None)
+    monkeypatch.setattr(routes_auth_user_module, "require_admin", lambda actor: None)
 
     with flask_app.test_client() as client:
         with client.session_transaction() as sess:
@@ -366,8 +359,8 @@ def test_service_token_endpoint_rejects_missing_service_name(monkeypatch):
 def test_service_token_endpoint_rejects_empty_scopes(monkeypatch):
     flask_app.config["TESTING"] = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: None, raising=False)
-    monkeypatch.setattr(routes_module, "_require_admin", lambda actor: None, raising=False)
+    monkeypatch.setattr(routes_auth_user_module, "coerce_user_id", lambda value: None)
+    monkeypatch.setattr(routes_auth_user_module, "require_admin", lambda actor: None)
 
     with flask_app.test_client() as client:
         with client.session_transaction() as sess:
@@ -385,14 +378,13 @@ def test_service_token_endpoint_rejects_empty_scopes(monkeypatch):
 def test_service_token_endpoint_issues_token_for_admin(monkeypatch):
     flask_app.config["TESTING"] = True
 
-    monkeypatch.setattr(routes_module, "_coerce_user_id", lambda value: 123, raising=False)
+    monkeypatch.setattr(routes_auth_user_module, "coerce_user_id", lambda value: 123)
     monkeypatch.setattr(
-        routes_module,
-        "User",
-        type("_DummyUserModel", (), {"query": type("_DummyQ", (), {"get": staticmethod(lambda _uid: type("_Actor", (), {"id": 123, "email": "admin@example.com"})())})()}),
-        raising=False,
+        routes_auth_user_module,
+        "_get_user_by_id",
+        lambda uid: type("_Actor", (), {"id": 123, "email": "admin@example.com"})(),
     )
-    monkeypatch.setattr(routes_module, "_require_admin", lambda actor: None, raising=False)
+    monkeypatch.setattr(routes_auth_user_module, "require_admin", lambda actor: None)
 
     with flask_app.test_client() as client:
         with client.session_transaction() as sess:

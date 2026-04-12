@@ -27,14 +27,6 @@ except Exception as e:
     LANGCHAIN_AVAILABLE = False
     logger.warning(f"⚠️ LangChain dependencies not available: {e}")
 
-# Import RAG service
-try:
-    from backend.rag_service import WeatherRAGService
-    RAG_AVAILABLE = True
-except Exception as e:
-    RAG_AVAILABLE = False
-    logger.warning(f"⚠️ RAG service not available: {e}")
-
 # Import LM Studio service
 try:
     from backend.lmstudio_service import LMStudioService
@@ -43,17 +35,9 @@ except Exception as e:
     LM_STUDIO_AVAILABLE = False
     logger.warning(f"⚠️ LM Studio service not available: {e}")
 
-# Import LangChain + RAG service
-try:
-    from backend.langchain_rag_service import LangChainRAGService
-    LANGCHAIN_RAG_AVAILABLE = True
-except Exception as e:
-    LANGCHAIN_RAG_AVAILABLE = False
-    logger.warning(f"⚠️ LangChain + RAG service not available: {e}")
-
 # Import LangGraph service
 try:
-    from backend.langgraph_service import LangGraphWeatherService, LangGraphForecastService
+    from backend.langgraph_service import LangGraphWeatherService
     LANGGRAPH_AVAILABLE = True
 except Exception as e:
     LANGGRAPH_AVAILABLE = False
@@ -79,9 +63,7 @@ class WeatherPredictionService:
             logger.info("🔄 Initializing Weather Prediction Service with LangChain...")
             
             # Initialize variables
-            self.rag_service = None
             self.lm_studio_service = None
-            self.langchain_rag_service = None
             self.langgraph_service = None
             self.ensemble_service = None
             self.llm = None
@@ -119,35 +101,11 @@ class WeatherPredictionService:
 
                         self.gemini_available = True
 
-                        # Initialize RAG service with Gemini
-                        if RAG_AVAILABLE:
-                            try:
-                                self.rag_service = WeatherRAGService(
-                                    weather_data_path=self.csv_path,
-                                    gemini_api_key=self.gemini_api_key
-                                )
-                                logger.info("✅ RAG service initialized successfully")
-                            except Exception as rag_error:
-                                logger.warning(f"⚠️ RAG service initialization failed: {rag_error}")
-
                     except Exception as gemini_error:
                         logger.warning(f"⚠️ Gemini AI initialization failed: {gemini_error}")
                         self.gemini_available = False
             else:
                 logger.warning("⚠️ GEMINI_API_KEY not found - Gemini AI features disabled")
-                
-            # Try to initialize RAG service with local embeddings if Gemini failed
-            if not self.rag_service and RAG_AVAILABLE:
-                try:
-                    logger.info("🔄 Attempting RAG service initialization with local embeddings fallback")
-                    # Create a dummy API key for local-only operation
-                    self.rag_service = WeatherRAGService(
-                        weather_data_path=self.csv_path,
-                        gemini_api_key="dummy_key_for_local"  # Will trigger local fallback
-                    )
-                    logger.info("✅ RAG service initialized with local embeddings fallback")
-                except Exception as local_rag_error:
-                    logger.warning(f"⚠️ Local RAG service initialization also failed: {local_rag_error}")
             
             # Initialize LM Studio service for local LLM (independent of Gemini)
             if LM_STUDIO_AVAILABLE:
@@ -164,32 +122,11 @@ class WeatherPredictionService:
                 logger.warning("⚠️ LM Studio service not available")
                 self.lm_studio_service = None
             
-            # Initialize LangChain + RAG service for advanced orchestration
-            if LANGCHAIN_RAG_AVAILABLE:
-                try:
-                    self.langchain_rag_service = LangChainRAGService(
-                        weather_service=self,
-                        lm_studio_service=self.lm_studio_service,
-                        rag_service=self.rag_service
-                    )
-                    if self.langchain_rag_service.available:
-                        logger.info("🧠 LangChain + RAG service initialized successfully")
-                    else:
-                        logger.warning("⚠️ LangChain + RAG service initialized but not available")
-                except Exception as e:
-                    logger.error(f"⚠️ Could not initialize LangChain + RAG service: {e}")
-                    self.langchain_rag_service = None
-            else:
-                logger.warning("⚠️ LangChain + RAG service not available")
-                self.langchain_rag_service = None
-            
             # Initialize LangGraph multi-agent service for advanced orchestration
             if LANGGRAPH_AVAILABLE:
                 try:
                     self.langgraph_service = LangGraphWeatherService(
                         weather_service=self,
-                        rag_service=self.rag_service,
-                        langchain_service=self.langchain_rag_service,
                         lm_studio_service=self.lm_studio_service
                     )
                     if self.langgraph_service.available:
@@ -208,9 +145,7 @@ class WeatherPredictionService:
                 try:
                     self.ensemble_service = EnsemblePredictionService(
                         lm_studio_service=self.lm_studio_service,
-                        rag_service=self.rag_service,
                         langgraph_service=self.langgraph_service,
-                        langchain_service=self.langchain_rag_service,
                         weather_service=self,
                     )
                     logger.info("🎯 Ensemble prediction service initialized successfully")
@@ -229,12 +164,8 @@ class WeatherPredictionService:
             # Initialize minimal required attributes
             if not hasattr(self, 'data'):
                 self.data = None
-            if not hasattr(self, 'rag_service'):
-                self.rag_service = None
             if not hasattr(self, 'lm_studio_service'):
                 self.lm_studio_service = None
-            if not hasattr(self, 'langchain_rag_service'):
-                self.langchain_rag_service = None
             if not hasattr(self, 'langgraph_service'):
                 self.langgraph_service = None
             if not hasattr(self, 'ensemble_service'):
@@ -583,12 +514,14 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
                 }
             
             # Create statistical forecast
-            prediction_text = self.create_statistical_forecast(location, prediction_days, recent_data, stats)
-            
+            analysis_text, forecast_days = self.create_statistical_forecast(location, prediction_days, recent_data, stats)
+
             logger.info("✅ Statistical prediction generated successfully")
-            
+
             return {
-                "prediction": prediction_text,
+                "prediction": analysis_text,
+                "forecast_days": forecast_days,
+                "forecast_analysis": analysis_text,
                 "location": location,
                 "prediction_days": prediction_days,
                 "generated_at": datetime.now().isoformat(),
@@ -608,7 +541,11 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
             }
     
     def create_statistical_forecast(self, location, prediction_days, recent_data, stats):
-        """Create a weather forecast based on statistical analysis"""
+        """Create a weather forecast based on statistical analysis.
+
+        Returns:
+            tuple: (prediction_text: str, forecast_days: list[dict])
+        """
         try:
             # Analyze recent trends
             if len(recent_data) > 1:
@@ -617,276 +554,75 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
                 wind_trend = recent_data['Actual_WindSpeed(m/s)'].iloc[-1] - recent_data['Actual_WindSpeed(m/s)'].iloc[0]
             else:
                 temp_trend = humidity_trend = wind_trend = 0
-            
+
             # Get current season
             current_month = datetime.now().month
             if current_month in [12, 1, 2]:
                 season = "Winter"
-                season_context = "cold temperatures, lower humidity, possible snow"
+                season_context = "Cold, lower humidity, possible snow"
             elif current_month in [3, 4, 5]:
                 season = "Spring"
-                season_context = "mild temperatures, variable conditions, rain possible"
+                season_context = "Mild, variable conditions"
             elif current_month in [6, 7, 8]:
                 season = "Summer"
-                season_context = "warm temperatures, higher humidity, thunderstorms possible"
+                season_context = "Warm, higher humidity"
             else:
                 season = "Autumn"
-                season_context = "cooling temperatures, moderate humidity, changing weather"
-            
+                season_context = "Cooling, moderate humidity"
+
             # Latest readings
             latest_temp = recent_data['Actual_Temperature(°C)'].iloc[-1]
             latest_humidity = recent_data['Actual_Humidity(%)'].iloc[-1]
             latest_wind = recent_data['Actual_WindSpeed(m/s)'].iloc[-1]
-            latest_rainfall = recent_data['Actual_Rainfall(mm)'].iloc[-1]
-            
-            # Generate forecast
-            forecast = f"""🌤️ **{prediction_days}-Day Weather Forecast for {location}**
 
-📊 **Current Conditions ({season}):**
-• Temperature: {latest_temp:.1f}°C
-• Humidity: {latest_humidity:.1f}%
-• Wind Speed: {latest_wind:.1f} m/s
-• Recent Rainfall: {latest_rainfall:.1f}mm
+            forecast_days = []
+            today = datetime.now().date()
 
-📈 **Forecast Analysis:**
-Based on statistical analysis of recent weather patterns and seasonal trends:
-
-"""
-            
             for day in range(1, prediction_days + 1):
-                # Project trends with some realistic variation
-                temp_change = temp_trend * (day / len(recent_data)) + (-2 + 4 * (day % 2))  # Add some variation
-                projected_temp = latest_temp + temp_change
-                
+                temp_change = temp_trend * (day / len(recent_data)) + (-2 + 4 * (day % 2))
+                projected_temp = round(latest_temp + temp_change, 1)
+
                 humidity_change = humidity_trend * (day / len(recent_data)) + (-5 + 10 * ((day + 1) % 2))
-                projected_humidity = max(30, min(95, latest_humidity + humidity_change))
-                
+                projected_humidity = round(max(30, min(95, latest_humidity + humidity_change)), 1)
+
                 wind_change = wind_trend * (day / len(recent_data)) + (-1 + 2 * (day % 2))
-                projected_wind = max(0, latest_wind + wind_change)
-                
-                # Simple rain probability based on humidity and season
-                rain_probability = "Low"
-                if projected_humidity > 70:
-                    rain_probability = "Moderate" if season in ["Spring", "Autumn"] else "High"
-                elif projected_humidity > 85:
-                    rain_probability = "High"
-                
-                forecast += f"""**Day {day}:**
-• Temperature: {projected_temp:.1f}°C ({"↗" if temp_change > 0 else "↘" if temp_change < 0 else "→"})
-• Humidity: {projected_humidity:.1f}%
-• Wind: {projected_wind:.1f} m/s
-• Rain Probability: {rain_probability}
-• Conditions: {season_context}
+                projected_wind = round(max(0, latest_wind + wind_change), 1)
 
-"""
-            
-            forecast += f"""📋 **Statistical Summary:**
-• Historical Average Temperature: {stats['Actual_Temperature(°C)']['mean']:.1f}°C
-• Temperature Range: {stats['Actual_Temperature(°C)']['min']:.1f}°C to {stats['Actual_Temperature(°C)']['max']:.1f}°C
-• Average Humidity: {stats['Actual_Humidity(%)']['mean']:.1f}%
-• Average Wind Speed: {stats['Actual_WindSpeed(m/s)']['mean']:.1f} m/s
+                if projected_humidity > 85:
+                    precip_chance = 70
+                elif projected_humidity > 70:
+                    precip_chance = 40 if season in ("Spring", "Autumn") else 55
+                else:
+                    precip_chance = 15
 
-⚠️ **Note:** This forecast is generated using statistical analysis of historical weather data. For official weather forecasts, please consult meteorological services.
-🤖 **AI Status:** Gemini API quota exceeded - using statistical analysis fallback."""
+                from datetime import timedelta as _td
+                forecast_date = today + _td(days=day)
 
-            return forecast
-            
+                forecast_days.append({
+                    "day": day,
+                    "date": forecast_date.isoformat(),
+                    "temperature_c": projected_temp,
+                    "humidity_percent": projected_humidity,
+                    "wind_speed_kmh": round(projected_wind * 3.6, 1),
+                    "precipitation_chance": precip_chance,
+                    "conditions": season_context,
+                    "confidence": "Medium",
+                })
+
+            analysis = (
+                f"Statistical forecast for {location} based on recent weather trends "
+                f"and {season.lower()} seasonal patterns. "
+                f"Historical average: {stats['Actual_Temperature(°C)']['mean']:.1f}°C, "
+                f"range {stats['Actual_Temperature(°C)']['min']:.1f}°C–{stats['Actual_Temperature(°C)']['max']:.1f}°C."
+            )
+
+            return analysis, forecast_days
+
         except Exception as e:
             logger.error(f"❌ Error creating statistical forecast: {str(e)}")
-            return f"Statistical analysis unavailable: {str(e)}"
+            return f"Statistical analysis unavailable: {str(e)}", []
 
     # ===================== RAG-ENHANCED METHODS =====================
-    
-    def predict_weather_with_rag(self, location="Japan", timeframe=7):
-        """Enhanced weather prediction using RAG + historical patterns"""
-        try:
-            logger.info(f"🔍 Starting RAG-enhanced weather prediction for {location} ({timeframe} days)")
-            
-            if not self.rag_service:
-                logger.warning("⚠️ RAG service not available, falling back to standard prediction")
-                return self.predict_weather(location, timeframe)
-            
-            # Get current weather context
-            current_date = datetime.now()
-            current_season = self._get_season(current_date.month)
-            
-            # Get latest weather data for similarity search
-            if self.data is not None and not self.data.empty:
-                latest_data = self.data.tail(1).iloc[0]
-                current_temp = float(latest_data['Actual_Temperature(°C)'])
-                current_humidity = float(latest_data['Actual_Humidity(%)'])
-                
-                logger.info(f"📊 Current conditions: {current_temp}°C, {current_humidity}% humidity, {current_season}")
-                
-                # Retrieve similar weather patterns using RAG
-                query = f"temperature {current_temp}°C humidity {current_humidity}% {current_season} season Tokyo Japan"
-                similar_patterns = self.rag_service.retrieve_similar_weather(query, k=5)
-                
-                if similar_patterns:
-                    # Combine current data with similar patterns for enhanced prediction
-                    rag_enhanced_forecast = self._generate_rag_enhanced_forecast(
-                        current_temp, current_humidity, current_season, 
-                        similar_patterns, timeframe
-                    )
-                    
-                    # Try AI prediction with historical context
-                    try:
-                        ai_prediction = self._get_ai_prediction_with_rag_context(
-                            location, timeframe, similar_patterns, 
-                            current_temp, current_humidity, current_season
-                        )
-                        
-                        return f"""🧠 **RAG-Enhanced Weather Prediction for {location}**
-📅 **Prediction Period:** {timeframe} days from {current_date.strftime('%Y-%m-%d')}
-🌡️ **Current Conditions:** {current_temp}°C, {current_humidity}% humidity, {current_season}
-
-{ai_prediction}
-
-📈 **Historical Pattern Analysis:**
-{rag_enhanced_forecast}
-
-🔬 **RAG Intelligence:** Found {len(similar_patterns)} similar weather patterns from historical data to enhance prediction accuracy."""
-                        
-                    except Exception as e:
-                        logger.error(f"❌ AI prediction failed: {str(e)}")
-                        return f"""🧠 **RAG-Enhanced Statistical Forecast for {location}**
-📅 **Prediction Period:** {timeframe} days from {current_date.strftime('%Y-%m-%d')}
-
-{rag_enhanced_forecast}
-
-⚠️ **Note:** AI prediction unavailable (quota/error). Using RAG-enhanced statistical analysis."""
-                
-                else:
-                    logger.warning("⚠️ No similar patterns found, using standard prediction")
-                    return self.predict_weather(location, timeframe)
-            
-            else:
-                logger.error("❌ No historical data available for RAG enhancement")
-                return self.predict_weather(location, timeframe)
-                
-        except Exception as e:
-            logger.error(f"❌ RAG-enhanced prediction failed: {str(e)}")
-            return self.predict_weather(location, timeframe)
-    
-    def _generate_rag_enhanced_forecast(self, current_temp, current_humidity, current_season, similar_patterns, days):
-        """Generate forecast based on similar historical patterns"""
-        try:
-            forecast = "🔮 **RAG-Enhanced Forecast Based on Similar Historical Patterns:**\n\n"
-            
-            # Analyze similar patterns
-            temp_trends = []
-            humidity_trends = []
-            wind_trends = []
-            
-            for pattern in similar_patterns:
-                # Extract metadata from pattern
-                content = pattern.page_content
-                metadata = pattern.metadata
-                
-                temp_trends.append(metadata.get('temperature', current_temp))
-                humidity_trends.append(metadata.get('humidity', current_humidity))
-                wind_trends.append(metadata.get('wind_speed', 10.0))
-            
-            # Calculate weighted averages based on similarity
-            avg_temp = np.mean(temp_trends) if temp_trends else current_temp
-            avg_humidity = np.mean(humidity_trends) if humidity_trends else current_humidity
-            avg_wind = np.mean(wind_trends) if wind_trends else 10.0
-            
-            # Generate day-by-day forecast with pattern-based adjustments
-            for day in range(1, days + 1):
-                # Apply seasonal and temporal adjustments
-                temp_adjustment = np.random.normal(0, 2.0)  # Natural variation
-                humidity_adjustment = np.random.normal(0, 5.0)
-                wind_adjustment = np.random.normal(0, 2.0)
-                
-                predicted_temp = avg_temp + temp_adjustment
-                predicted_humidity = max(20, min(100, avg_humidity + humidity_adjustment))
-                predicted_wind = max(0, avg_wind + wind_adjustment)
-                
-                # Weather condition based on patterns
-                condition = self._determine_condition_from_patterns(
-                    predicted_temp, predicted_humidity, current_season
-                )
-                
-                forecast += f"""**Day {day}:**
-• Temperature: {predicted_temp:.1f}°C
-• Humidity: {predicted_humidity:.1f}%
-• Wind Speed: {predicted_wind:.1f} m/s
-• Conditions: {condition}
-• Pattern Confidence: {"High" if len(similar_patterns) >= 5 else "Moderate"}
-
-"""
-            
-            return forecast
-            
-        except Exception as e:
-            logger.error(f"❌ Error generating RAG-enhanced forecast: {str(e)}")
-            return "RAG forecast generation failed"
-    
-    def _get_ai_prediction_with_rag_context(self, location, timeframe, similar_patterns, current_temp, current_humidity, current_season):
-        """Get AI prediction enhanced with RAG context"""
-        try:
-            # Prepare context from similar patterns
-            pattern_context = "Historical Similar Weather Patterns:\n"
-            for i, pattern in enumerate(similar_patterns[:5]):  # Use top 5 patterns
-                metadata = pattern.metadata
-                pattern_context += f"Pattern {i+1}: {metadata.get('temperature', 'N/A')}°C, {metadata.get('humidity', 'N/A')}% humidity, {metadata.get('season', 'N/A')}\n"
-            
-            # Enhanced prompt with historical context
-            enhanced_prompt = f"""You are a weather prediction expert with access to historical weather patterns.
-
-CURRENT CONDITIONS:
-- Location: {location}
-- Current Temperature: {current_temp}°C
-- Current Humidity: {current_humidity}%
-- Season: {current_season}
-- Prediction Period: {timeframe} days
-
-{pattern_context}
-
-Based on these similar historical patterns and current conditions, provide a detailed {timeframe}-day weather forecast for {location}. 
-
-Include:
-1. Daily temperature, humidity, and wind predictions
-2. Weather conditions and precipitation probability
-3. How historical patterns influence your predictions
-4. Confidence levels based on pattern similarity
-
-Format your response in a clear, structured manner with daily breakdowns."""
-
-            # Get AI prediction
-            response = self.llm.invoke(enhanced_prompt)
-            return str(response.content) if hasattr(response, 'content') else str(response)
-            
-        except Exception as e:
-            logger.error(f"❌ AI prediction with RAG context failed: {str(e)}")
-            
-            # Check if it's a quota/rate limit error
-            if "quota" in str(e).lower() or "429" in str(e) or "rate" in str(e).lower():
-                logger.info("🔄 Quota exceeded in RAG prediction - returning fallback message...")
-                return f"""**Statistical Forecast for {location} ({timeframe} days)**
-
-⚠️ AI service temporarily unavailable due to quota limits. 
-The prediction below is based on historical pattern analysis.
-
-This forecast uses RAG-enhanced statistical modeling based on similar weather patterns 
-from historical data. While not AI-generated, it leverages the same historical patterns 
-that would inform an AI prediction."""
-            else:
-                raise e
-    
-    def _determine_condition_from_patterns(self, temp, humidity, season):
-        """Determine weather condition based on temperature, humidity, and season"""
-        if humidity > 85:
-            return "Rainy" if temp > 10 else "Snow/Rain"
-        elif humidity > 70:
-            return "Cloudy" if season in ["Winter"] else "Partly Cloudy"
-        elif temp > 25 and season in ["Summer"]:
-            return "Hot and Sunny"
-        elif temp < 5:
-            return "Cold and Clear" if humidity < 50 else "Cold and Cloudy"
-        else:
-            return "Clear" if humidity < 60 else "Partly Cloudy"
     
     def _get_season(self, month):
         """Get season based on month (Japanese seasons)"""
@@ -963,126 +699,17 @@ that would inform an AI prediction."""
                 result['note'] = f"Local LLM error: {str(e)} - using statistical analysis"
             return result
     
-    def predict_weather_with_rag_local_llm(self, location="Japan", timeframe=7):
-        """Enhanced weather prediction using RAG + Local LLM"""
-        try:
-            logger.info(f"🧠 Starting RAG + Local LLM prediction for {location} ({timeframe} days)")
-            
-            # Check services availability
-            if not self.rag_service:
-                logger.warning("⚠️ RAG service not available - falling back to local LLM")
-                return self.predict_weather_with_local_llm(location, timeframe)
-            
-            if not self.lm_studio_service or not self.lm_studio_service.available:
-                logger.warning("⚠️ LM Studio not available - falling back to Gemini RAG")
-                return self.predict_weather_with_rag(location, timeframe)
-            
-            # Get current weather context
-            current_date = datetime.now()
-            current_season = self._get_season(current_date.month)
-            
-            # Get latest weather data for similarity search
-            if self.data is not None and not self.data.empty:
-                latest_data = self.data.tail(1).iloc[0]
-                current_temp = float(latest_data['Actual_Temperature(°C)'])
-                current_humidity = float(latest_data['Actual_Humidity(%)'])
-                
-                logger.info(f"📊 Current conditions: {current_temp}°C, {current_humidity}% humidity, {current_season}")
-                
-                # Retrieve similar weather patterns using RAG
-                query = f"temperature {current_temp}°C humidity {current_humidity}% {current_season} season Tokyo Japan"
-                similar_patterns = self.rag_service.retrieve_similar_weather(query, k=5)
-                
-                if similar_patterns:
-                    # Create enhanced prompt with RAG context
-                    rag_enhanced_prompt = self._create_rag_local_llm_prompt(
-                        location, timeframe, current_temp, current_humidity, 
-                        current_season, similar_patterns
-                    )
-                    
-                    # Generate prediction using local LLM with RAG context
-                    prediction = self.lm_studio_service.generate_weather_prediction(rag_enhanced_prompt)
-                    
-                    if prediction:
-                        # Add pattern analysis
-                        pattern_analysis = self._generate_rag_enhanced_forecast(
-                            current_temp, current_humidity, current_season, 
-                            similar_patterns, timeframe
-                        )
-                        
-                        combined_prediction = f"""🧠 **RAG-Enhanced Local AI Prediction for {location}**
-📅 **Prediction Period:** {timeframe} days from {current_date.strftime('%Y-%m-%d')}
-🌡️ **Current Conditions:** {current_temp}°C, {current_humidity}% humidity, {current_season}
-
-**🤖 Local AI Forecast:**
-{prediction}
-
-**📈 Historical Pattern Analysis:**
-{pattern_analysis}
-
-**🔬 Enhancement Details:**
-- Found {len(similar_patterns)} similar weather patterns from historical data
-- Processed by local LLM (no quota limitations)
-- Combined AI reasoning with historical pattern matching"""
-
-                        return {
-                            "prediction": combined_prediction,
-                            "location": location,
-                            "timeframe": timeframe,
-                            "generated_at": datetime.now().isoformat(),
-                            "model_used": f"RAG + Local LLM ({self.lm_studio_service.model_info.get('id', 'LM Studio')})",
-                            "method": "rag_local_llm",
-                            "source": "local_rag",
-                            "enhancement": "RAG + Local AI - best of both worlds",
-                            "pattern_count": len(similar_patterns),
-                            "success": True
-                        }
-                    else:
-                        logger.warning("⚠️ Local LLM prediction failed - using RAG statistical analysis")
-                        return self.predict_weather_with_rag(location, timeframe)
-                
-                else:
-                    logger.warning("⚠️ No similar patterns found - using standard local LLM")
-                    return self.predict_weather_with_local_llm(location, timeframe)
-            
-            else:
-                logger.error("❌ No historical data available for RAG enhancement")
-                return self.predict_weather_with_local_llm(location, timeframe)
-                
-        except Exception as e:
-            logger.error(f"❌ RAG + Local LLM prediction failed: {str(e)}")
-            return self.predict_weather_with_local_llm(location, timeframe)
-    
     def predict_weather_hybrid(self, location="Tokyo", prediction_days=3, prefer_local=True):
         """Hybrid prediction with multiple fallback options"""
         try:
             logger.info(f"🔄 Starting hybrid prediction for {location} (prefer_local={prefer_local})")
-            
-            # Option 1: RAG + Local LLM (best option)
-            if prefer_local and self.lm_studio_service and self.lm_studio_service.available and self.rag_service:
-                logger.info("🧠 Using RAG + Local LLM (optimal)")
-                return self.predict_weather_with_rag_local_llm(location, prediction_days)
-            
-            # Option 2: Local LLM only
+
+            # Option 1: Local LLM
             if prefer_local and self.lm_studio_service and self.lm_studio_service.available:
                 logger.info("🏠 Using Local LLM only")
                 return self.predict_weather_with_local_llm(location, prediction_days)
-            
-            # Option 3: RAG + Gemini (cloud)
-            if self.rag_service:
-                logger.info("☁️ Using RAG + Gemini (cloud)")
-                try:
-                    rag_result = self.predict_weather_with_rag(location, prediction_days)
-                    if rag_result and rag_result.get('success'):
-                        return rag_result
-                    logger.warning("⚠️ RAG + Gemini returned non-success payload, continuing fallback chain")
-                except Exception as e:
-                    if "quota" in str(e).lower() or "429" in str(e):
-                        logger.warning("⚠️ Gemini quota exceeded")
-                    else:
-                        logger.warning(f"⚠️ RAG + Gemini failed: {e}")
-            
-            # Option 4: Standard Gemini
+
+            # Option 2: Standard Gemini
             if hasattr(self, 'llm') and self.llm:
                 logger.info("🤖 Using standard Gemini")
                 try:
@@ -1096,7 +723,29 @@ that would inform an AI prediction."""
                     else:
                         logger.warning(f"⚠️ Standard Gemini failed: {e}")
             
-            # Option 5: Statistical fallback (always works)
+            # Option 3: Groq Cloud (when Gemini expired but Groq key is configured)
+            groq_svc = getattr(self.lm_studio_service, 'groq_fallback', None) if self.lm_studio_service else None
+            if groq_svc and groq_svc.is_available():
+                logger.info("☁️ Using Groq Cloud as Gemini fallback")
+                try:
+                    prompt = self.create_local_llm_prompt(location, prediction_days)
+                    if prompt:
+                        groq_prediction = groq_svc.generate_text(prompt, max_tokens=2000, temperature=0.7)
+                        if groq_prediction and len(groq_prediction) > 50:
+                            return {
+                                "prediction": groq_prediction,
+                                "location": location,
+                                "prediction_days": prediction_days,
+                                "generated_at": datetime.now().isoformat(),
+                                "model_used": f"Groq Cloud ({groq_svc.model})",
+                                "method": "groq_cloud",
+                                "success": True,
+                                "enhancement": "Groq Cloud fallback - Gemini unavailable",
+                            }
+                except Exception as groq_err:
+                    logger.warning(f"⚠️ Groq Cloud fallback failed: {groq_err}")
+
+            # Option 4: Statistical fallback (always works)
             logger.info("📊 Using statistical analysis fallback")
             result = self.generate_statistical_prediction(location, prediction_days)
             if result:
@@ -1176,132 +825,40 @@ Format as a clear, structured forecast with daily sections."""
             logger.error(f"❌ Error creating local LLM prompt: {str(e)}")
             return None
     
-    def _create_rag_local_llm_prompt(self, location, timeframe, current_temp, current_humidity, current_season, similar_patterns):
-        """Create enhanced prompt combining RAG context with local LLM optimization"""
-        
-        # Base prompt
-        prompt = f"""**RAG-ENHANCED WEATHER FORECAST**
-
-Location: {location}
-Forecast Period: {timeframe} days
-Current Conditions: {current_temp}°C, {current_humidity}% humidity, {current_season}
-
-**HISTORICAL SIMILAR PATTERNS:**"""
-        
-        # Add top 3 similar patterns for context
-        for i, pattern in enumerate(similar_patterns[:3]):
-            metadata = pattern.metadata
-            prompt += f"""
-Pattern {i+1}: {metadata.get('temperature', 'N/A')}°C, {metadata.get('humidity', 'N/A')}% humidity
-Season: {metadata.get('season', 'N/A')}, Wind: {metadata.get('wind_speed', 'N/A')} m/s"""
-        
-        prompt += f"""
-
-**TASK:**
-Based on current conditions and these {len(similar_patterns)} similar historical patterns, provide a detailed {timeframe}-day forecast including:
-
-1. **Pattern Analysis:** How current conditions relate to historical data
-2. **Daily Forecasts:** Temperature, humidity, wind, precipitation for each day
-3. **Confidence Assessment:** Reliability based on pattern similarity
-4. **Weather Evolution:** How conditions will change over the forecast period
-
-Use the historical patterns to inform your predictions while accounting for seasonal and temporal variations."""
-
-        return prompt
-    
-    def predict_weather_langchain_rag(self, location="Tokyo", prediction_days=3):
-        """Ultimate weather prediction using LangChain + RAG orchestration"""
-        try:
-            logger.info(f"🧠 Starting LangChain + RAG prediction for {location}, {prediction_days} days...")
-            
-            if not self.langchain_rag_service or not self.langchain_rag_service.available:
-                logger.warning("⚠️ LangChain + RAG not available - falling back to RAG + Local LLM")
-                if self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_local_llm(location, prediction_days)
-                else:
-                    result = self.generate_statistical_prediction(location, prediction_days)
-                    if result and result.get('success'):
-                        result['fallback_used'] = True
-                        result['method'] = "statistical_fallback"
-                        result['model_used'] = "Statistical Analysis (LangChain + RAG Unavailable)"
-                        result['note'] = "LangChain + RAG service unavailable - using statistical analysis"
-                        result['alternatives'] = [
-                            "🏠 Local LLM Only (requires LM Studio)",
-                            "🧠 RAG + Local LLM (requires LM Studio + API key)",
-                            "🔄 Hybrid Smart Fallback"
-                        ]
-                    return result
-            
-            # Use LangChain + RAG for the most advanced prediction
-            result = self.langchain_rag_service.predict_weather_langchain_rag(location, prediction_days)
-            
-            if result and result.get('success'):
-                logger.info("✅ LangChain + RAG prediction completed successfully")
-                # Add additional metadata
-                result['timeframe'] = prediction_days  # Ensure consistent naming
-                result['advanced_features'] = [
-                    "LangChain Orchestration",
-                    "RAG Pattern Retrieval", 
-                    "Conversation Memory",
-                    "Multi-step Reasoning",
-                    "Confidence Assessment"
-                ]
-                return result
-            else:
-                logger.warning("⚠️ LangChain + RAG prediction failed - using fallback")
-                return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                
-        except Exception as e:
-            logger.error(f"❌ LangChain + RAG prediction error: {str(e)}")
-            # Intelligent fallback chain
-            try:
-                if self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_local_llm(location, prediction_days)
-                else:
-                    result = self.generate_statistical_prediction(location, prediction_days)
-                    if result and result.get('success'):
-                        result['fallback_used'] = False
-                        result['model_used'] = "Statistical Analysis (LangChain Error)"
-                        result['note'] = f"LangChain + RAG error: {str(e)} - using statistical analysis"
-                    return result
-            except Exception as fallback_error:
-                logger.error(f"❌ All prediction methods failed: {str(fallback_error)}")
-                return {
-                    "error": "All prediction methods failed",
-                    "success": False,
-                    "details": f"LangChain error: {str(e)}, Fallback error: {str(fallback_error)}"
-                }
-    
     def predict_weather_with_langgraph(self, location="Tokyo", prediction_days=3, workflow_id=None):
         """Advanced weather prediction using LangGraph multi-agent system"""
         try:
             logger.info(f"🧠 Starting LangGraph multi-agent prediction for {location}, {prediction_days} days...")
             
             if not self.langgraph_service or not self.langgraph_service.available:
-                logger.warning("⚠️ LangGraph multi-agent service not available - falling back to LangChain + RAG")
-                if self.langchain_rag_service and self.langchain_rag_service.available:
-                    return self.predict_weather_langchain_rag(location, prediction_days)
-                elif self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio_service and self.lm_studio_service.available:
+                logger.warning("⚠️ LangGraph multi-agent service not available - falling back to active methods")
+                if self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_local_llm(location, prediction_days)
-                else:
-                    result = self.generate_statistical_prediction(location, prediction_days)
-                    if result and result.get('success'):
-                        result['fallback_used'] = True
-                        result['method'] = "statistical_fallback"
-                        result['model_used'] = "Statistical Analysis (LangGraph Unavailable)"
-                        result['note'] = "LangGraph multi-agent service unavailable - using statistical analysis"
-                        result['alternatives'] = [
-                            "🧠 LangChain + RAG (requires services)",
-                            "🏠 Local LLM Only (requires LM Studio)",
-                            "📚 RAG + Local LLM (requires LM Studio + API key)"
-                        ]
-                    return result
+                # Try Groq Cloud before falling to statistical
+                groq_svc = getattr(self.lm_studio_service, 'groq_fallback', None) if self.lm_studio_service else None
+                if groq_svc and groq_svc.is_available():
+                    try:
+                        prompt = self.create_local_llm_prompt(location, prediction_days)
+                        if prompt:
+                            groq_pred = groq_svc.generate_text(prompt, max_tokens=2000, temperature=0.7)
+                            if groq_pred and len(groq_pred) > 50:
+                                return {
+                                    "prediction": groq_pred, "location": location,
+                                    "prediction_days": prediction_days, "success": True,
+                                    "generated_at": datetime.now().isoformat(),
+                                    "model_used": f"Groq Cloud ({groq_svc.model})",
+                                    "method": "groq_cloud", "fallback_used": True,
+                                    "note": "LangGraph unavailable - using Groq Cloud",
+                                }
+                    except Exception:
+                        pass
+                result = self.generate_statistical_prediction(location, prediction_days)
+                if result and result.get('success'):
+                    result['fallback_used'] = True
+                    result['method'] = "statistical_fallback"
+                    result['model_used'] = "Statistical Analysis (LangGraph Unavailable)"
+                    result['note'] = "LangGraph multi-agent service unavailable - using statistical analysis"
+                return result
             
             # Use LangGraph multi-agent system for the most advanced prediction
             result = self.langgraph_service.predict_weather_with_langgraph(
@@ -1325,24 +882,34 @@ Use the historical patterns to inform your predictions while accounting for seas
                 return result
             else:
                 logger.warning("⚠️ LangGraph multi-agent prediction failed - using fallback")
-                return self.predict_weather_langchain_rag(location, prediction_days)
+                return self.predict_weather_hybrid(location, prediction_days, prefer_local=True)
                 
         except Exception as e:
             logger.error(f"❌ LangGraph multi-agent prediction error: {str(e)}")
-            # Intelligent fallback chain
+            # Intelligent fallback chain: LM Studio → Groq → Statistical
             try:
-                if self.langchain_rag_service and self.langchain_rag_service.available:
-                    return self.predict_weather_langchain_rag(location, prediction_days)
-                elif self.rag_service and self.lm_studio_service and self.lm_studio_service.available:
-                    return self.predict_weather_with_rag_local_llm(location, prediction_days)
-                elif self.lm_studio_service and self.lm_studio_service.available:
+                if self.lm_studio_service and self.lm_studio_service.available:
                     return self.predict_weather_with_local_llm(location, prediction_days)
-                else:
-                    result = self.generate_statistical_prediction(location, prediction_days)
-                    if result and result.get('success'):
-                        result['fallback_used'] = True
-                        result['model_used'] = "Statistical Analysis (LangGraph Error)"
-                        result['note'] = f"LangGraph multi-agent error: {str(e)} - using statistical analysis"
+                # Try Groq Cloud before falling through to statistical
+                groq_svc = getattr(self.lm_studio_service, 'groq_fallback', None) if self.lm_studio_service else None
+                if groq_svc and groq_svc.is_available():
+                    prompt = self.create_local_llm_prompt(location, prediction_days)
+                    if prompt:
+                        groq_pred = groq_svc.generate_text(prompt, max_tokens=2000, temperature=0.7)
+                        if groq_pred and len(groq_pred) > 50:
+                            return {
+                                "prediction": groq_pred, "location": location,
+                                "prediction_days": prediction_days, "success": True,
+                                "generated_at": datetime.now().isoformat(),
+                                "model_used": f"Groq Cloud ({groq_svc.model})",
+                                "method": "groq_cloud", "fallback_used": True,
+                                "note": f"LangGraph error: {str(e)} - using Groq Cloud",
+                            }
+                result = self.generate_statistical_prediction(location, prediction_days)
+                if result and result.get('success'):
+                    result['fallback_used'] = True
+                    result['model_used'] = "Statistical Analysis (LangGraph Error)"
+                    result['note'] = f"LangGraph multi-agent error: {str(e)} - using statistical analysis"
                     return result
             except Exception as fallback_error:
                 logger.error(f"❌ All prediction methods failed: {str(fallback_error)}")
@@ -1359,31 +926,6 @@ Use the historical patterns to inform your predictions while accounting for seas
                 return {"status": "❌ Not initialized", "available": False}
             
             return self.lm_studio_service.test_connection()
-            
-        except Exception as e:
-            return {"status": f"❌ Error: {str(e)}", "available": False}
-    
-    def get_langchain_rag_status(self):
-        """Get detailed status of LangChain + RAG service"""
-        try:
-            if not self.langchain_rag_service:
-                return {
-                    "status": "❌ Not initialized", 
-                    "available": False,
-                    "reason": "LangChain + RAG service not initialized",
-                    "requirements": [
-                        "LM Studio service must be available",
-                        "RAG service must be initialized", 
-                        "LangChain packages must be installed"
-                    ],
-                    "alternatives": [
-                        "🏠 Local LLM Only",
-                        "🧠 RAG + Local LLM",
-                        "🔄 Hybrid Smart Fallback"
-                    ]
-                }
-            
-            return self.langchain_rag_service.get_service_status()
             
         except Exception as e:
             return {"status": f"❌ Error: {str(e)}", "available": False}
@@ -1405,9 +947,7 @@ Use the historical patterns to inform your predictions while accounting for seas
                 if ENSEMBLE_AVAILABLE:
                     self.ensemble_service = EnsemblePredictionService(
                         lm_studio_service=self.lm_studio_service,
-                        rag_service=self.rag_service,
                         langgraph_service=self.langgraph_service,
-                        langchain_service=self.langchain_rag_service,
                         weather_service=self,
                     )
                 else:
@@ -1453,72 +993,3 @@ Use the historical patterns to inform your predictions while accounting for seas
         except Exception as e:
             return {"status": f"Error: {str(e)}", "available": False}
 
-    # ------------------------------------------------------------------
-
-    def get_langgraph_status(self):
-        """Get detailed status of LangGraph multi-agent service"""
-        try:
-            if not self.langgraph_service:
-                return {
-                    "status": "❌ Not initialized", 
-                    "available": False,
-                    "reason": "LangGraph multi-agent service not initialized",
-                    "requirements": [
-                        "LangGraph package must be installed",
-                        "Weather service must be available",
-                        "At least one AI service (LangChain/LM Studio) recommended"
-                    ],
-                    "capabilities": [
-                        "🤖 Multi-Agent Analysis",
-                        "🔀 Intelligent Routing",
-                        "✅ Quality Validation",
-                        "🔄 Dynamic Fallbacks",
-                        "📊 Confidence Assessment"
-                    ],
-                    "alternatives": [
-                        "🧠 LangChain + RAG",
-                        "🏠 Local LLM Only",
-                        "📚 RAG + Local LLM"
-                    ]
-                }
-            
-            return self.langgraph_service.get_langgraph_status()
-            
-        except Exception as e:
-            return {"status": f"❌ Error: {str(e)}", "available": False}
-    
-    def search_weather_patterns(self, query, k=5):
-        """Search for specific weather patterns using natural language"""
-        try:
-            if not self.rag_service:
-                return {"error": "RAG service not available"}
-            
-            # Use RAG service to search patterns
-            results = self.rag_service.search_by_conditions(query, k=k)
-            
-            formatted_results = []
-            for result in results:
-                metadata = result.metadata
-                formatted_results.append({
-                    "content": result.page_content,
-                    "temperature": metadata.get('temperature'),
-                    "humidity": metadata.get('humidity'),
-                    "season": metadata.get('season'),
-                    "date": metadata.get('date'),
-                    "wind_speed": metadata.get('wind_speed')
-                })
-            
-            return {
-                "query": query,
-                "results": formatted_results,
-                "count": len(formatted_results)
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ Pattern search failed: {str(e)}")
-            return {"error": str(e)}
-            
-            
-        except Exception as e:
-            logger.error(f"❌ Data summary error: {str(e)}")
-            return None

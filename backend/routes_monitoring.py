@@ -1,26 +1,60 @@
-"""Monitoring route registrations extracted from routes.py."""
+"""Monitoring route registrations."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
-from flask import jsonify, request
+from flask import jsonify, request, session
+
+from backend.auth_guard import require_auth
+from backend.models import db, User
+from backend.route_helpers.auth_helpers import coerce_user_id, require_admin, is_admin_user
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
-def register_monitoring_routes(
-    api,
-    *,
-    require_auth,
-    logger,
-    session,
-    db,
-    get_user_model: Callable[[], Any],
-    coerce_user_id: Callable[[Any], int | None],
-    require_admin: Callable[[Any], Any],
-    read_service_principal_audit: Callable[[str | None, int | None, int], list[dict[str, Any]]],
-    get_guards: Callable[[], tuple[bool, Any, Any, Any]],
-):
+def _get_guards():
+    """Return (production_guards, observability, circuit_breakers, rate_limiter)."""
+    try:
+        from backend.ml_observability import observability
+        from backend.circuit_breaker import circuit_breakers
+        from backend.rate_limiter import rate_limiter
+        return True, observability, circuit_breakers, rate_limiter
+    except Exception:
+        return False, None, None, None
+
+
+def _read_service_principal_audit(service_name: str | None, status_code: int | None, limit: int) -> list[dict[str, Any]]:
+    """Read principal audit rows from DB, with memory fallback."""
+    import json
+    from backend.models import ServicePrincipalAuditLog
+
+    safe_limit = max(1, min(limit, 200))
+
+    try:
+        query = ServicePrincipalAuditLog.query
+        if service_name:
+            query = query.filter(ServicePrincipalAuditLog.service_name == service_name)
+        if status_code is not None:
+            query = query.filter(ServicePrincipalAuditLog.response_status == int(status_code))
+        rows = query.order_by(ServicePrincipalAuditLog.created_at.desc()).limit(safe_limit).all()
+        out = []
+        for row in rows:
+            item = row.to_dict()
+            try:
+                item['details'] = json.loads(item.get('details_json') or '{}')
+            except Exception:
+                item['details'] = {}
+            out.append(item)
+        return out
+    except Exception:
+        return []
+
+
+def register_monitoring_routes(api):
     """Register production monitoring endpoints on the shared API blueprint."""
 
     @api.route('/monitoring/dashboard', methods=['GET'])
@@ -28,7 +62,7 @@ def register_monitoring_routes(
     def monitoring_dashboard():
         """Real-time MLOps monitoring dashboard."""
         try:
-            production_guards, observability, circuit_breakers, rate_limiter = get_guards()
+            production_guards, observability, circuit_breakers, rate_limiter = _get_guards()
             payload = {
                 'predictions': observability.get_dashboard_metrics() if production_guards else {},
                 'circuit_breakers': circuit_breakers.get_all_status() if production_guards else {},
@@ -45,7 +79,7 @@ def register_monitoring_routes(
     @require_auth
     def reset_circuit_breaker(breaker_name: str):
         """Manually reset a circuit breaker to CLOSED state."""
-        production_guards, _observability, circuit_breakers, _rate_limiter = get_guards()
+        production_guards, _observability, circuit_breakers, _rate_limiter = _get_guards()
         if not production_guards:
             return jsonify({'error': 'Production guards not active'}), 503
 
@@ -53,7 +87,7 @@ def register_monitoring_routes(
         if cb is None:
             return jsonify({
                 'error': f"Unknown breaker '{breaker_name}'",
-                'valid_names': ['lm_studio', 'rag_service', 'langgraph', 'ensemble'],
+                'valid_names': ['lm_studio', 'langgraph', 'ensemble'],
             }), 404
 
         cb.reset()
@@ -73,7 +107,7 @@ def register_monitoring_routes(
     @require_auth
     def reset_rate_limit_user(user_id: str):
         """Admin: clear rate-limit bucket for a specific user_id."""
-        production_guards, _observability, _circuit_breakers, rate_limiter = get_guards()
+        production_guards, _observability, _circuit_breakers, rate_limiter = _get_guards()
         if not production_guards:
             return jsonify({'error': 'Production guards not active'}), 503
 
@@ -94,13 +128,12 @@ def register_monitoring_routes(
     def monitoring_service_principal_audit():
         """Admin endpoint for principal-level service ingestion audit records."""
         actor_id = coerce_user_id(session.get('user_id'))
-        user_model = get_user_model()
         actor = None
         if actor_id is not None:
             try:
-                actor = db.session.get(user_model, actor_id)
+                actor = db.session.get(User, actor_id)
             except Exception:
-                query = getattr(user_model, 'query', None)
+                query = getattr(User, 'query', None)
                 get_method = getattr(query, 'get', None)
                 if callable(get_method):
                     actor = get_method(actor_id)
@@ -121,7 +154,7 @@ def register_monitoring_routes(
         except (TypeError, ValueError):
             limit = 50
 
-        rows = read_service_principal_audit(
+        rows = _read_service_principal_audit(
             service_name=service_name,
             status_code=status_code,
             limit=limit,

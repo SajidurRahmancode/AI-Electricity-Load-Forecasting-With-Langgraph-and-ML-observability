@@ -26,7 +26,7 @@ data/
 
 ### Root Folder
 
-- `data/`: Central storage for weather/electricity datasets, trained ML models, and RAG vector index files.
+- `data/`: Central storage for weather/electricity datasets, trained ML models.
 
 ### Model Artifact Files
 
@@ -41,9 +41,7 @@ data/
 - `Generated_electricity_load_japan_past365days_much_more_reduced.csv`: Very compact dataset used to reduce startup memory/time in constrained environments.
 - `Generated_electricity_load_japan_synthetic_multiyear.csv`: Multi-year synthetic historical dataset used for broader model training experiments.
 
-### Vector Database Folder (RAG)
 
-- `vector_db/`: Chroma vector store persistence directory for weather RAG retrieval.
 - `vector_db/chroma.sqlite3`: SQLite metadata/index database used by Chroma.
 - `vector_db/3631bd78-e85f-4f0e-b2bc-b7ebab72e035/`: Chroma internal segment directory for vector index data.
 - `vector_db/3631bd78-e85f-4f0e-b2bc-b7ebab72e035/data_level0.bin`: Binary vector/index payload block.

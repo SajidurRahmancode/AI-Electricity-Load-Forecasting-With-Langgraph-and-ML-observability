@@ -205,7 +205,7 @@ async function refreshForecastHealth(region) {
     }
 }
 
-// -------- Weather rendering (mirrors weather_dashboard, simplified) --------
+// -------- Weather rendering --------
 
 function formatWeatherForecastDays(data) {
     let days = (data && Array.isArray(data.forecast_days) && data.forecast_days.length > 0)
@@ -255,14 +255,12 @@ function renderWeatherForecast(targetId, data, method) {
     const location = data.location || 'Tokyo';
     const numDays = data.prediction_days || data.timeframe || (Array.isArray(days) ? days.length : null) || '';
     const confidence = (data.confidence_level || '').toUpperCase();
-    const methodLabel = (method === 'langchain_rag')
-        ? 'LangChain + RAG'
-        : (method === 'hybrid'
-            ? 'Hybrid Smart Fallback'
-            : (data.method || 'Ensemble'));
-    const badgeClass = (method === 'langchain_rag')
-        ? 'bg-purple'
-        : (method === 'hybrid' ? 'bg-info' : 'bg-success');
+    const methodLabel = (method === 'hybrid')
+        ? 'Hybrid Smart Fallback'
+        : (data.method || 'Ensemble');
+    const badgeClass = (method === 'hybrid')
+        ? 'bg-info'
+        : 'bg-success';
 
     const confidenceBadge = (c) => {
         const map = { high: 'success', medium: 'warning', low: 'danger' };
@@ -318,13 +316,18 @@ function renderWeatherForecast(targetId, data, method) {
                 </div>`;
         }).join('');
     } else {
-        // Fallback: show raw prediction text if no structured days
+        // Fallback: render prediction text with basic markdown formatting
         const raw = (data && data.prediction) ? data.prediction : JSON.stringify(data, null, 2);
+        const formatted = raw
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/^• (.+)$/gm, '<li>$1</li>')
+            .replace(/(<li>.*<\/li>\n?)+/g, '<ul class="mb-2">$&</ul>')
+            .replace(/\n{2,}/g, '</p><p>')
+            .replace(/\n/g, '<br>');
         dayCards = `
             <div class="card border-0 shadow-sm mb-3">
-                <div class="card-body">
-                    <pre class="weather-forecast mb-0">${raw}</pre>
-                </div>
+                <div class="card-body text-start"><p>${formatted}</p></div>
             </div>`;
     }
 
@@ -481,12 +484,11 @@ async function handleWeatherForecastSubmit(event) {
         location,
         days,
         prediction_days: days,
+        timeframe: days,
     };
 
     let endpoint = '/api/forecast/predict-langgraph';
-    if (method === 'langchain_rag') {
-        endpoint = '/api/forecast/predict-multiquery-rag';
-    } else if (method === 'hybrid') {
+    if (method === 'hybrid') {
         // Hybrid currently has no /api/forecast/* alias; keep weather path.
         endpoint = '/api/weather/predict-hybrid';
     } else if (method === 'ensemble') {
@@ -511,7 +513,6 @@ async function handleElectricityForecastSubmit(event) {
 
     const region = document.getElementById('electricity_region').value || 'Tokyo';
     const horizonHours = parseInt(document.getElementById('electricity_horizon').value || '24', 10);
-    const mode = document.querySelector('input[name="electricity_mode"]:checked')?.value || 'baseline';
     const safeHorizon = Number.isFinite(horizonHours) ? horizonHours : 24;
 
     const payload = {
@@ -520,14 +521,9 @@ async function handleElectricityForecastSubmit(event) {
         location: region,
         region,
         horizon_hours: safeHorizon,
-        mode,
     };
 
-    // Baseline: primary endpoint (RF first, GB fallback).
-    // Experimental: explicit legacy GB backup endpoint.
-    const endpoint = mode === 'experimental'
-        ? '/api/weather/predict-electricity-gb'
-        : '/api/forecast/electricity';
+    const endpoint = '/api/forecast/electricity';
 
     setLoading('electricityLoading', 'electricitySubmitBtn', true);
 

@@ -8,7 +8,6 @@ States:
 
 Named breakers with tuned thresholds:
     lm_studio   — 3 failures / 30 s reset  (fast fail, expensive service)
-    rag_service — 5 failures / 60 s reset
     langgraph   — 3 failures / 45 s reset
     ensemble    — 5 failures / 90 s reset  (has internal fallbacks)
 
@@ -275,10 +274,6 @@ class AIServiceCircuitBreakers:
             "lm_studio",
             BreakerConfig(failure_threshold=3, success_threshold=2, timeout_seconds=30.0),
         )
-        self.rag_service = CircuitBreaker(
-            "rag_service",
-            BreakerConfig(failure_threshold=5, success_threshold=2, timeout_seconds=60.0),
-        )
         self.langgraph  = CircuitBreaker(
             "langgraph",
             BreakerConfig(failure_threshold=3, success_threshold=1, timeout_seconds=45.0),
@@ -290,7 +285,6 @@ class AIServiceCircuitBreakers:
 
         self._all = {
             "lm_studio":   self.lm_studio,
-            "rag_service": self.rag_service,
             "langgraph":   self.langgraph,
             "ensemble":    self.ensemble,
         }
