@@ -29,7 +29,8 @@ __pycache__/
 *.sqlite
 *.sqlite3
 database.db
-!data/vector_db/
+/data/vector_db/
+/data/jma_chroma/
 /data/jma_raw/jma_*.json
 /data/.tmp_models
 

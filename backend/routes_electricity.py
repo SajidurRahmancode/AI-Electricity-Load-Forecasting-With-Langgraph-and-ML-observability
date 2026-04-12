@@ -51,7 +51,10 @@ def register_electricity_routes(
         data = request.get_json(silent=True) or {}
 
         location = data.get('location', 'Tokyo')
-        days = min(int(data.get('days', 7)), 14)
+        if data.get('days') is not None:
+            days = min(int(data.get('days', 7)), 14)
+        else:
+            days = _resolve_days_from_horizon(data.get('horizon_hours'))
 
         user_id = session.get('user_id')
         logger.info(

@@ -4,17 +4,13 @@
 
 services:
   - type: web
-    name: flask-weather-app
+    name: flask-electricity-app
     runtime: python
     plan: starter
     buildCommand: pip install -r requirements.txt
     # Single eventlet worker avoids RAM competition that caused SIGKILL.
     # Timeout raised to 300s to cover ensemble prediction warm-up.
     startCommand: gunicorn -w 1 --worker-class sync --timeout 300 --bind 0.0.0.0:$PORT wsgi:app
-    disk:
-      name: chromadb-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
@@ -36,8 +32,6 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         value: ${GEMINI_API_KEY}
-      - key: CHROMA_DB_PATH
-        value: /data/vector_db
       - key: GROQ_API_KEY
         value: ${GROQ_API_KEY}
       - key: GROQ_MODEL

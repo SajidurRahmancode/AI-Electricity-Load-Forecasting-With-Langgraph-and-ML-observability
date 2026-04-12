@@ -602,22 +602,30 @@ class ElectricityModelService:
         now = datetime.now()
         results = []
         slot_details = []
+        hourly_series = []
         for day_offset in range(days):
-            for hour in [0, 6, 12, 18]:
-                dt = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+            day_dt = now + timedelta(days=day_offset)
+            for hour in range(24):
+                dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
+                temp_offset = 2 if 10 <= hour <= 18 else -2
                 pred = self.predict(
                     location=location,
                     datetime_str=dt.isoformat(),
                     season=season,
                     day_of_week=dt.strftime("%A"),
-                    forecast_temp=forecast_temp + (2 if hour in (12, 18) else -2),
+                    forecast_temp=forecast_temp + temp_offset,
                     forecast_humidity=forecast_humidity,
                     is_weekend=1 if dt.weekday() >= 5 else 0,
                     **extra,
                 )
                 if pred["success"]:
-                    results.append(pred["predicted_load_mw"])
+                    load_mw = pred["predicted_load_mw"]
+                    results.append(load_mw)
                     slot_details.append(pred)
+                    hourly_series.append({
+                        "datetime": dt.isoformat(),
+                        "load_mw": round(load_mw, 2),
+                    })
 
         if not results:
             return {
@@ -702,6 +710,7 @@ class ElectricityModelService:
                 # Use .get() with fallback so missing 'version' never raises KeyError
                 "version":      (art or {}).get("version", "1.0"),
             },
+            "hourly_series": hourly_series,
             "error": None,
         }
 
