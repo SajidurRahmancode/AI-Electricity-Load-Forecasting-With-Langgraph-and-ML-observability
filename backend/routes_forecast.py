@@ -193,7 +193,7 @@ def _persist_forecast_health_snapshot(region: str, metrics: Dict[str, Any]) -> O
 
     try:
         snapshot = ForecastHealthSnapshot(
-            region=(region or 'all').strip().lower(),
+            region=normalize_region_slug(region) if (region or '').strip().lower() != 'all' else 'all',
             sample_count=int(metrics.get('sample_count') or 0),
             high_load_threshold_mw=_as_float(metrics.get('high_load_threshold_mw')),
             peak_error_pct=_as_float(metrics.get('peak_error_pct')),
@@ -217,7 +217,7 @@ def _fetch_forecast_health_snapshots(region: str = 'all', limit: int = 20) -> Li
     safe_limit = max(1, min(int(limit or 20), 200))
     query = ForecastHealthSnapshot.query
 
-    region_key = (region or 'all').strip().lower()
+    region_key = normalize_region_slug(region) if (region or '').strip().lower() != 'all' else 'all'
     if region_key != 'all':
         query = query.filter_by(region=region_key)
 
@@ -312,9 +312,10 @@ def _build_forecast_health_status_flags(metrics: Dict[str, Any], thresholds: Dic
     bias_pct = abs(_as_float(metrics.get('bias_pct')) or 0.0)
     mape_pct = _as_float(metrics.get('mape_pct')) or 0.0
     degraded_share = _as_float(metrics.get('degraded_share_pct')) or 0.0
+    high_load_insufficient = bool(metrics.get('high_load_insufficient_sample'))
 
     flags = {
-        'high_load_miss_rate_alert': miss_rate > thresholds['high_load_miss_rate_pct'],
+        'high_load_miss_rate_alert': miss_rate > thresholds['high_load_miss_rate_pct'] and not high_load_insufficient,
         'peak_error_alert': peak_error > thresholds['peak_error_pct'],
         'abs_bias_alert': bias_pct > thresholds['abs_bias_pct'],
         'mape_alert': mape_pct > thresholds['mape_pct'],

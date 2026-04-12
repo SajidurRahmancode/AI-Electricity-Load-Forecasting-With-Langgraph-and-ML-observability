@@ -510,6 +510,8 @@ class MLObservabilityService:
 
         peak_error_pct = 0.0
         high_load_miss_rate_pct = 0.0
+        high_load_insufficient = False
+        min_high_load_samples = max(5, int(sample_count * 0.05))
         if high_load_rows:
             peak_error_pct = sum(
                 (abs(row["predicted"] - row["actual"]) / row["actual"]) * 100.0
@@ -518,7 +520,13 @@ class MLObservabilityService:
 
             # A miss means demand crossed the high-load threshold but prediction did not.
             misses = sum(1 for row in high_load_rows if row["predicted"] < high_load_threshold)
-            high_load_miss_rate_pct = (misses / len(high_load_rows)) * 100.0
+            if len(high_load_rows) >= min_high_load_samples:
+                high_load_miss_rate_pct = (misses / len(high_load_rows)) * 100.0
+            else:
+                # Too few high-load samples for a reliable miss rate; report raw
+                # ratio but flag it so downstream consumers can deweight the metric.
+                high_load_miss_rate_pct = (misses / len(high_load_rows)) * 100.0
+                high_load_insufficient = True
 
         bias_mw = sum(errors_mw) / sample_count
         bias_pct = (sum((row["predicted"] - row["actual"]) / row["actual"] for row in recent) / sample_count) * 100.0
@@ -537,6 +545,8 @@ class MLObservabilityService:
             "bias_mw": round(bias_mw, 3),
             "bias_pct": round(bias_pct, 3),
             "high_load_miss_rate_pct": round(high_load_miss_rate_pct, 3),
+            "high_load_insufficient_sample": high_load_insufficient,
+            "high_load_sample_count": len(high_load_rows),
             "mape_pct": round(mape_pct, 3),
             "mae_mw": round(sum(abs_errors_mw) / sample_count, 3),
             "rmse_mw": round(rmse_mw, 3),
