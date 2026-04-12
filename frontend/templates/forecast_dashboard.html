@@ -150,20 +150,13 @@
                                         🔌 Current Model (RandomForest)
                                     </label>
                                 </div>
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="electricity_mode" id="electricity_experimental" value="experimental">
-                                    <label class="form-check-label" for="electricity_experimental">
-                                        🧪 Legacy GradientBoosting (Backup)
-                                    </label>
-                                </div>
                             </div>
                             <button type="submit" class="btn btn-warning w-100" id="electricitySubmitBtn">
                                 <i class="fas fa-bolt me-1"></i>Run Electricity Forecast
                             </button>
                             <div class="mt-2 small text-muted">
                                 The main endpoint now uses the RandomForest model trained on the
-                                multi-year experiments dataset. The legacy GradientBoosting model
-                                remains available as a backup mode for comparison.
+                                multi-year experiments dataset.
                             </div>
                         </form>
                     </div>
@@ -231,12 +224,6 @@
                                     <input class="form-check-input" type="radio" name="weather_method" id="weather_langgraph" value="langgraph" checked>
                                     <label class="form-check-label" for="weather_langgraph">
                                         🌟 LangGraph Multi-Agent
-                                    </label>
-                                </div>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="weather_method" id="weather_langchain" value="langchain_rag">
-                                    <label class="form-check-label" for="weather_langchain">
-                                        🚀 LangChain + RAG
                                     </label>
                                 </div>
                                 <div class="form-check">

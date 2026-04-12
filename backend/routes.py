@@ -1,13 +1,9 @@
-from flask import Blueprint, request, jsonify, render_template, session
-from flask_jwt_extended import jwt_required, get_jwt_identity, create_access_token
+from flask import Blueprint, request, jsonify, session
 from backend.models import (
     db,
     User,
-    Image,
-    ForecastHealthSnapshot,
     LoadForecast,
     LoadForecastAudit,
-    ForecastActualLoadLink,
     ServiceReplayNonceGuard,
     ServicePrincipalAuditLog,
 )
@@ -19,17 +15,9 @@ import os
 from datetime import datetime, timedelta
 import threading
 import time
-from functools import wraps
 from typing import Optional, Any, Dict, List
-from sqlalchemy import func
 from backend.logging_config import configure_logging
-from backend.route_helpers.auth_helpers import (
-    coerce_user_id as _coerce_user_id,
-    admin_email_set as _admin_email_set,
-    is_admin_user as _is_admin_user,
-    ensure_owner_or_admin as _ensure_owner_or_admin,
-    require_admin as _require_admin,
-)
+from backend.route_helpers.auth_helpers import coerce_user_id as _coerce_user_id
 from backend.routes_auth_user import register_auth_user_routes
 from backend.routes_electricity import register_electricity_routes
 from backend.routes_monitoring import register_monitoring_routes
@@ -39,7 +27,6 @@ from backend.routes_weather import register_weather_routes
 
 from backend.auth_guard import (
     require_auth,
-    require_auth_or_service,
     get_session_user_id,
     get_request_actor,
 )
@@ -87,44 +74,7 @@ _SERVICE_AUDIT_FALLBACK: List[Dict[str, Any]] = []
 api = Blueprint('api', __name__)
 
 
-def _get_jwt_user() -> Optional[User]:
-    user_id = _coerce_user_id(get_jwt_identity())
-    if user_id is None:
-        return None
-    return _get_user_by_id(user_id)
-
-
-def _get_user_by_id(user_id: int) -> Optional[User]:
-    try:
-        return db.session.get(User, user_id)
-    except Exception:
-        query = getattr(User, 'query', None)
-        get_method = getattr(query, 'get', None)
-        if callable(get_method):
-            try:
-                return get_method(user_id)
-            except Exception:
-                return None
-        return None
-
-_auth_user_route_exports = register_auth_user_routes(
-    api,
-    csrf=csrf,
-    require_auth=require_auth,
-    jwt_required=jwt_required,
-    create_access_token=create_access_token,
-    logger=logger,
-    db=db,
-    get_user_model=lambda: User,
-    get_image_model=lambda: Image,
-    coerce_user_id=lambda value: _coerce_user_id(value),
-    get_user_by_id=lambda user_id: _get_user_by_id(user_id),
-    get_jwt_user=lambda: _get_jwt_user(),
-    ensure_owner_or_admin=lambda actor, target_user_id: _ensure_owner_or_admin(actor, target_user_id),
-    require_admin=lambda actor: _require_admin(actor),
-    is_admin_user=lambda actor: _is_admin_user(actor),
-)
-globals().update(_auth_user_route_exports)
+register_auth_user_routes(api)
 
 # Initialize weather service and WebSocket integration
 # Initialize weather service lazily to prevent boot hangs
@@ -152,53 +102,18 @@ def get_weather_service():
             return None
     return _weather_service_instance
 
-_weather_route_exports = register_weather_routes(
+register_weather_routes(
     api,
-    csrf=csrf,
-    require_auth=require_auth,
-    logger=logger,
-    session=session,
     get_weather_service=lambda: get_weather_service(),
     get_websocket_service=lambda: websocket_service,
     persist_forecast_ledger_entry=lambda **kwargs: _persist_forecast_ledger_entry(**kwargs),
-    get_session_user_id=lambda: get_session_user_id(),
-    get_production_guards=lambda: PRODUCTION_GUARDS,
-    get_rate_limiter=lambda: rate_limiter,
-    get_weather_prediction_request=lambda: WeatherPredictionRequest,
-    get_validation_error=lambda: ValidationError,
-    get_pydantic_available=lambda: PYDANTIC_AVAILABLE,
-    get_security_guard=lambda: security_guard,
 )
-globals().update(_weather_route_exports)
 
-_forecast_route_exports = register_forecast_routes(
+register_forecast_routes(
     api,
-    csrf=csrf,
-    require_auth=require_auth,
-    require_auth_or_service=require_auth_or_service,
-    logger=logger,
-    db=db,
-    get_request_actor=lambda: get_request_actor(),
-    get_production_guards=lambda: PRODUCTION_GUARDS,
-    get_observability=lambda: observability,
-    get_rate_limiter=lambda: rate_limiter,
     validate_service_replay_guard=lambda actor, payload: _validate_service_replay_guard(actor, payload),
     record_service_principal_audit=lambda **kwargs: _record_service_principal_audit(**kwargs),
-    as_float=lambda value: _as_float(value),
-    as_int=lambda value: _as_int(value),
-    as_iso_datetime=lambda value: _as_iso_datetime(value),
-    get_load_forecast_model=lambda: LoadForecast,
-    get_forecast_actual_link_model=lambda: ForecastActualLoadLink,
-    get_forecast_health_snapshot_model=lambda: ForecastHealthSnapshot,
-    resolve_forecast_for_actual_submission=lambda payload, region_hint: _resolve_forecast_for_actual_submission(payload, region_hint),
-    get_actual_link_by_forecast_id=lambda forecast_id: _get_actual_link_by_forecast_id(forecast_id),
-    persist_forecast_actual_link=lambda **kwargs: _persist_forecast_actual_link(**kwargs),
-    persist_forecast_health_snapshot=lambda region, metrics: _persist_forecast_health_snapshot(region, metrics),
-    fetch_forecast_health_snapshots=lambda region, limit: _fetch_forecast_health_snapshots(region, limit),
-    parse_forecast_health_thresholds=lambda args: _parse_forecast_health_thresholds(args),
-    build_forecast_health_status_flags=lambda metrics, thresholds: _build_forecast_health_status_flags(metrics, thresholds),
 )
-globals().update(_forecast_route_exports)
 
 
 def _as_float(value: Any) -> Optional[float]:
@@ -462,50 +377,6 @@ def _record_service_principal_audit(
             del _SERVICE_AUDIT_FALLBACK[:-500]
 
 
-def _read_service_principal_audit(service_name: Optional[str], status_code: Optional[int], limit: int) -> List[Dict[str, Any]]:
-    """Read principal audit rows from DB, with memory fallback."""
-    safe_limit = max(1, min(limit, 200))
-
-    try:
-        query = ServicePrincipalAuditLog.query
-        if service_name:
-            query = query.filter(ServicePrincipalAuditLog.service_name == service_name)
-        if status_code is not None:
-            query = query.filter(ServicePrincipalAuditLog.response_status == int(status_code))
-        rows = query.order_by(ServicePrincipalAuditLog.created_at.desc()).limit(safe_limit).all()
-        out = []
-        for row in rows:
-            item = row.to_dict()
-            try:
-                item['details'] = json.loads(item.get('details_json') or '{}')
-            except Exception:
-                item['details'] = {}
-            out.append(item)
-        return out
-    except Exception:
-        pass
-
-    with _SERVICE_REPLAY_LOCK:
-        items = list(_SERVICE_AUDIT_FALLBACK)
-
-    if service_name:
-        items = [item for item in items if item.get('service_name') == service_name]
-    if status_code is not None:
-        items = [item for item in items if int(item.get('response_status', 0)) == int(status_code)]
-
-    items = sorted(items, key=lambda x: x.get('created_at') or '', reverse=True)
-    trimmed = items[:safe_limit]
-    out = []
-    for item in trimmed:
-        clone = dict(item)
-        try:
-            clone['details'] = json.loads(clone.get('details_json') or '{}')
-        except Exception:
-            clone['details'] = {}
-        out.append(clone)
-    return out
-
-
 def _hash_payload(payload: Any) -> str:
     try:
         serialized = json.dumps(payload, sort_keys=True, default=str)
@@ -751,9 +622,6 @@ def _record_electricity_prediction_observability(result: dict, request_data: dic
 
 register_electricity_routes(
     api,
-    csrf=csrf,
-    require_auth=require_auth,
-    logger=logger,
     get_primary_electricity_model=lambda: _get_primary_electricity_model(),
     get_canary_electricity_model=lambda: _get_canary_electricity_model(),
     get_rf_electricity_model=lambda: _get_rf_electricity_model(),
@@ -763,15 +631,4 @@ register_electricity_routes(
 
 
 register_scraper_routes(api)
-register_monitoring_routes(
-    api,
-    require_auth=require_auth,
-    logger=logger,
-    session=session,
-    db=db,
-    get_user_model=lambda: User,
-    coerce_user_id=lambda value: _coerce_user_id(value),
-    require_admin=lambda actor: _require_admin(actor),
-    read_service_principal_audit=lambda service_name, status_code, limit: _read_service_principal_audit(service_name, status_code, limit),
-    get_guards=lambda: (PRODUCTION_GUARDS, observability, circuit_breakers, rate_limiter),
-)
+register_monitoring_routes(api)

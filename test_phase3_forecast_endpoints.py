@@ -4,13 +4,12 @@ These tests exercise the load/forecast-focused alias routes used by the
 unified frontend dashboard:
 - /api/forecast/predict-ensemble
 - /api/forecast/predict-langgraph
-- /api/forecast/predict-multiquery-rag
 
 They run against the real Flask app but:
 - Use a test client with a fake authenticated session (user_id in session)
 - Bypass the DB readiness guard by forcing IS_DB_READY=True
 - Monkeypatch backend.routes to use lightweight stub services so tests do
-  not depend on LM Studio, LangGraph, or real weather/RAG backends.
+    not depend on LM Studio, LangGraph, or real weather backends.
 """
 
 import json
@@ -77,51 +76,6 @@ def test_forecast_predict_ensemble_alias(client, monkeypatch):
     assert data.get("method") == "ensemble_stub"
     assert data.get("location") == "Tokyo"
     assert data.get("prediction_days") == 3
-
-
-def test_forecast_predict_multiquery_rag_alias(client, monkeypatch):
-    """POST /api/forecast/predict-multiquery-rag delegates to RAG handler."""
-
-    class _DummyRagService:
-        def is_available(self) -> bool:
-            return True
-
-        def multi_query_retrieval(self, location, days, season, k, lm_studio_service=None):
-            return {
-                "documents": [
-                    {
-                        "content": "Example historical pattern for testing.",
-                        "doc_type": "example",
-                        "source_query": "test query",
-                    }
-                ],
-                "query_variations": ["test query"],
-                "total_retrieved": 1,
-                "final_count": 1,
-                "deduplication": 0,
-            }
-
-    class _DummyWeatherService:
-        def __init__(self):
-            self.rag_service = _DummyRagService()
-            self.lm_studio_service = None
-
-    monkeypatch.setattr(routes_module, "get_weather_service", lambda: _DummyWeatherService())
-
-    payload = {"location": "Tokyo", "days": 3}
-    resp = client.post(
-        "/api/forecast/predict-multiquery-rag",
-        data=json.dumps(payload),
-        content_type="application/json",
-    )
-
-    assert resp.status_code == 200
-    data = resp.get_json()
-    assert data.get("success") is True
-    assert data.get("location") == "Tokyo"
-    assert data.get("days") == 3
-    assert data.get("method", "").startswith("multi-query-rag-")
-    assert data.get("rag_stats", {}).get("total_retrieved") == 1
 
 
 def test_forecast_predict_langgraph_alias(client, monkeypatch):

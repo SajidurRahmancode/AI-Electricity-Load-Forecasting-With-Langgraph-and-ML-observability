@@ -8,9 +8,8 @@ weather-focused narratives where useful for interpretation.
 
 Methods combined:
     1. LangGraph Multi-Agent (Week 3)   - highest reasoning depth
-    2. Multi-query RAG + LLM  (Week 2)  - widest retrieval coverage
-    3. Standard RAG + LLM               - fast reliable baseline
-    4. Statistical/Model Baselines      - always-available fallback
+    2. Local LLM Baseline               - low-latency generative baseline
+    3. Statistical/Model Baselines      - always-available fallback
 
 Pipeline:
     Run all available methods -> Score each by confidence/quality ->
@@ -40,10 +39,9 @@ logger = logging.getLogger(__name__)
 # Default weights (can be overridden by confidence-based dynamic weights)
 # ---------------------------------------------------------------------------
 DEFAULT_WEIGHTS = {
-    "langgraph":      0.40,
-    "multiquery_rag": 0.30,
-    "rag":            0.20,
-    "statistical":    0.10,
+    "langgraph":   0.60,
+    "local_llm":   0.25,
+    "statistical": 0.15,
 }
 
 # Quality floor: methods scoring below this are excluded from the synthesis
@@ -73,15 +71,11 @@ class EnsemblePredictionService:
     def __init__(
         self,
         lm_studio_service=None,
-        rag_service=None,
         langgraph_service=None,
-        langchain_service=None,
         weather_service=None,
     ):
         self.lm_studio   = lm_studio_service
-        self.rag         = rag_service
         self.langgraph   = langgraph_service
-        self.langchain   = langchain_service
         self.weather_svc = weather_service
 
         # Lazy-loaded RandomForest weather model artifact
@@ -198,7 +192,7 @@ class EnsemblePredictionService:
                 "Dynamic Method Selection",
                 "Quality Filtering",
             ],
-            "enhancement": "Week 4 ensemble combining LangGraph, Multi-query RAG, standard RAG and statistical analysis",
+            "enhancement": "Week 4 ensemble combining LangGraph, local LLM and statistical analysis",
         }
 
         if trace and obs:
@@ -238,13 +232,9 @@ class EnsemblePredictionService:
                 location=location, prediction_days=days
             )))
 
-        # Multi-query RAG
-        if enable_multiquery and self.rag and self.lm_studio and self.lm_studio.available:
-            tasks.append(("multiquery_rag", lambda: self._run_multiquery_rag(location, days, season)))
-
-        # Standard RAG + LLM
-        if self.rag and self.lm_studio and self.lm_studio.available:
-            tasks.append(("rag", lambda: self._run_standard_rag(location, days)))
+        # Local LLM baseline
+        if self.weather_svc and self.lm_studio and self.lm_studio.available:
+            tasks.append(("local_llm", lambda: self._run_local_llm(location, days)))
 
         # Statistical (always available when weather_svc exists)
         if self.weather_svc:
@@ -266,73 +256,19 @@ class EnsemblePredictionService:
     # Individual wrapped method runners
     # ------------------------------------------------------------------
 
-    def _run_multiquery_rag(self, location, days, season) -> Dict[str, Any]:
-        """Run multi-query RAG prediction (Week 2)."""
-        if season == "auto":
-            month = datetime.now().month
-            season = (
-                "Winter" if month in [12, 1, 2] else
-                "Spring" if month in [3, 4, 5] else
-                "Summer" if month in [6, 7, 8] else "Autumn"
-            )
+    def _run_local_llm(self, location, days) -> Dict[str, Any]:
+        """Run local LLM prediction as a fast baseline."""
+        if not self.weather_svc:
+            return {"success": False, "method": "local_llm"}
 
-        docs = self.rag.multi_query_retrieval(
-            location=location,
-            days=days,
-            season=season,
-            k=6,
-            lm_studio_service=self.lm_studio,
-        )
-        if not docs:
-            return {"success": False, "method": "multiquery_rag"}
+        result = self.weather_svc.predict_weather_with_local_llm(location, days)
+        if not isinstance(result, dict):
+            return {"success": False, "method": "local_llm"}
 
-        context = "\n---\n".join(d.page_content for d in docs[:5])
-        prompt = (
-            f"Based on historical weather patterns for {location}, "
-            f"generate a detailed {days}-day forecast. "
-            f"Use this context:\n\n{context}"
-        )
-        messages = [{"role": "user", "content": prompt}]
-        prediction = self.lm_studio.generate_chat(messages, max_tokens=1500, temperature=0.3)
-
-        return {
-            "success": bool(prediction and len(prediction) > 100),
-            "prediction": prediction or "",
-            "method": "multiquery_rag",
-            "model_used": "Qwen3 + Multi-Query RAG",
-            "confidence_level": "High" if len(docs) >= 5 else "Medium",
-            "quality_score": min(0.90, 0.5 + len(docs) * 0.05),
-            "rag_docs_found": len(docs),
-        }
-
-    def _run_standard_rag(self, location, days) -> Dict[str, Any]:
-        """Run standard single-query RAG prediction."""
-        query = f"weather forecast {location} {days} days temperature humidity"
-        try:
-            docs = self.rag.retrieve_similar_weather(query, k=5)
-        except Exception:
-            docs = []
-
-        if not docs:
-            return {"success": False, "method": "rag"}
-
-        context = "\n---\n".join(d.page_content for d in docs[:4])
-        prompt = (
-            f"Using historical weather data for {location}, "
-            f"generate a {days}-day forecast.\n\nContext:\n{context}"
-        )
-        messages = [{"role": "user", "content": prompt}]
-        prediction = self.lm_studio.generate_chat(messages, max_tokens=1200, temperature=0.3)
-
-        return {
-            "success": bool(prediction and len(prediction) > 80),
-            "prediction": prediction or "",
-            "method": "rag",
-            "model_used": "Qwen3 + Standard RAG",
-            "confidence_level": "Medium",
-            "quality_score": 0.60,
-            "rag_docs_found": len(docs),
-        }
+        result.setdefault("method", "local_llm")
+        result.setdefault("quality_score", 0.55)
+        result.setdefault("confidence_level", "Medium")
+        return result
 
     # ------------------------------------------------------------------
     # RandomForest weather baseline helper
@@ -537,8 +473,8 @@ class EnsemblePredictionService:
             # If LangGraph gave us a numeric score
             if method == "langgraph":
                 lga = result.get("langgraph_analysis", {})
-                if lga.get("rag_confidence"):
-                    conf = max(conf, float(lga["rag_confidence"]))
+                if lga.get("confidence_score"):
+                    conf = max(conf, float(lga["confidence_score"]))
 
             # Quality score
             quality = float(result.get("quality_score", 0.5))
@@ -675,7 +611,7 @@ Be concise (3-5 sentences per day max). End with an overall confidence level (Lo
             "available": self.available,
             "lm_studio": bool(self.lm_studio and self.lm_studio.available),
             "langgraph": bool(self.langgraph and self.langgraph.available),
-            "rag": bool(self.rag),
+            "local_llm": bool(self.weather_svc and self.lm_studio and self.lm_studio.available),
             "statistical": bool(self.weather_svc),
             "default_weights": DEFAULT_WEIGHTS,
             "min_quality_threshold": MIN_QUALITY_THRESHOLD,

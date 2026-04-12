@@ -9,7 +9,7 @@ forecasting model — temperature, weather code, precipitation probability
 are all strong predictors of electricity demand in Japan.
 
 Schedule: Every 30 minutes (configurable via JMA_SCRAPER_INTERVAL_MINUTES).
-Output  : Saved to `jma_scraper_log` DB table + ChromaDB vector store.
+Output  : Saved to `jma_scraper_log` DB table.
 """
 
 import os
@@ -375,13 +375,11 @@ class JMAScraperService:
             "timestamp": datetime.now().isoformat(),
         }
 
-    def scrape_and_store(self, db_session=None, chroma_collection=None, prefecture_names: Optional[list] = None) -> dict:
-        """Full pipeline: scrape → optionally store to DB / ChromaDB.
+    def scrape_and_store(self, db_session=None, prefecture_names: Optional[list] = None) -> dict:
+        """Full pipeline: scrape -> optionally store to DB.
 
         If ``db_session`` is not provided, this will use ``backend.models.db.session``
-        to persist one JMAScraperLog row per prefecture. If ``chroma_collection`` is
-        not provided, a dedicated persistent Chroma collection will be created at
-        ``data/jma_chroma`` (or ``JMA_CHROMA_PATH`` env var).
+        to persist one JMAScraperLog row per prefecture.
 
         ``prefecture_names`` can be used to limit scraping to a subset of
         configured prefectures; when ``None``, all configured prefectures are
@@ -435,69 +433,12 @@ class JMAScraperService:
             except Exception as e:
                 logger.warning("DB store failed: %s", e)
 
-        # --- Ingest into ChromaDB ---
-        stored_chroma = 0
-        # If no collection is supplied, try to create a dedicated persistent
-        # Chroma collection for JMA forecasts under data/jma_chroma.
-        if results:
-            if chroma_collection is None:
-                try:
-                    import chromadb
-
-                    chroma_path = os.getenv("JMA_CHROMA_PATH", "data/jma_chroma")
-                    os.makedirs(chroma_path, exist_ok=True)
-
-                    try:
-                        from chromadb import PersistentClient
-
-                        client = PersistentClient(path=chroma_path)
-                    except Exception:
-                        # Fallback to legacy client API if PersistentClient is unavailable
-                        from chromadb.config import Settings
-
-                        client = chromadb.Client(
-                            Settings(
-                                chroma_db_impl="duckdb+parquet",
-                                persist_directory=chroma_path,
-                            )
-                        )
-
-                    chroma_collection = client.get_or_create_collection("jma_forecasts")
-                    logger.info(
-                        "Using ChromaDB collection 'jma_forecasts' at %s", chroma_path
-                    )
-                except Exception as init_err:
-                    logger.warning(
-                        "ChromaDB client init failed; skipping ingest: %s", init_err
-                    )
-                    chroma_collection = None
-
-            if chroma_collection is not None:
-                try:
-                    for rec in results:
-                        doc_text = _build_rag_document(rec)
-                        chroma_collection.add(
-                            documents=[doc_text],
-                            metadatas=[
-                                {
-                                    "prefecture": rec["prefecture"],
-                                    "scraped_at": rec["scraped_at"],
-                                }
-                            ],
-                            ids=[f"jma_{rec['prefecture']}_{rec['scraped_at']}"],
-                        )
-                        stored_chroma += 1
-                    logger.info("Ingested %d docs into ChromaDB", stored_chroma)
-                except Exception as e:
-                    logger.warning("ChromaDB ingest failed: %s", e)
-
         elapsed = round(time.time() - start, 2)
         return {
             "success": True,
             "prefectures_scraped": len(results),
             "json_file": str(fpath),
             "stored_db": stored_db,
-            "stored_chroma": stored_chroma,
             "elapsed_seconds": elapsed,
             "timestamp": datetime.now().isoformat(),
         }
@@ -517,33 +458,6 @@ def _safe_float(val) -> Optional[float]:
         return None
 
 
-def _build_rag_document(rec: dict) -> str:
-    """Build a human-readable text representation of a JMA scrape record
-    suitable for embedding into ChromaDB as a RAG document.
-
-    The text describes weather-to-load patterns that the LLM can retrieve.
-    """
-    lines = [
-        f"Prefecture: {rec['prefecture']}",
-        f"Scraped at: {rec['scraped_at']}",
-        f"Published by: {rec.get('publishing_office', 'JMA')}",
-        "",
-        "Electricity load forecast inputs (weather features):",
-    ]
-    for f in rec.get("forecasts", []):
-        date_short = str(f["date"])[:10]
-        t_min = f"min {f['temp_min']}°C" if f["temp_min"] is not None else "min ?°C"
-        t_max = f"max {f['temp_max']}°C" if f["temp_max"] is not None else "max ?°C"
-        precip = (
-            f"{f['precipitation_prob']}% chance of rain"
-            if f["precipitation_prob"] is not None
-            else ""
-        )
-        weather = f["weather_interpretation"] or f["weather_description"]
-        lines.append(
-            f"  {date_short}: {weather} | {t_min}, {t_max} | {precip}".strip(" |")
-        )
-    return "\n".join(lines)
 # Singleton for import by routes
 # ---------------------------------------------------------------------------
 _jma_scraper_instance: Optional[JMAScraperService] = None

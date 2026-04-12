@@ -34,23 +34,11 @@ def _detect_async_mode() -> str:
             return 'gevent'
         except ImportError:
             pass
-        try:
-            from gunicorn.workers.geventlet import EventletWorker  # type: ignore
-            return 'eventlet'
-        except ImportError:
-            pass
     # Check if gevent is monkey-patched (fastest check)
     try:
         from gevent import monkey as _gm
         if _gm.is_module_patched('socket'):
             return 'gevent'
-    except ImportError:
-        pass
-    # Check if eventlet is monkey-patched
-    try:
-        import eventlet.patcher as _ep
-        if _ep.is_monkey_patched('socket'):
-            return 'eventlet'
     except ImportError:
         pass
     return 'threading'
@@ -175,6 +163,12 @@ class LangGraphWebSocketService:
                     
         @self.socketio.on('disconnect')
         def handle_disconnect():
+            # Clean up connected_clients to prevent memory leak
+            sid = request.sid if hasattr(request, 'sid') else None
+            for cid, info in list(self.connected_clients.items()):
+                if info.get('session_id') == sid or sid is None:
+                    del self.connected_clients[cid]
+                    break
             self.logger.info("Client disconnected")
             
         @self.socketio.on('join_workflow')
@@ -374,44 +368,23 @@ class LangGraphWebSocketService:
                 workflow.to_dict(),
                 room=f"workflow_{workflow.workflow_id}"
             )
-    
+
     def broadcast_prediction_result(self, workflow_id: str, result: Dict[str, Any]):
+        """Broadcast a completed prediction result via WebSocket."""
         if self.socketio:
             self.socketio.emit('prediction_result', {
                 'workflow_id': workflow_id,
                 'result': result,
-                'timestamp': datetime.now().isoformat()
             })
-    
+
     def broadcast_error(self, workflow_id: str, error: str):
+        """Broadcast a workflow error via WebSocket."""
         if self.socketio:
             self.socketio.emit('workflow_error', {
                 'workflow_id': workflow_id,
                 'error': error,
-                'timestamp': datetime.now().isoformat()
             })
     
-    def get_workflow_status(self, workflow_id: str) -> Optional[WorkflowStatus]:
-        return self.active_workflows.get(workflow_id)
-    
-    def get_agent_status(self, agent_id: str) -> Optional[AgentStatus]:
-        return self.active_agents.get(agent_id)
-    
-    def get_active_workflows(self) -> List[WorkflowStatus]:
-        return list(self.active_workflows.values())
-    
-    def cleanup_completed_workflows(self, max_age_hours: int = 24):
-        current_time = datetime.now()
-        for workflow_id, workflow in list(self.active_workflows.items()):
-            if workflow.status in ['completed', 'error', 'stopped']:
-                if workflow.end_time:
-                    age_hours = (current_time - workflow.end_time).total_seconds() / 3600
-                    if age_hours > max_age_hours:
-                        for agent in workflow.agents or []:
-                            if agent.agent_id in self.active_agents:
-                                del self.active_agents[agent.agent_id]
-                        del self.active_workflows[workflow_id]
-                        self.logger.info("Cleaned up old workflow: %s", workflow_id)
 
 
 websocket_service = LangGraphWebSocketService()

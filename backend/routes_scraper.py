@@ -63,7 +63,6 @@ def register_scraper_routes(api):
 
             result = scraper.scrape_and_store(
                 db_session=db.session,
-                chroma_collection=None,
                 prefecture_names=prefecture_filter,
             )
 

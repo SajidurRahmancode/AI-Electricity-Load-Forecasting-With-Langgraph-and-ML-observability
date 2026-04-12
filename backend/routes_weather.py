@@ -1,31 +1,42 @@
-"""Core and advanced weather route registrations extracted from routes.py."""
+"""Core and advanced weather route registrations."""
 
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from typing import Any, Callable
 
-from flask import jsonify, request
+from flask import jsonify, request, session
+
+from backend.auth_guard import require_auth, get_session_user_id
+from backend.extensions import csrf
+
+logger = logging.getLogger(__name__)
+
+
+def _get_production_guards():
+    """Return (guards_active, rate_limiter, security_guard, WeatherPredictionRequest, ValidationError, pydantic_available)."""
+    try:
+        from backend.rate_limiter import rate_limiter
+        from backend.prompt_security import security_guard
+        try:
+            from backend.validators import WeatherPredictionRequest, ValidationError, PYDANTIC_AVAILABLE
+        except Exception:
+            WeatherPredictionRequest = None
+            ValidationError = Exception
+            PYDANTIC_AVAILABLE = False
+        return True, rate_limiter, security_guard, WeatherPredictionRequest, ValidationError, PYDANTIC_AVAILABLE
+    except Exception:
+        return False, None, None, None, Exception, False
 
 
 def register_weather_routes(
     api,
     *,
-    csrf,
-    require_auth,
-    logger,
-    session,
     get_weather_service: Callable[[], Any],
     get_websocket_service: Callable[[], Any],
     persist_forecast_ledger_entry: Callable[..., dict[str, Any] | None],
-    get_session_user_id: Callable[[], Any],
-    get_production_guards: Callable[[], bool],
-    get_rate_limiter: Callable[[], Any],
-    get_weather_prediction_request: Callable[[], Any],
-    get_validation_error: Callable[[], Any],
-    get_pydantic_available: Callable[[], bool],
-    get_security_guard: Callable[[], Any],
 ):
     """Register advanced weather prediction and alias routes."""
 
@@ -73,33 +84,6 @@ def register_weather_routes(
                 'status': 'error',
                 'message': f'API test failed: {str(e)}',
                 'endpoint': 'test',
-            }), 500
-
-    @api.route('/weather/test', methods=['GET'])
-    def test_weather_service():
-        """Test weather service functionality."""
-        if 'user_id' not in session:
-            return jsonify({'error': 'Authentication required'}), 401
-
-        ws = get_weather_service()
-        if ws is None:
-            return jsonify({'error': 'Weather service not available', 'status': 'failed'})
-
-        try:
-            summary = ws.get_data_summary()
-            recent_data = ws.get_recent_weather_data(3)
-
-            return jsonify({
-                'status': 'success',
-                'message': 'Weather service is working',
-                'data_available': summary is not None,
-                'recent_data_available': recent_data is not None,
-                'records_count': len(ws.data) if ws.data is not None else 0,
-            })
-        except Exception as e:
-            return jsonify({
-                'status': 'error',
-                'message': f'Weather service test failed: {str(e)}',
             }), 500
 
     @api.route('/weather/predict', methods=['GET', 'POST'])
@@ -207,129 +191,6 @@ def register_weather_routes(
         except Exception as e:
             return jsonify({'error': 'Failed to get recent data', 'message': str(e)}), 500
 
-    @api.route('/weather/predict-rag', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def predict_weather_rag():
-        """Enhanced weather prediction using RAG + historical patterns."""
-        try:
-            logger.info('🧠 RAG-enhanced weather prediction request received')
-
-            ws = get_weather_service()
-            if not ws:
-                return jsonify({'error': 'Weather service not available'}), 500
-
-            data = request.get_json() if request.is_json else {}
-            location = data.get('location', 'Tokyo')
-            timeframe = int(data.get('timeframe', 7))
-
-            if timeframe < 1 or timeframe > 14:
-                return jsonify({'error': 'Timeframe must be between 1 and 14 days'}), 400
-
-            logger.info('🔍 Starting RAG prediction: %s, %s days', location, timeframe)
-
-            prediction = ws.predict_weather_with_rag(location, timeframe)
-
-            return jsonify({
-                'prediction': prediction,
-                'location': location,
-                'timeframe': timeframe,
-                'method': 'RAG-Enhanced',
-                'timestamp': datetime.now().isoformat(),
-                'success': True,
-            }), 200
-
-        except Exception as e:
-            logger.error('❌ RAG prediction error: %s', str(e))
-            return jsonify({'error': f'RAG prediction failed: {str(e)}'}), 500
-
-    @api.route('/weather/rag-search', methods=['POST'])
-    @csrf.exempt
-    def rag_search_patterns():
-        """Search historical weather patterns using RAG."""
-        try:
-            logger.info('🔍 RAG weather pattern search request received')
-
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
-            ws = get_weather_service()
-            if not ws or not ws.rag_service:
-                return jsonify({'error': 'RAG service not available'}), 500
-
-            data = request.get_json() if request.is_json else {}
-            query = data.get('query', '')
-            limit = int(data.get('limit', 5))
-
-            if not query:
-                return jsonify({'error': 'Query parameter required'}), 400
-
-            if limit > 20:
-                limit = 20
-
-            logger.info("🔍 RAG searching patterns: '%s', limit: %s", query, limit)
-
-            results = ws.rag_service.retrieve_similar_weather(query, k=limit)
-
-            formatted_results = []
-            for result in results:
-                formatted_results.append({
-                    'content': result.get('content', ''),
-                    'metadata': result.get('metadata', {}),
-                    'doc_type': result.get('doc_type', 'unknown'),
-                    'relevance_score': result.get('relevance_score', 0.0),
-                })
-
-            return jsonify({
-                'success': True,
-                'query': query,
-                'results': formatted_results,
-                'count': len(formatted_results),
-                'timestamp': datetime.now().isoformat(),
-            }), 200
-
-        except Exception as e:
-            logger.error('❌ RAG search error: %s', str(e))
-            return jsonify({'error': f'RAG search failed: {str(e)}'}), 500
-
-    @api.route('/weather/rag-stats', methods=['GET'])
-    def get_rag_stats():
-        """Get RAG service statistics and status."""
-        try:
-            logger.info('📊 RAG statistics request received')
-
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
-            ws = get_weather_service()
-            if not ws:
-                return jsonify({'error': 'Weather service not available'}), 500
-
-            if ws.rag_service:
-                rag_stats = ws.rag_service.get_stats()
-                rag_available = ws.rag_service.is_available()
-
-                return jsonify({
-                    'success': True,
-                    'rag_available': rag_available,
-                    'stats': rag_stats,
-                    'service_status': 'active' if rag_available else 'inactive',
-                    'timestamp': datetime.now().isoformat(),
-                }), 200
-
-            return jsonify({
-                'success': False,
-                'rag_available': False,
-                'stats': {},
-                'service_status': 'not_initialized',
-                'error': 'RAG service not initialized',
-                'timestamp': datetime.now().isoformat(),
-            }), 200
-
-        except Exception as e:
-            logger.error('❌ RAG stats error: %s', str(e))
-            return jsonify({'error': f'RAG stats failed: {str(e)}'}), 500
-
     @api.route('/weather/predict-local', methods=['POST'])
     @csrf.exempt
     @require_auth
@@ -369,42 +230,6 @@ def register_weather_routes(
             logger.error('❌ Local LLM prediction endpoint error: %s', str(e))
             return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
 
-    @api.route('/weather/predict-rag-local', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def predict_weather_rag_local():
-        """RAG + Local LLM weather prediction endpoint."""
-        try:
-            logger.info('🧠 RAG + Local LLM weather prediction request received')
-
-            data = request.get_json()
-            if not data:
-                return jsonify({'error': 'No data provided'}), 400
-
-            location = data.get('location', 'Tokyo')
-            timeframe = int(data.get('timeframe', 7))
-
-            if timeframe < 1 or timeframe > 10:
-                return jsonify({'error': 'Timeframe must be between 1 and 10 days'}), 400
-
-            logger.info('🧠 Predicting weather for %s, %s days using RAG + Local LLM', location, timeframe)
-
-            ws = get_weather_service()
-            if not ws:
-                return jsonify({'error': 'Weather service not available'}), 500
-            result = ws.predict_weather_with_rag_local_llm(location, timeframe)
-
-            if result and result.get('success'):
-                logger.info('✅ RAG + Local LLM weather prediction successful')
-                return jsonify(result), 200
-
-            logger.error('❌ RAG + Local LLM prediction failed')
-            return jsonify(result), 500
-
-        except Exception as e:
-            logger.error('❌ RAG + Local LLM prediction endpoint error: %s', str(e))
-            return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
-
     @api.route('/weather/predict-hybrid', methods=['POST'])
     @csrf.exempt
     @require_auth
@@ -418,7 +243,7 @@ def register_weather_routes(
                 return jsonify({'error': 'No data provided'}), 400
 
             location = data.get('location', 'Tokyo')
-            timeframe = int(data.get('timeframe', 3))
+            timeframe = int(data.get('timeframe') or data.get('prediction_days') or data.get('days', 3))
             prefer_local = data.get('prefer_local', True)
 
             if timeframe < 1 or timeframe > 10:
@@ -433,6 +258,15 @@ def register_weather_routes(
 
             if result and result.get('success'):
                 logger.info('✅ Hybrid weather prediction successful')
+                # Supplement missing forecast_days so the UI always renders day cards
+                if 'forecast_days' not in result or not result['forecast_days']:
+                    try:
+                        stat_result = ws.generate_statistical_prediction(location, timeframe)
+                        if stat_result and stat_result.get('forecast_days'):
+                            result['forecast_days'] = stat_result['forecast_days']
+                            result['forecast_analysis'] = result.get('forecast_analysis') or stat_result.get('forecast_analysis', '')
+                    except Exception:
+                        pass
                 return jsonify(result), 200
 
             logger.error('❌ Hybrid prediction failed')
@@ -469,291 +303,6 @@ def register_weather_routes(
                 'success': False,
             }), 500
 
-    @api.route('/weather/predict-multiquery-rag', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def predict_weather_multiquery_rag():
-        """Weather prediction using enhanced Multi-Query RAG with AI-powered query generation."""
-        try:
-            logger.info('🔍 Multi-Query RAG weather prediction request received')
-
-            ws = get_weather_service()
-            if ws is None:
-                logger.error('❌ Weather service not initialized')
-                return jsonify({'error': 'Weather service not available', 'success': False}), 500
-
-            data = request.get_json(silent=True) or {}
-            if not data:
-                return jsonify({'error': 'No data provided'}), 400
-
-            location = data.get('location', 'Tokyo')
-            try:
-                days = int(data.get('days', data.get('timeframe', 3)))
-            except (TypeError, ValueError):
-                return jsonify({'error': 'Days/timeframe must be an integer'}), 400
-            season = data.get('season', None)
-            try:
-                k = int(data.get('k', 10))
-            except (TypeError, ValueError):
-                k = 10
-
-            if days < 1 or days > 14:
-                return jsonify({'error': 'Days must be between 1 and 14'}), 400
-
-            if k < 5 or k > 20:
-                k = 10
-
-            if not ws.rag_service or not ws.rag_service.is_available():
-                logger.warning('⚠️ RAG service not available - falling back to hybrid prediction')
-                fallback_result = ws.predict_weather_hybrid(
-                    location=location,
-                    prediction_days=days,
-                    prefer_local=True,
-                )
-                if fallback_result and fallback_result.get('success'):
-                    fallback_result['method'] = 'multi-query-rag-fallback-hybrid'
-                    fallback_result['fallback_reason'] = 'rag_service_unavailable'
-                    ledger_entry = persist_forecast_ledger_entry(
-                        result=fallback_result,
-                        request_data=data,
-                        default_location=location,
-                        default_method='multiquery_rag_fallback',
-                    )
-                    if ledger_entry:
-                        fallback_result.update(ledger_entry)
-                    return jsonify(fallback_result), 200
-
-                return jsonify({'error': 'RAG service not available', 'success': False}), 503
-
-            logger.info('🔍 Multi-Query RAG for %s, %s days, season=%s, k=%s', location, days, season, k)
-
-            lm_studio = ws.lm_studio_service if ws.lm_studio_service and ws.lm_studio_service.available else None
-
-            if lm_studio:
-                logger.info('✅ Using LM Studio (%s) for AI query generation', lm_studio.model_name)
-            else:
-                logger.info('⚠️ LM Studio not available - using template-based query generation')
-
-            rag_result = ws.rag_service.multi_query_retrieval(
-                location=location,
-                days=days,
-                season=season,
-                k=k,
-                lm_studio_service=lm_studio,
-            )
-
-            if not rag_result['documents']:
-                logger.warning('⚠️ No documents retrieved from multi-query RAG')
-                return jsonify({
-                    'error': 'No relevant historical data found',
-                    'query_variations': rag_result['query_variations'],
-                    'success': False,
-                }), 404
-
-            prediction_text = ''
-            method_used = 'template-based'
-
-            if lm_studio:
-                try:
-                    context = '\n\n'.join(
-                        [f"Document {i + 1}:\n{doc['content']}" for i, doc in enumerate(rag_result['documents'][:5])]
-                    )
-
-                    prompt = f"""Based on historical weather data for {location}, predict the weather for the next {days} days.
-
-Historical Context from Multiple Retrieval Queries:
-{context}
-
-Season: {season or 'current season'}
-
-Provide a detailed {days}-day forecast including:
-1. Overall weather pattern and trends
-2. Temperature range (high/low)
-3. Precipitation probability
-4. Humidity levels
-5. Wind conditions
-6. Any notable weather patterns or warnings
-
-Format your response as a clear, day-by-day forecast."""
-
-                    logger.info('🤖 Generating prediction with %s', lm_studio.model_name)
-                    prediction_response = lm_studio.generate_chat(
-                        messages=[
-                            {
-                                'role': 'system',
-                                'content': 'You are an expert meteorologist providing accurate, detailed weather forecasts based on historical patterns.',
-                            },
-                            {'role': 'user', 'content': prompt},
-                        ],
-                        max_tokens=1500,
-                        temperature=0.3,
-                    )
-
-                    if prediction_response:
-                        prediction_text = prediction_response
-                        method_used = f'ai-powered ({lm_studio.model_name})'
-                        logger.info('✅ AI prediction generated: %s characters', len(prediction_text))
-                    else:
-                        logger.warning('⚠️ AI prediction returned empty')
-                        prediction_text = 'AI prediction unavailable - see retrieved context below'
-                        method_used = 'context-only'
-
-                except Exception as e:
-                    logger.error('❌ AI prediction generation failed: %s', e)
-                    prediction_text = f'AI prediction error: {str(e)}'
-                    method_used = 'error-fallback'
-            else:
-                prediction_text = (
-                    f'Retrieved {len(rag_result["documents"])} relevant historical weather patterns for '
-                    f'{location}. See context below for details.'
-                )
-                method_used = 'context-only'
-
-            response = {
-                'success': True,
-                'location': location,
-                'days': days,
-                'season': season,
-                'prediction': prediction_text,
-                'rag_stats': {
-                    'query_variations': rag_result['query_variations'],
-                    'total_retrieved': rag_result['total_retrieved'],
-                    'final_count': rag_result['final_count'],
-                    'deduplication_removed': rag_result.get('deduplication', 0),
-                    'ai_query_generation': lm_studio is not None,
-                    'model_used': lm_studio.model_name if lm_studio else None,
-                },
-                'context_samples': [
-                    {
-                        'content': doc['content'][:200] + '...' if len(doc['content']) > 200 else doc['content'],
-                        'doc_type': doc.get('doc_type', 'unknown'),
-                        'source_query': doc.get('source_query', 'N/A')[:60] + '...' if doc.get('source_query', '') else 'N/A',
-                    }
-                    for doc in rag_result['documents'][:3]
-                ],
-                'method': f'multi-query-rag-{method_used}',
-                'timestamp': datetime.now().isoformat(),
-            }
-
-            ledger_entry = persist_forecast_ledger_entry(
-                result=response,
-                request_data=data,
-                default_location=location,
-                default_method=response.get('method') or 'multiquery_rag_forecast',
-            )
-            if ledger_entry:
-                response.update(ledger_entry)
-
-            logger.info('✅ Multi-Query RAG prediction successful: %s', method_used)
-            return jsonify(response), 200
-
-        except Exception as e:
-            logger.error('❌ Multi-Query RAG prediction error: %s', str(e))
-            import traceback
-
-            traceback.print_exc()
-            return jsonify({'error': f'Multi-Query RAG prediction failed: {str(e)}', 'success': False}), 500
-
-    @api.route('/weather/predict-langchain-rag', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def predict_weather_langchain_rag():
-        """Ultimate weather prediction using LangChain + RAG orchestration."""
-        try:
-            logger.info('🧠 LangChain + RAG weather prediction request received')
-
-            ws = get_weather_service()
-            if ws is None:
-                logger.error('❌ Weather service not initialized')
-                return jsonify({
-                    'error': 'Weather service not available. Please check server configuration.',
-                    'suggestion': 'The service requires proper API keys. Try using local-only methods.',
-                    'alternatives': [
-                        'Local LLM Only (if LM Studio is running)',
-                        'Statistical Analysis (always available)',
-                    ],
-                    'success': False,
-                }), 503
-
-            data = request.get_json()
-            if not data:
-                return jsonify({'error': 'No data provided'}), 400
-
-            location = data.get('location', 'Tokyo')
-            timeframe = int(data.get('timeframe', 3))
-
-            if timeframe < 1 or timeframe > 10:
-                return jsonify({'error': 'Timeframe must be between 1 and 10 days'}), 400
-
-            logger.info('🧠 LangChain + RAG prediction for %s, %s days', location, timeframe)
-
-            ws = get_weather_service()
-            if not ws or not hasattr(ws, 'predict_weather_langchain_rag'):
-                logger.error('❌ LangChain + RAG method not available on weather service')
-                return jsonify({
-                    'error': 'LangChain + RAG method not available',
-                    'suggestion': 'Service may not be fully initialized. Try another prediction method.',
-                    'alternatives': [
-                        '🏠 Local LLM Only',
-                        '🧠 RAG + Local LLM',
-                        '🔄 Hybrid Smart Fallback',
-                    ],
-                    'success': False,
-                }), 503
-
-            result = ws.predict_weather_langchain_rag(location, timeframe)
-
-            if result and result.get('success'):
-                logger.info('✅ LangChain + RAG weather prediction successful')
-                return jsonify(result), 200
-
-            logger.error('❌ LangChain + RAG prediction failed')
-            error_response = result or {'error': 'Prediction failed', 'success': False}
-
-            if result and (
-                result.get('timeout_occurred')
-                or (result.get('error') and 'timeout' in str(result.get('error')).lower())
-                or (result.get('note') and 'taking longer than expected' in str(result.get('note')).lower())
-            ):
-                error_response['error_type'] = 'timeout'
-                if not error_response.get('error'):
-                    error_response['error'] = 'Prediction is taking longer than expected'
-
-            elif result and (
-                'not available' in str(result.get('error', '')).lower()
-                or 'service unavailable' in str(result.get('error', '')).lower()
-                or 'not properly initialized' in str(result.get('error', '')).lower()
-            ):
-                error_response['error_type'] = 'service_unavailable'
-                if not error_response.get('error'):
-                    error_response['error'] = 'AI service is not currently available'
-
-            return jsonify(error_response), 500
-
-        except Exception as e:
-            logger.error('❌ LangChain + RAG prediction endpoint error: %s', str(e))
-            return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
-
-    @api.route('/weather/langchain-rag-status', methods=['GET'])
-    def get_langchain_rag_status():
-        """Get LangChain + RAG service status and capabilities."""
-        try:
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
-            logger.info('📊 LangChain + RAG status request received')
-
-            ws = get_weather_service()
-            if not ws:
-                return jsonify({'error': 'Weather service not available'}), 500
-            status = ws.get_langchain_rag_status()
-
-            return jsonify({'success': True, 'langchain_rag_status': status, 'timestamp': datetime.now().isoformat()}), 200
-
-        except Exception as e:
-            logger.error('❌ LangChain + RAG status error: %s', str(e))
-            return jsonify({'error': f'LangChain + RAG status check failed: {str(e)}', 'success': False}), 500
-
     @api.route('/weather/service-overview', methods=['GET'])
     def get_service_overview():
         """Get comprehensive overview of all weather prediction services."""
@@ -774,15 +323,6 @@ Format your response as a clear, day-by-day forecast."""
                 'endpoints': ['/weather/predict'],
             }
 
-            rag_available = ws is not None and ws.rag_service is not None
-            overview['services']['rag'] = {
-                'name': 'RAG (Retrieval Augmented Generation)',
-                'available': rag_available,
-                'type': 'enhancement',
-                'quota_limited': True,
-                'endpoints': ['/weather/predict-rag', '/weather/rag-search'],
-            }
-
             lm_studio_available = (
                 ws is not None and hasattr(ws, 'lm_studio') and ws.lm_studio is not None and ws.lm_studio.available
             )
@@ -791,7 +331,7 @@ Format your response as a clear, day-by-day forecast."""
                 'available': lm_studio_available,
                 'type': 'local',
                 'quota_limited': False,
-                'endpoints': ['/weather/predict-local', '/weather/predict-rag-local'],
+                'endpoints': ['/weather/predict-local'],
             }
 
             overview['services']['hybrid'] = {
@@ -801,9 +341,7 @@ Format your response as a clear, day-by-day forecast."""
                 'quota_limited': False,
                 'endpoints': ['/weather/predict-hybrid'],
                 'fallback_chain': [
-                    'RAG + Local LLM',
                     'Local LLM',
-                    'RAG + Gemini',
                     'Standard Gemini',
                     'Statistical Analysis',
                 ],
@@ -851,7 +389,7 @@ Format your response as a clear, day-by-day forecast."""
                 return jsonify({'error': 'No JSON data provided', 'success': False}), 400
 
             location = data.get('location', 'Tokyo')
-            timeframe = data.get('timeframe', 3)
+            timeframe = int(data.get('timeframe') or data.get('prediction_days') or data.get('days', 3))
 
             if not isinstance(timeframe, int) or timeframe < 1 or timeframe > 14:
                 return jsonify({'error': 'Invalid timeframe. Must be between 1 and 14 days', 'success': False}), 400
@@ -865,9 +403,8 @@ Format your response as a clear, day-by-day forecast."""
                     'error': 'LangGraph multi-agent method not available',
                     'success': False,
                     'alternatives': [
-                        '🧠 LangChain + RAG: /weather/predict-langchain-rag',
                         '🏠 Local LLM: /weather/predict-local',
-                        '📚 RAG + Local LLM: /weather/predict-rag-local',
+                        '🔄 Hybrid: /weather/predict-hybrid',
                     ],
                 }), 503
 
@@ -909,6 +446,18 @@ Format your response as a clear, day-by-day forecast."""
                         result['forecast_days'] = parsed_forecast['predictions']
                         result['forecast_analysis'] = parsed_forecast.get('analysis', '')
                         logger.info('✅ Forecast parsed server-side: %s days', len(result['forecast_days']))
+
+                # Supplement missing forecast_days from statistical data so
+                # the frontend always renders structured day cards
+                if 'forecast_days' not in result or not result['forecast_days']:
+                    try:
+                        stat_result = ws.generate_statistical_prediction(location, timeframe)
+                        if stat_result and stat_result.get('forecast_days'):
+                            result['forecast_days'] = stat_result['forecast_days']
+                            result['forecast_analysis'] = result.get('forecast_analysis') or stat_result.get('forecast_analysis', '')
+                            logger.info('✅ Supplemented forecast_days from statistical engine: %s days', len(result['forecast_days']))
+                    except Exception:
+                        pass
 
                 ledger_entry = persist_forecast_ledger_entry(
                     result=result,
@@ -961,7 +510,7 @@ Format your response as a clear, day-by-day forecast."""
                 return jsonify({'error': 'No JSON data provided', 'success': False}), 400
 
             location = data.get('location', 'Tokyo')
-            timeframe = data.get('timeframe', 3)
+            timeframe = int(data.get('timeframe') or data.get('prediction_days') or data.get('days', 3))
 
             if not isinstance(timeframe, int) or timeframe < 1 or timeframe > 14:
                 return jsonify({'error': 'Timeframe must be an integer between 1 and 14 days', 'success': False}), 400
@@ -980,7 +529,7 @@ Format your response as a clear, day-by-day forecast."""
                     'error': 'LangGraph multi-agent system not available in weather service',
                     'success': False,
                     'error_type': 'feature_unavailable',
-                    'available_methods': ['basic', 'rag', 'local_llm'],
+                    'available_methods': ['basic', 'local_llm', 'hybrid'],
                 }), 501
 
             websocket_service = get_websocket_service()
@@ -1075,8 +624,7 @@ Format your response as a clear, day-by-day forecast."""
         """Confidence-weighted ensemble prediction with production guards."""
         try:
             user_id = str(get_session_user_id())
-            production_guards = bool(get_production_guards())
-            rate_limiter = get_rate_limiter()
+            production_guards, rate_limiter, security_guard, WeatherPredictionRequest, ValidationError, pydantic_available = _get_production_guards()
 
             if production_guards:
                 allowed, rl_info = rate_limiter.check(user_id, 'authenticated')
@@ -1085,18 +633,14 @@ Format your response as a clear, day-by-day forecast."""
 
             data = request.get_json() or {}
 
-            weather_prediction_request = get_weather_prediction_request()
-            validation_error = get_validation_error()
-            pydantic_available = bool(get_pydantic_available())
-
-            if production_guards and pydantic_available and weather_prediction_request:
+            if production_guards and pydantic_available and WeatherPredictionRequest:
                 try:
-                    req = weather_prediction_request(**data)
+                    req = WeatherPredictionRequest(**data)
                     location = req.location
                     days = req.days
                     season = req.season or 'auto'
                     enable_multiquery = req.enable_multiquery
-                except validation_error as ve:
+                except ValidationError as ve:
                     if production_guards:
                         rate_limiter.release(user_id)
                     return jsonify({'error': 'Validation failed', 'details': str(ve)}), 400
@@ -1107,7 +651,6 @@ Format your response as a clear, day-by-day forecast."""
                 enable_multiquery = bool(data.get('enable_multiquery', True))
 
             if production_guards:
-                security_guard = get_security_guard()
                 sec = security_guard.validate_location(location)
                 if not sec.is_safe:
                     rate_limiter.release(user_id)
@@ -1181,26 +724,23 @@ Format your response as a clear, day-by-day forecast."""
             }), 500
 
         except (TypeError, ValueError) as e:
-            production_guards = bool(get_production_guards())
-            rate_limiter = get_rate_limiter()
-            if production_guards:
-                rate_limiter.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
+            pg, rl, *_ = _get_production_guards()
+            if pg:
+                rl.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
             return jsonify({'error': f'Invalid parameters: {str(e)}', 'success': False}), 400
 
         except Exception as e:
-            logger.error('❌ Ensemble endpoint error: %s', str(e))
-            production_guards = bool(get_production_guards())
-            rate_limiter = get_rate_limiter()
-            if production_guards:
-                rate_limiter.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
+            logger.error('Ensemble endpoint error: %s', str(e))
+            pg, rl, *_ = _get_production_guards()
+            if pg:
+                rl.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
             return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
 
         finally:
-            production_guards = bool(get_production_guards())
-            rate_limiter = get_rate_limiter()
-            if production_guards:
+            pg, rl, *_ = _get_production_guards()
+            if pg:
                 try:
-                    rate_limiter.release(str(session.get('user_id', '__none__')))
+                    rl.release(str(session.get('user_id', '__none__')))
                 except Exception:
                     pass
 
@@ -1218,13 +758,6 @@ Format your response as a clear, day-by-day forecast."""
         """Alias for the LangGraph multi-agent endpoint under /api/forecast."""
         return predict_weather_langgraph()
 
-    @api.route('/forecast/predict-multiquery-rag', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def forecast_predict_multiquery_rag():
-        """Alias for the multi-query RAG endpoint under /api/forecast."""
-        return predict_weather_multiquery_rag()
-
     @api.route('/weather/ensemble-status', methods=['GET'])
     @require_auth
     def get_ensemble_status():
@@ -1240,20 +773,12 @@ Format your response as a clear, day-by-day forecast."""
 
     return {
         'test_weather_api': test_weather_api,
-        'test_weather_service': test_weather_service,
         'predict_weather': predict_weather,
         'get_weather_data_summary': get_weather_data_summary,
         'get_recent_weather_data': get_recent_weather_data,
-        'predict_weather_rag': predict_weather_rag,
-        'rag_search_patterns': rag_search_patterns,
-        'get_rag_stats': get_rag_stats,
         'predict_weather_local': predict_weather_local,
-        'predict_weather_rag_local': predict_weather_rag_local,
         'predict_weather_hybrid': predict_weather_hybrid,
         'get_lm_studio_status': get_lm_studio_status,
-        'predict_weather_multiquery_rag': predict_weather_multiquery_rag,
-        'predict_weather_langchain_rag': predict_weather_langchain_rag,
-        'get_langchain_rag_status': get_langchain_rag_status,
         'get_service_overview': get_service_overview,
         'predict_weather_langgraph': predict_weather_langgraph,
         'predict_weather_langgraph_websocket': predict_weather_langgraph_websocket,
@@ -1261,6 +786,5 @@ Format your response as a clear, day-by-day forecast."""
         'predict_weather_ensemble': predict_weather_ensemble,
         'forecast_predict_ensemble': forecast_predict_ensemble,
         'forecast_predict_langgraph': forecast_predict_langgraph,
-        'forecast_predict_multiquery_rag': forecast_predict_multiquery_rag,
         'get_ensemble_status': get_ensemble_status,
     }

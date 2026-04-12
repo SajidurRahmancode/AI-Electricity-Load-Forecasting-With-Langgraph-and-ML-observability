@@ -49,7 +49,7 @@ class WeatherAnalysisState(TypedDict):
     prediction_days: int
     current_conditions: Dict[str, Any]
     historical_patterns: List[Dict[str, Any]]
-    rag_confidence: float
+    pattern_confidence: float
     analysis_results: Dict[str, Any]
     agent_reports: Dict[str, str]
     final_prediction: str
@@ -58,11 +58,6 @@ class WeatherAnalysisState(TypedDict):
     error_message: Optional[str]
     retry_count: int
     quality_score: float
-
-# Electricity-load-focused alias for the analysis state. This keeps the
-# underlying schema identical while allowing forecast-oriented naming in
-# higher-level services and documentation.
-LoadForecastState = WeatherAnalysisState
 
 class ServiceSelectionState(TypedDict):
     """State for intelligent service selection workflow"""
@@ -104,18 +99,14 @@ class LangGraphWeatherService:
     - Quality Control Agent: Validates final predictions
     """
     
-    def __init__(self, weather_service=None, rag_service=None, langchain_service=None, lm_studio_service=None, websocket_service=None):
+    def __init__(self, weather_service=None, lm_studio_service=None, websocket_service=None):
         """Initialize LangGraph weather service with existing components"""
         self.weather_service = weather_service
-        self.rag_service = rag_service
-        self.langchain_service = langchain_service
         self.lm_studio_service = lm_studio_service
         self.websocket_service = websocket_service
         
         self.available = _check_langgraph_imports()
         self.prediction_graph = None
-        self.service_selection_graph = None
-        self.quality_validation_graph = None
         self.current_workflow_id = None
         
         # Agent configurations
@@ -208,8 +199,6 @@ class LangGraphWeatherService:
     def _initialize_graphs(self):
         """Create and assign the multi-agent workflows used at runtime."""
         self.prediction_graph = self._create_prediction_workflow()
-        self.service_selection_graph = self._create_service_selection_workflow()
-        self.quality_validation_graph = self._create_quality_validation_workflow()
 
     def _create_prediction_workflow(self):
         """Create the main multi-agent weather prediction workflow"""
@@ -273,95 +262,24 @@ class LangGraphWeatherService:
             
             try:
                 patterns = []
-                rag_confidence = 0.0
+                pattern_confidence = 0.0
                 ai_analysis = ""
                 
-                if self.rag_service and state['current_conditions']:
-                    # Broadcast progress
-                    self._broadcast_agent_status('pattern_analysis', 'running', 0.3, 
-                                               "Querying historical patterns...")
-                    
-                    # Build query for similar conditions
-                    conditions = state['current_conditions']
-                    query = f"weather temperature {conditions.get('temperature', 20)} humidity {conditions.get('humidity', 60)}"
-                    
-                    try:
-                        self._broadcast_agent_status('pattern_analysis', 'running', 0.5, 
-                                                   "Retrieving similar weather patterns...")
-                        similar_patterns = self.rag_service.retrieve_similar_weather(query, k=5)
-                        patterns = [{'content': p.page_content, 'metadata': getattr(p, 'metadata', {})} for p in similar_patterns]
-                        
-                        # WEEK 3 ENHANCEMENT: Use Qwen3 CoT to analyze patterns
-                        if patterns and self.lm_studio_service and self.lm_studio_service.available:
-                            self._broadcast_agent_status('pattern_analysis', 'running', 0.7, 
-                                                       "Analyzing patterns with Qwen3 CoT reasoning...")
-
-                            current_month = datetime.now().month
-                            if current_month in [12, 1, 2]:
-                                season = "Winter"
-                            elif current_month in [3, 4, 5]:
-                                season = "Spring"
-                            elif current_month in [6, 7, 8]:
-                                season = "Summer"
-                            else:
-                                season = "Autumn"
-                            
-                            # Build CoT prompt for pattern analysis
-                            pattern_texts = "\n".join([f"Pattern {i+1}: {p['content'][:200]}..." 
-                                                      for i, p in enumerate(patterns[:3])])
-                            
-                            cot_prompt = f"""Weather patterns for {state['location']} ({season}), {len(patterns)} historical matches.
-Current: {conditions.get('temperature','N/A')}°C, {conditions.get('humidity','N/A')}% RH, {conditions.get('wind_speed','N/A')} m/s.
-Top pattern: {pattern_texts.split(chr(10))[0][:150] if pattern_texts else 'none'}
-
-In 2 sentences: key trend and confidence score (0.0-1.0)."""
-
-                            try:
-                                messages = [{"role": "user", "content": cot_prompt}]
-                                ai_analysis = self.lm_studio_service.generate_chat(messages, max_tokens=300, temperature=0.3)
-                                
-                                # Extract confidence from AI analysis or use pattern-based scoring
-                                if "confidence" in ai_analysis.lower():
-                                    # Try to extract numeric confidence
-                                    import re
-                                    conf_match = re.search(r'confidence[:\s]+([0-9.]+)', ai_analysis.lower())
-                                    if conf_match:
-                                        rag_confidence = min(0.95, float(conf_match.group(1)))
-                                    else:
-                                        rag_confidence = min(0.85, len(patterns) * 0.15 + 0.2)
-                                else:
-                                    rag_confidence = min(0.85, len(patterns) * 0.15 + 0.2)
-                                    
-                                logger.info(f"✅ Pattern analysis with CoT completed: {len(ai_analysis)} chars")
-                                
-                            except Exception as cot_error:
-                                logger.warning(f"⚠️ Qwen3 CoT analysis failed, using fallback: {cot_error}")
-                                ai_analysis = f"Pattern analysis: {len(patterns)} similar patterns found"
-                                rag_confidence = min(0.75, len(patterns) * 0.15)
-                        else:
-                            # Fallback: simple pattern-based confidence
-                            rag_confidence = min(0.75, len(patterns) * 0.15)
-                            ai_analysis = f"Retrieved {len(patterns)} historical patterns for comparison"
-                            
-                    except Exception as rag_error:
-                        logger.warning(f"⚠️ RAG retrieval failed: {rag_error}")
-                        patterns = []
-                        rag_confidence = 0.1
-                        ai_analysis = "Pattern retrieval failed - using limited historical data"
+                ai_analysis = "Pattern analysis disabled - proceeding without historical retrieval"
                 
                 state['historical_patterns'] = patterns
-                state['rag_confidence'] = rag_confidence
+                state['pattern_confidence'] = pattern_confidence
                 state['analysis_results']['pattern_analysis'] = {
                     'patterns_found': len(patterns),
-                    'confidence': rag_confidence,
+                    'confidence': pattern_confidence,
                     'ai_reasoning': ai_analysis[:300] if ai_analysis else "No AI analysis available"
                 }
-                state['agent_reports']['pattern_analyzer'] = f"✅ Found {len(patterns)} patterns (confidence: {rag_confidence:.2f}, AI-enhanced)"
+                state['agent_reports']['pattern_analyzer'] = f"✅ Found {len(patterns)} patterns (confidence: {pattern_confidence:.2f}, AI-enhanced)"
                 
                 # Broadcast completion
                 self._broadcast_agent_status('pattern_analysis', 'completed', 1.0, 
-                                           f"AI pattern analysis completed - {len(patterns)} patterns, confidence: {rag_confidence:.2f}",
-                                           data={'patterns_count': len(patterns), 'confidence': rag_confidence, 'ai_enhanced': bool(ai_analysis)})
+                                           f"AI pattern analysis completed - {len(patterns)} patterns, confidence: {pattern_confidence:.2f}",
+                                           data={'patterns_count': len(patterns), 'confidence': pattern_confidence, 'ai_enhanced': bool(ai_analysis)})
                 
                 return state
                 
@@ -414,7 +332,7 @@ In 2 sentences: key trend and confidence score (0.0-1.0)."""
                     patterns_found = pattern_info.get('patterns_found', 0)
                     
                     cot_prompt = f"""Meteorologist analysis: {state['location']}, {season}, {state['prediction_days']}-day window.
-Now: {temp}°C, {humidity}% RH, {wind_speed} m/s. Historical matches: {patterns_found} (confidence {state.get('rag_confidence',0.0):.2f}).
+Now: {temp}°C, {humidity}% RH, {wind_speed} m/s. Historical matches: {patterns_found} (confidence {state.get('pattern_confidence',0.0):.2f}).
 
 In 2-3 sentences: expected conditions, temperature range, main hazard. End with confidence (0.0-1.0)."""
 
@@ -515,7 +433,7 @@ In 2-3 sentences: expected conditions, temperature range, main hazard. End with 
                 # Calculate base confidence from multiple factors
                 confidence_factors = {
                     'data_quality': 0.0,
-                    'pattern_match': state.get('rag_confidence', 0.0),
+                    'pattern_match': state.get('pattern_confidence', 0.0),
                     'meteorological_expertise': state.get('analysis_results', {}).get('meteorological', {}).get('expert_confidence', 0.0),
                     'service_availability': 0.0
                 }
@@ -530,9 +448,7 @@ In 2-3 sentences: expected conditions, temperature range, main hazard. End with 
                     confidence_factors['data_quality'] = 0.3
                 
                 # Assess service availability
-                if self.langchain_service and self.langchain_service.available:
-                    confidence_factors['service_availability'] = 0.8
-                elif self.lm_studio_service and self.lm_studio_service.available:
+                if self.lm_studio_service and self.lm_studio_service.available:
                     confidence_factors['service_availability'] = 0.7
                 else:
                     confidence_factors['service_availability'] = 0.4
@@ -744,29 +660,12 @@ Return ONLY valid JSON with EXACTLY {days} entries. Fill real values; dates star
                     except Exception as lm_error:
                         logger.warning(f"⚠️ Qwen3 CoT prediction failed: {lm_error}")
 
-                # FALLBACK 1: LangChain + RAG (when configured and usable)
-                self._broadcast_agent_status('prediction_generator', 'running', 0.6,
-                                           "Falling back to LangChain + RAG prediction...")
-                if self.langchain_service and getattr(self.langchain_service, 'available', False):
-                    try:
-                        result = self.langchain_service.predict_weather_langchain_rag(location, days)
-                        if result and result.get('success'):
-                            state['final_prediction'] = result['prediction']
-                            state['method_used'] = "LangGraph + LangChain + RAG"
-                            state['agent_reports']['prediction_generator'] = "✅ LangChain + RAG prediction successful"
-                            self._broadcast_agent_status('prediction_generator', 'completed', 1.0,
-                                                       "LangChain + RAG prediction successful",
-                                                       data={'method': 'LangChain + RAG'})
-                            return state
-                    except Exception as langchain_error:
-                        logger.warning(f"⚠️ LangChain prediction failed: {langchain_error}")
-
-                # FALLBACK 2: Gemini / LangChain weather service (cloud LLM)
-                # This ensures that even when LM Studio + RAG are unavailable
+                # FALLBACK 1: Gemini / LangChain weather service (cloud LLM)
+                # This ensures that even when LM Studio + pattern analysis are unavailable
                 # (e.g. on Render free tier), we still have a primary AI path
                 # before dropping to purely statistical forecasts.
                 if self._gemini_available():
-                    self._broadcast_agent_status('prediction_generator', 'running', 0.8,
+                    self._broadcast_agent_status('prediction_generator', 'running', 0.7,
                                                "Falling back to Gemini/LangChain prediction...")
                     try:
                         gem_result = self.weather_service.predict_weather(location, days)
@@ -1014,129 +913,6 @@ Reply ONLY: APPROVED or NEEDS_REVISION, quality score (0.0-1.0), one-sentence re
         
         return workflow.compile()
     
-    def _create_service_selection_workflow(self):
-        """Create intelligent service selection workflow"""
-        
-        def check_service_availability(state: ServiceSelectionState) -> ServiceSelectionState:
-            """Check which services are available"""
-            available_services = {
-                'langchain_rag': self.langchain_service and self.langchain_service.available,
-                'lm_studio': self.lm_studio_service and self.lm_studio_service.available,
-                'rag_only': self.rag_service is not None,
-                'statistical': True  # Always available
-            }
-            
-            state['available_services'] = available_services
-            return state
-        
-        def select_best_method(state: ServiceSelectionState) -> str:
-            """Select the best available prediction method"""
-            services = state['available_services']
-            
-            if services.get('langchain_rag'):
-                state['selected_method'] = 'langchain_rag'
-                return "langchain_rag"
-            elif services.get('lm_studio'):
-                state['selected_method'] = 'lm_studio' 
-                return "lm_studio"
-            elif services.get('rag_only'):
-                state['selected_method'] = 'rag_only'
-                return "rag_only"
-            else:
-                state['selected_method'] = 'statistical'
-                return "statistical"
-        
-        # Service execution nodes (simplified for brevity)
-        def execute_langchain_rag(state: ServiceSelectionState) -> ServiceSelectionState:
-            try:
-                result = self.langchain_service.predict_weather_langchain_rag(
-                    state['location'], state['prediction_days']
-                )
-                state['prediction_result'] = result
-                return state
-            except Exception as e:
-                state['prediction_result'] = {'error': str(e), 'success': False}
-                return state
-        
-        # Build service selection workflow
-        workflow = StateGraph(ServiceSelectionState)
-        workflow.add_node("check_services", check_service_availability)
-        workflow.add_node("langchain_rag", execute_langchain_rag)
-        
-        workflow.set_entry_point("check_services")
-        workflow.add_conditional_edges(
-            "check_services",
-            select_best_method,
-            {
-                "langchain_rag": "langchain_rag",
-                "lm_studio": END,  # Simplified 
-                "rag_only": END,
-                "statistical": END
-            }
-        )
-        workflow.add_edge("langchain_rag", END)
-        
-        return workflow.compile()
-    
-    def _create_quality_validation_workflow(self):
-        """Create prediction quality validation workflow"""
-        
-        def validate_prediction_quality(state: QualityValidationState) -> QualityValidationState:
-            """Validate the quality of a weather prediction"""
-            prediction = state['prediction_text']
-            quality_checks = {
-                'has_content': len(prediction.strip()) > 0,
-                'adequate_length': len(prediction) >= 100,
-                'contains_weather_terms': any(term in prediction.lower() for term in ['weather', 'temperature', 'rain', 'wind', 'cloud']),
-                'mentions_location': True,  # Would check for location mention
-                'includes_timeframe': True   # Would check for time references
-            }
-            
-            overall_quality = sum(quality_checks.values()) / len(quality_checks)
-            
-            state['quality_checks'] = quality_checks
-            state['overall_quality'] = overall_quality
-            state['approved'] = overall_quality >= 0.6
-            
-            return state
-        
-        workflow = StateGraph(QualityValidationState)
-        workflow.add_node("validate", validate_prediction_quality)
-        workflow.set_entry_point("validate")
-        workflow.add_edge("validate", END)
-        
-        return workflow.compile()
-    
-    def _build_comprehensive_prompt(self, state: WeatherAnalysisState) -> str:
-        """Build comprehensive prompt from agent analysis"""
-        location = state['location']
-        days = state['prediction_days']
-        current_conditions = state['current_conditions']
-        patterns = state['historical_patterns']
-        meteorological = state.get('analysis_results', {}).get('meteorological', {})
-        
-        prompt = f"""Generate a comprehensive {days}-day weather forecast for {location}.
-
-CURRENT CONDITIONS:
-Temperature: {current_conditions.get('temperature', 'N/A')}°C
-Humidity: {current_conditions.get('humidity', 'N/A')}%
-Wind Speed: {current_conditions.get('wind_speed', 'N/A')} m/s
-
-HISTORICAL PATTERNS:
-Found {len(patterns)} similar weather patterns from historical data.
-
-METEOROLOGICAL ANALYSIS:
-Season: {meteorological.get('season', 'Unknown')}
-Conditions Assessment: {meteorological.get('conditions_assessment', 'Standard patterns expected')}
-Seasonal Factors: {meteorological.get('seasonal_factors', 'Normal seasonal variations')}
-
-AGENT ANALYSIS SUMMARY:
-{chr(10).join([f"• {agent}: {report}" for agent, report in state.get('agent_reports', {}).items()])}
-
-Generate a detailed, day-by-day forecast with scientific reasoning and confidence levels."""
-
-        return prompt
-    
     def _generate_statistical_prediction(self, state: WeatherAnalysisState) -> str:
         """Generate statistical fallback prediction as JSON so the frontend renders day cards"""
         import json as _json
@@ -1224,7 +1000,7 @@ Generate a detailed, day-by-day forecast with scientific reasoning and confidenc
                 prediction_days=prediction_days,
                 current_conditions={},
                 historical_patterns=[],
-                rag_confidence=0.0,
+                pattern_confidence=0.0,
                 analysis_results={},
                 agent_reports={},
                 final_prediction="",
@@ -1257,7 +1033,7 @@ Generate a detailed, day-by-day forecast with scientific reasoning and confidenc
                     "agent_reports": final_state.get('agent_reports', {}),
                     "analysis_results": final_state.get('analysis_results', {}),
                     "historical_patterns_found": len(final_state.get('historical_patterns', [])),
-                    "rag_confidence": final_state.get('rag_confidence', 0.0),
+                    "confidence_score": final_state.get('confidence_score', 0.0),
                     "retry_count": final_state.get('retry_count', 0)
                 },
                 
@@ -1312,15 +1088,11 @@ Generate a detailed, day-by-day forecast with scientific reasoning and confidenc
             "available": self.available,
             "workflows_initialized": {
                 "prediction_graph": self.prediction_graph is not None,
-                "service_selection_graph": self.service_selection_graph is not None,
-                "quality_validation_graph": self.quality_validation_graph is not None
             },
             "agent_configs": {name: {"description": config.description, "confidence_threshold": config.confidence_threshold} 
                             for name, config in self.agents.items()},
             "dependent_services": {
                 "weather_service": self.weather_service is not None,
-                "rag_service": self.rag_service is not None,
-                "langchain_service": self.langchain_service and self.langchain_service.available,
                 "lm_studio_service": self.lm_studio_service and self.lm_studio_service.available
             }
         }
@@ -1329,15 +1101,13 @@ Generate a detailed, day-by-day forecast with scientific reasoning and confidenc
 # Global instance for easy access
 langgraph_service = None
 
-def get_langgraph_service(weather_service=None, rag_service=None, langchain_service=None, lm_studio_service=None, websocket_service=None):
+def get_langgraph_service(weather_service=None, lm_studio_service=None, websocket_service=None):
     """Get the global LangGraph service instance"""
     global langgraph_service
     
     if langgraph_service is None and weather_service:
         langgraph_service = LangGraphWeatherService(
             weather_service=weather_service,
-            rag_service=rag_service,
-            langchain_service=langchain_service,
             lm_studio_service=lm_studio_service,
             websocket_service=websocket_service
         )
@@ -1348,14 +1118,3 @@ def get_langgraph_service(weather_service=None, rag_service=None, langchain_serv
             logger.warning("⚠️ LangGraph service initialization failed")
     
     return langgraph_service
-
-class LangGraphForecastService(LangGraphWeatherService):
-    """Electricity load forecasting variant of the LangGraph service.
-
-    For now this is a thin alias over LangGraphWeatherService so that
-    /api/forecast/* routes and load-centric orchestration can use
-    forecast-oriented naming without changing the underlying workflow
-    implementation. Future iterations can specialise prompts and
-    post-processing here.
-    """
-    pass

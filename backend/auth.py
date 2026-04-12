@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify, render_template, redirect, url_fo
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from backend.models import db, User
 from backend.forms import LoginForm, SignupForm, ProfileForm, AddUserForm, EditUserForm
+from backend.extensions import csrf
 import logging
 import re
 import os
@@ -114,24 +115,6 @@ def login():
     
     return render_template('login.html', form=form)
 
-@auth_bp.route('/test_signup', methods=['GET', 'POST'])
-def test_signup():
-    """Test signup page"""
-    form = SignupForm()
-    print(f"Test - Form submitted: {request.method == 'POST'}")
-    print(f"Test - Form data: {request.form}")
-    print(f"Test - Form errors: {form.errors}")
-    
-    if request.method == 'POST':
-        print("POST request received!")
-        if form.validate_on_submit():
-            print("Form validation passed!")
-        else:
-            print("Form validation failed!")
-            print(f"Validation errors: {form.errors}")
-    
-    return render_template('test_signup.html', form=form)
-
 @auth_bp.route('/signup', methods=['GET', 'POST'])
 def signup():
     """Signup page and form handling"""
@@ -203,28 +186,12 @@ def dashboard():
 @auth_bp.route('/weather')
 def weather_dashboard():
     """Weather prediction dashboard"""
-    if not is_logged_in():
-        return redirect(url_for('auth.login'))
-    
-    current_user = get_current_user()
-    if not current_user:
-        session.clear()
-        return redirect(url_for('auth.login'))
-    
-    return render_template('weather_dashboard.html', current_user=current_user)
+    return redirect(url_for('auth.forecasts_dashboard'))
 
 @auth_bp.route('/realtime')
 def realtime_dashboard():
     """Real-time LangGraph weather prediction dashboard with WebSocket"""
-    if not is_logged_in():
-        return redirect(url_for('auth.login'))
-    
-    current_user = get_current_user()
-    if not current_user:
-        session.clear()
-        return redirect(url_for('auth.login'))
-    
-    return render_template('realtime_dashboard.html', current_user=current_user)
+    return redirect(url_for('auth.forecasts_dashboard'))
 
 
 @auth_bp.route('/forecasts')
@@ -438,6 +405,7 @@ def logout():
 
 # Keep API routes for backward compatibility
 @auth_bp.route('/api/signup', methods=['POST'])
+@csrf.exempt
 def api_signup():
     """Register a new user (API)"""
     data = request.get_json()
@@ -479,8 +447,8 @@ def api_signup():
         db.session.commit()
         
         # Create access token
-        access_token = create_access_token(identity=new_user.id)
-        
+        access_token = create_access_token(identity=str(new_user.id))
+
         return jsonify({
             'message': 'User created successfully',
             'access_token': access_token,
@@ -492,6 +460,7 @@ def api_signup():
         return jsonify({'message': 'Error creating user'}), 500
 
 @auth_bp.route('/api/login', methods=['POST'])
+@csrf.exempt
 def api_login():
     """Authenticate user and return JWT token (API)"""
     data = request.get_json()
@@ -518,8 +487,8 @@ def api_login():
         return jsonify({'message': 'Account is deactivated'}), 401
     
     # Create access token
-    access_token = create_access_token(identity=user.id)
-    
+    access_token = create_access_token(identity=str(user.id))
+
     return jsonify({
         'message': 'Login successful',
         'access_token': access_token,
@@ -530,7 +499,7 @@ def api_login():
 @jwt_required()
 def api_get_profile():
     """Get current user profile (API)"""
-    current_user_id = get_jwt_identity()
+    current_user_id = int(get_jwt_identity())
     user = db.session.get(User, current_user_id)
     
     if not user:

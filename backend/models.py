@@ -11,8 +11,6 @@ class User(db.Model):
     password_hash = db.Column(db.String(256), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     is_active = db.Column(db.Boolean, default=True)
-    images = db.relationship('Image', backref='user', lazy=True, cascade='all, delete-orphan')
-
     def set_password(self, password):
         """Hash and set the password"""
         # Use PBKDF2 hash format to stay within legacy VARCHAR(128) DB schemas.
@@ -38,21 +36,6 @@ class User(db.Model):
             'username': self.username,
             'email': self.email
         }
-
-class Image(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    title = db.Column(db.String(200), nullable=False)
-    url = db.Column(db.String(200), nullable=False)
-    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
-
-    def to_dict(self):
-        return {
-            'id': self.id,
-            'title': self.title,
-            'url': self.url,
-            'user_id': self.user_id
-        }
-
 
 class JMAScraperLog(db.Model):
     """Stores aggregated JMA forecast snapshots per prefecture and scrape run.

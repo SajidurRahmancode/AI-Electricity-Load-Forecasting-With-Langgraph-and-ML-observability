@@ -83,14 +83,14 @@ class LMStudioService:
         
         model_name_lower = self.model_name.lower()
         
-        # Detect Qwen3 variants
+        # Detect Qwen variants (Qwen3 and Qwen2.5 share the same optimal params)
         if 'qwen3' in model_name_lower or 'qwen-3' in model_name_lower:
             self.is_qwen3 = True
             logger.info("🎯 Qwen3 model detected - applying optimizations")
             self.optimal_params = {
                 'temperature': 0.3,
                 'top_p': 0.9,
-                'max_tokens': 800,  # Enough for 7-14 day forecasts without excessive slowness
+                'max_tokens': 800,
                 'frequency_penalty': 0.2,
                 'presence_penalty': 0.1
             }
@@ -100,7 +100,7 @@ class LMStudioService:
             self.optimal_params = {
                 'temperature': 0.3,
                 'top_p': 0.9,
-                'max_tokens': 800,  # Enough for 7-14 day forecasts without excessive slowness
+                'max_tokens': 800,
                 'frequency_penalty': 0.2,
                 'presence_penalty': 0.1
             }
@@ -811,51 +811,3 @@ def get_lm_studio_service() -> Optional[LMStudioService]:
             lm_studio_service = None
     
     return lm_studio_service
-
-# Test function for development
-def test_lm_studio():
-    """Test function to verify LM Studio integration"""
-    service = get_lm_studio_service()
-    
-    if not service:
-        print("❌ LM Studio service not available")
-        return
-    
-    print(f"🔍 Testing LM Studio at {service.api_url}")
-    status = service.test_connection()
-    
-    print("\n📊 Connection Status:")
-    for key, value in status.items():
-        if isinstance(value, list):
-            print(f"  {key}:")
-            for item in value:
-                print(f"    {item}")
-        else:
-            print(f"  {key}: {value}")
-    
-    # Test new features if connected
-    if service.available:
-        print("\n🧪 Testing New Features:")
-        print(f"  ✅ Model Detection: {service.model_name}")
-        print(f"  ✅ Qwen3 Optimized: {service.is_qwen3}")
-        print(f"  ✅ Optimal Params: {service.optimal_params}")
-        
-        # Test chain-of-thought prediction
-        print("\n🧠 Testing Chain-of-Thought Prediction...")
-        test_prompt = "Predict weather for Tokyo for 2 days based on current sunny conditions."
-        
-        try:
-            result = service.generate_weather_prediction(test_prompt, method='chain_of_thought')
-            if result:
-                print("  ✅ Chain-of-thought generation successful")
-                parsed = service.parse_prediction_response(result)
-                print(f"  📊 Parsed successfully: {parsed.get('structured', False)}")
-                print(f"  🎯 Confidence: {parsed.get('confidence', 'unknown')}")
-            else:
-                print("  ⚠️ No response generated")
-        except Exception as e:
-            print(f"  ❌ Test failed: {e}")
-
-if __name__ == "__main__":
-    # Run test when executed directly
-    test_lm_studio()

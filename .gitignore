@@ -1,5 +1,8 @@
 # Virtual Environments
 flasking/
+flasking_py311/
+flasking_py311_rebuild_backup_*/
+flasking_py311_broken_*/
 venv/
 env/
 .venv/
@@ -28,7 +31,7 @@ __pycache__/
 database.db
 !data/vector_db/
 /data/jma_raw/jma_*.json
-
+/data/.tmp_models
 
 # Logs
 logs/
@@ -51,13 +54,14 @@ pip-delete-this-directory.txt
 .Trashes
 ehthumbs.db
 Thumbs.db
+image.png
 
 # Upload Directories
 uploads/
 static/uploads/
 instance/
 
-# Testing
+# Testing & Artifacts
 .coverage
 .pytest_cache/
 .tox/
@@ -66,9 +70,12 @@ nosetests.xml
 coverage.xml
 *.cover
 .hypothesis/
+cookies.txt
+.tmp_*
+langchain_test_results.json
+week4_ensemble_test_results.json
 
 # Distribution / Packaging
-.Python
 build/
 develop-eggs/
 dist/
@@ -85,42 +92,14 @@ wheels/
 .installed.cfg
 *.egg
 MANIFEST
-SETUP_COMPLETE.md
-setup_database.py
+
+# Project-specific ignores
 start_backend.ps1
 start_backend.sh
 start_app.bat
 start_app.ps1
-test_weather_service.py
-test_lm_studio.py
-WEATHER_AI_SETUP.md
-# data/Generated_electricity_load_japan_past365days_reduced.csv
-# data/Generated_electricity_load_japan_past365days_much_more_reduced.csv
-# data/Generated_electricity_load_japan_past365days.csv
-backend/weather_service_simple.py
-frontend/README.md
-/flasking_py311
-/flasking_py311_rebuild_backup_*/
-WEEK3_LANGGRAPH_COT_COMPLETE.md
-WEEK2_MULTIQUERY_RAG_COMPLETE.md
-TESTING_RESULTS_WEEK1_WEEK2.md
-realtime_langGraph.md
-PYTHON_314_COMPATIBILITY_ISSUE.md
-PYTHON311_SUCCESS.md
-image.png
-assignment to do.md
-comparison_langchain_vs_langGraph.md
-FLASKING_VENV_GUIDE.md
-_fix_user.py
-_setup_user.py
 generate_docs.py
-week4_ensemble_test_results.json
-MULTIQUERY_RAG_ROUTE_ADDED.md
-LANGGRAPH_IMPLEMENTATION_COMPLETE.md
-LangGraph_overview.md
+frontend/README.md
 /experiments
-flasking_py311_broken_20260403/share/man/man1/ttx.1
-/flasking_py311_broken_20260403
 /Overleaf tex
 Overleaf tex.zip
-/data/.tmp_models
