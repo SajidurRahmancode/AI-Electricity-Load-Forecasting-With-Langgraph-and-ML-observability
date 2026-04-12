@@ -87,7 +87,7 @@ function buildSparklineSvg(values, color) {
         .filter(v => Number.isFinite(v));
 
     if (valid.length < 2) {
-        return '<span class="text-muted">-</span>';
+        return '<span class="text-muted" title="Need at least 2 health snapshots for trend">-</span>';
     }
 
     const width = 130;
@@ -163,8 +163,8 @@ function renderForecastHealthCard(payload, region) {
 
         <div class="health-kpi-grid">
             <div class="health-kpi-item">
-                <div class="health-kpi-label">High-load miss</div>
-                <div class="health-kpi-value">${(metrics.high_load_miss_rate_pct ?? 0).toFixed(1)}%</div>
+                <div class="health-kpi-label">High-load miss${metrics.high_load_insufficient_sample ? ' *' : ''}</div>
+                <div class="health-kpi-value" ${metrics.high_load_insufficient_sample ? 'title="Insufficient high-load samples for reliable miss rate"' : ''}>${(metrics.high_load_miss_rate_pct ?? 0).toFixed(1)}%</div>
             </div>
             <div class="health-kpi-item">
                 <div class="health-kpi-label">Peak error</div>

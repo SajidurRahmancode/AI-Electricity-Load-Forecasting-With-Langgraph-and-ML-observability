@@ -388,7 +388,7 @@ def _hash_payload(payload: Any) -> str:
 def _extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:
     if not isinstance(result, dict):
         return None
-    for key in ('predicted_avg_mw', 'predicted_load_mw', 'forecast_load_mw'):
+    for key in ('predicted_load_mw', 'predicted_avg_mw', 'forecast_load_mw'):
         value = _as_float(result.get(key))
         if value is not None:
             return value

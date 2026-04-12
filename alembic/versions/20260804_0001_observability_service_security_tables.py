@@ -172,6 +172,29 @@ def upgrade() -> None:
         if not _index_exists(inspector, "observability_state_snapshot", "ix_observability_state_snapshot_updated_at"):
             op.create_index("ix_observability_state_snapshot_updated_at", "observability_state_snapshot", ["updated_at"], unique=False)
 
+    if not _table_exists(inspector, "forecast_health_snapshot"):
+        op.create_table(
+            "forecast_health_snapshot",
+            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column("region", sa.String(length=100), nullable=False),
+            sa.Column("sample_count", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("high_load_threshold_mw", sa.Float(), nullable=True),
+            sa.Column("peak_error_pct", sa.Float(), nullable=True),
+            sa.Column("bias_mw", sa.Float(), nullable=True),
+            sa.Column("bias_pct", sa.Float(), nullable=True),
+            sa.Column("high_load_miss_rate_pct", sa.Float(), nullable=True),
+            sa.Column("mape_pct", sa.Float(), nullable=True),
+            sa.Column("rmse_mw", sa.Float(), nullable=True),
+            sa.Column("captured_at", sa.DateTime(), nullable=False),
+        )
+
+    inspector = _refresh_inspector(bind)
+    if _table_exists(inspector, "forecast_health_snapshot"):
+        if not _index_exists(inspector, "forecast_health_snapshot", "ix_forecast_health_snapshot_region"):
+            op.create_index("ix_forecast_health_snapshot_region", "forecast_health_snapshot", ["region"], unique=False)
+        if not _index_exists(inspector, "forecast_health_snapshot", "ix_forecast_health_snapshot_captured_at"):
+            op.create_index("ix_forecast_health_snapshot_captured_at", "forecast_health_snapshot", ["captured_at"], unique=False)
+
     if not _table_exists(inspector, "service_replay_nonce_guard"):
         op.create_table(
             "service_replay_nonce_guard",
@@ -239,6 +262,7 @@ def downgrade() -> None:
     for table_name in [
         "service_principal_audit_log",
         "service_replay_nonce_guard",
+        "forecast_health_snapshot",
         "observability_state_snapshot",
         "observability_prediction_record",
         "forecast_actual_load_link",

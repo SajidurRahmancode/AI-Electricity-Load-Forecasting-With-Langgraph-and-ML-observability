@@ -220,12 +220,18 @@ def test_forecast_health_endpoint_returns_metrics_and_snapshots(client, monkeypa
 def test_forecast_health_endpoint_applies_alert_thresholds(client, monkeypatch, tmp_path):
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
 
-    # This pair creates a 100% high-load miss-rate for the selected window.
-    obs.record_actual_load_observation(
-        region="tokyo",
-        predicted_load_mw=500.0,
-        actual_load_mw=1000.0,
-    )
+    # Provide enough samples so the high-load miss-rate is statistically
+    # reliable (the minimum guard requires at least 5 high-load rows).
+    # 50 observations at 0.90 quantile -> ~5 high-load rows.
+    for i in range(50):
+        # Top-decile rows: predicted far below actual -> guaranteed miss.
+        actual = 1000.0 + i * 10.0
+        predicted = actual * 0.4  # heavy under-forecast
+        obs.record_actual_load_observation(
+            region="tokyo",
+            predicted_load_mw=predicted,
+            actual_load_mw=actual,
+        )
 
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(routes_forecast_module, "_fetch_forecast_health_snapshots", lambda region, limit: [])
