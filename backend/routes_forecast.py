@@ -13,6 +13,7 @@ from flask import jsonify, request
 from sqlalchemy import func
 
 from backend.auth_guard import require_auth, require_auth_or_service, get_request_actor
+from backend.drift_alerter import drift_alerter
 from backend.extensions import csrf
 from backend.model_registry import normalize_region_slug
 from backend.models import db, LoadForecast, ForecastActualLoadLink, ForecastHealthSnapshot
@@ -56,7 +57,8 @@ def _get_production_guards():
         from backend.ml_observability import observability
         from backend.rate_limiter import rate_limiter
         return True, observability, rate_limiter
-    except Exception:
+    except Exception as exc:
+        logger.debug("Production guards unavailable: %s", exc)
         return False, None, None
 
 
@@ -145,7 +147,8 @@ def _resolve_forecast_for_actual_submission(
 def _get_actual_link_by_forecast_id(forecast_id: int):
     try:
         return ForecastActualLoadLink.query.filter_by(forecast_id=int(forecast_id)).first()
-    except Exception:
+    except Exception as exc:
+        logger.debug("_get_actual_link_by_forecast_id failed for id=%s: %s", forecast_id, exc)
         return None
 
 
@@ -212,9 +215,9 @@ def _persist_forecast_health_snapshot(region: str, metrics: Dict[str, Any]) -> O
         return None
 
 
-def _fetch_forecast_health_snapshots(region: str = 'all', limit: int = 20) -> List[Dict[str, Any]]:
+def _fetch_forecast_health_snapshots(region: str = 'all', limit: int = 50) -> List[Dict[str, Any]]:
     """Read recent snapshot history for the forecast health endpoint."""
-    safe_limit = max(1, min(int(limit or 20), 200))
+    safe_limit = max(1, min(int(limit or 50), 200))
     query = ForecastHealthSnapshot.query
 
     region_key = normalize_region_slug(region) if (region or '').strip().lower() != 'all' else 'all'
@@ -361,6 +364,7 @@ def register_forecast_routes(
     @require_auth_or_service(required_scope='actual-load:ingest')
     def forecast_submit_actual_load():
         """Submit actual load observations to close the forecast feedback loop."""
+        logger.debug("forecast_submit_actual_load called")
         start_ts = time.time()
         actor = get_request_actor()
         service_rate_key = None
@@ -553,7 +557,8 @@ def register_forecast_routes(
         region = request.args.get('region', 'all')
         window_size = request.args.get('window_size', 200)
         high_load_quantile = request.args.get('high_load_quantile', 0.90)
-        snapshot_limit = request.args.get('snapshot_limit', 20)
+        snapshot_limit = request.args.get('snapshot_limit', 50)
+        max_age_hours = request.args.get('max_age_hours')
 
         try:
             window_size = int(window_size)
@@ -568,7 +573,12 @@ def register_forecast_routes(
         try:
             snapshot_limit = int(snapshot_limit)
         except (TypeError, ValueError):
-            snapshot_limit = 20
+            snapshot_limit = 50
+
+        try:
+            max_age_hours = float(max_age_hours) if max_age_hours is not None else None
+        except (TypeError, ValueError):
+            max_age_hours = None
 
         thresholds = _parse_forecast_health_thresholds(request.args)
 
@@ -576,8 +586,10 @@ def register_forecast_routes(
             region=region,
             window_size=window_size,
             high_load_quantile=high_load_quantile,
+            max_age_hours=max_age_hours,
         )
         status_flags = _build_forecast_health_status_flags(metrics, thresholds)
+        drift_alerter.check_and_alert(region, status_flags)
         if isinstance(metrics, dict):
             metrics['status_flags'] = status_flags
             metrics['alert_thresholds'] = thresholds
@@ -595,5 +607,16 @@ def register_forecast_routes(
             'alert_thresholds': thresholds,
             'snapshots': snapshots,
             'snapshot_count': len(snapshots),
+            'generated_at': datetime.now().isoformat(),
+        }), 200
+
+    @api.route('/forecast/alert-config', methods=['GET'])
+    @require_auth
+    def forecast_alert_config():
+        """Return current drift alerting configuration and recent alert history."""
+        config = drift_alerter.get_config()
+        return jsonify({
+            'success': True,
+            **config,
             'generated_at': datetime.now().isoformat(),
         }), 200

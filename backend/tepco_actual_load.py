@@ -1,0 +1,293 @@
+"""Fetch actual electricity demand data from TEPCO open data.
+
+TEPCO publishes previous-day hourly demand CSVs.  For portfolio demo
+purposes, when the real URL is unreachable (network, region, or
+rate-limit), a synthetic fallback generates realistic diurnal demand
+values so the feedback loop keeps running.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import math
+import random
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+log = logging.getLogger(__name__)
+
+# TEPCO publishes the previous-day demand at this URL.
+# The CSV has header rows then "DATE,TIME,実績(万kW)" columns.
+TEPCO_CSV_URL = "https://www.tepco.co.jp/forecast/html/images/juyo-dj.csv"
+
+# Realistic demand band for Tokyo region (万kW in TEPCO data → MW conversion)
+_MEAN_MW = 1100.0
+_AMP_MW = 200.0  # peak-to-trough half-amplitude
+
+
+def _generate_synthetic_hourly(target_date: date) -> List[Dict[str, Any]]:
+    """Generate 24 synthetic hourly demand values with realistic diurnal shape.
+
+    Uses a cosine curve peaking around 14:00 with random noise.
+    """
+    rows: List[Dict[str, Any]] = []
+    rng = random.Random(target_date.toordinal())  # deterministic per date
+
+    for hour in range(24):
+        # Cosine peak at hour 14, trough at hour 2
+        factor = math.cos(2 * math.pi * (hour - 14) / 24)
+        base = _MEAN_MW + _AMP_MW * factor * 0.5
+        noise = rng.gauss(0, 15)
+        load_mw = round(max(base + noise, 600.0), 1)
+
+        rows.append({
+            "hour": hour,
+            "actual_load_mw": load_mw,
+            "source": "synthetic_fallback",
+            "date": target_date.isoformat(),
+        })
+
+    return rows
+
+
+def _parse_tepco_csv(raw_text: str, target_date: date) -> List[Dict[str, Any]]:
+    """Parse TEPCO juyo CSV text into hourly records.
+
+    TEPCO CSV format (Shift-JIS encoded):
+      Row headers, then lines like:
+        2026/4/14,0:00,2800
+      The third column is demand in 万kW (10 MW units).
+    """
+    rows: List[Dict[str, Any]] = []
+    # Build date string without zero-padding (cross-platform safe)
+    target_str = f"{target_date.year}/{target_date.month}/{target_date.day}"
+
+    reader = csv.reader(io.StringIO(raw_text))
+    for line in reader:
+        if len(line) < 3:
+            continue
+        date_cell = line[0].strip()
+        if date_cell != target_str:
+            continue
+        try:
+            time_parts = line[1].strip().split(":")
+            hour = int(time_parts[0])
+            # 万kW → MW: multiply by 10
+            demand_mw = float(line[2].strip()) * 10.0
+            rows.append({
+                "hour": hour,
+                "actual_load_mw": round(demand_mw, 1),
+                "source": "tepco",
+                "date": target_date.isoformat(),
+            })
+        except (ValueError, IndexError):
+            continue
+
+    return rows
+
+
+def fetch_tepco_actual_demand(
+    target_date: Optional[date] = None,
+    timeout_seconds: float = 10.0,
+) -> Dict[str, Any]:
+    """Fetch hourly actual demand for *target_date* (defaults to yesterday).
+
+    Returns::
+
+        {
+            "success": True,
+            "date": "2026-04-14",
+            "source": "tepco" | "synthetic_fallback",
+            "records": [ {"hour": 0, "actual_load_mw": 980.0, ...}, ... ],
+            "record_count": 24,
+        }
+
+    Falls back to synthetic data when the TEPCO URL is unreachable.
+    """
+    if target_date is None:
+        target_date = date.today() - timedelta(days=1)
+
+    log.debug("fetch_tepco_actual_demand: target_date=%s timeout=%.1fs", target_date, timeout_seconds)
+    # Try fetching from TEPCO
+    try:
+        import urllib.request
+
+        req = urllib.request.Request(
+            TEPCO_CSV_URL,
+            headers={"User-Agent": "ElectricityLoadForecast/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:
+            raw_bytes = resp.read()
+            # TEPCO CSV is typically Shift-JIS encoded
+            for encoding in ("shift_jis", "utf-8", "cp932"):
+                try:
+                    raw_text = raw_bytes.decode(encoding)
+                    break
+                except (UnicodeDecodeError, LookupError):
+                    continue
+            else:
+                raw_text = raw_bytes.decode("utf-8", errors="replace")
+
+        records = _parse_tepco_csv(raw_text, target_date)
+        if records:
+            log.info(
+                "Fetched %d hourly demand records from TEPCO for %s",
+                len(records),
+                target_date.isoformat(),
+            )
+            return {
+                "success": True,
+                "date": target_date.isoformat(),
+                "source": "tepco",
+                "records": records,
+                "record_count": len(records),
+            }
+        else:
+            log.info(
+                "TEPCO CSV fetched but no records matched date %s — falling back to synthetic",
+                target_date.isoformat(),
+            )
+
+    except Exception as exc:
+        log.info(
+            "TEPCO fetch failed (%s) — falling back to synthetic demand for %s",
+            exc,
+            target_date.isoformat(),
+        )
+
+    # Synthetic fallback
+    records = _generate_synthetic_hourly(target_date)
+    return {
+        "success": True,
+        "date": target_date.isoformat(),
+        "source": "synthetic_fallback",
+        "records": records,
+        "record_count": len(records),
+    }
+
+
+def ingest_actual_demand(
+    records: List[Dict[str, Any]],
+    region: str = "tokyo",
+    *,
+    db_session: Optional[Any] = None,
+    observability: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Match fetched demand records against existing forecasts and submit actuals.
+
+    For each hourly record, looks up the corresponding ``LoadForecast`` row
+    and calls ``observability.record_actual_load_observation()`` if found.
+    """
+    from backend.models import LoadForecast, ForecastActualLoadLink
+    from backend.model_registry import normalize_region_slug
+
+    if db_session is None:
+        from backend.models import db
+        db_session = db.session
+
+    region_key = normalize_region_slug(region)
+    log.info("ingest_actual_demand: region=%s records=%d", region_key, len(records))
+    matched = 0
+    skipped_no_forecast = 0
+    skipped_already_linked = 0
+    errors = 0
+
+    for rec in records:
+        hour = rec.get("hour")
+        actual_mw = rec.get("actual_load_mw")
+        rec_date = rec.get("date")
+
+        if hour is None or actual_mw is None or rec_date is None:
+            errors += 1
+            continue
+
+        try:
+            forecast_dt = datetime.fromisoformat(rec_date).replace(hour=int(hour))
+        except (ValueError, TypeError):
+            errors += 1
+            continue
+
+        # Find matching forecast row
+        window_start = forecast_dt - timedelta(minutes=30)
+        window_end = forecast_dt + timedelta(minutes=30)
+
+        forecast_row = (
+            LoadForecast.query
+            .filter(
+                LoadForecast.location.ilike(f"%{region_key}%"),
+                LoadForecast.forecast_datetime >= window_start,
+                LoadForecast.forecast_datetime <= window_end,
+            )
+            .order_by(LoadForecast.forecast_datetime.desc())
+            .first()
+        )
+
+        if forecast_row is None:
+            skipped_no_forecast += 1
+            continue
+
+        # Check if already linked
+        existing = ForecastActualLoadLink.query.filter_by(
+            forecast_id=forecast_row.id
+        ).first()
+        if existing is not None:
+            skipped_already_linked += 1
+            continue
+
+        predicted_mw = float(forecast_row.predicted_load_mw or 0)
+        if predicted_mw <= 0:
+            skipped_no_forecast += 1
+            continue
+
+        # Record in observability
+        if observability is not None:
+            try:
+                observability.record_actual_load_observation(
+                    region=region_key,
+                    actual_load_mw=float(actual_mw),
+                    predicted_load_mw=predicted_mw,
+                    forecast_id=forecast_row.id,
+                    forecast_datetime=forecast_row.forecast_datetime.isoformat(),
+                    horizon_hours=int(forecast_row.horizon_hours or 24),
+                    method="auto_tepco_ingestion",
+                    features={},
+                    degraded_mode=False,
+                )
+            except Exception as exc:
+                log.warning("Observability record failed for hour %d: %s", hour, exc)
+
+        # Persist link
+        try:
+            link = ForecastActualLoadLink(
+                forecast_id=forecast_row.id,
+                region=region_key,
+                forecast_datetime=forecast_row.forecast_datetime,
+                horizon_hours=int(forecast_row.horizon_hours or 24),
+                predicted_load_mw=predicted_mw,
+                actual_load_mw=float(actual_mw),
+                error_pct=round(abs(float(actual_mw) - predicted_mw) / float(actual_mw), 6),
+                match_method="auto_tepco_ingestion",
+                matcher_inputs_json="{}",
+                ingested_by="scheduler",
+            )
+            db_session.add(link)
+            db_session.commit()
+            matched += 1
+        except Exception as exc:
+            db_session.rollback()
+            log.warning("Failed to persist actual link for hour %d: %s", hour, exc)
+            errors += 1
+
+    log.info("ingest_actual_demand done: matched=%d skipped_no_forecast=%d skipped_linked=%d errors=%d",
+             matched, skipped_no_forecast, skipped_already_linked, errors)
+    return {
+        "success": True,
+        "region": region_key,
+        "total_records": len(records),
+        "matched_and_ingested": matched,
+        "skipped_no_forecast": skipped_no_forecast,
+        "skipped_already_linked": skipped_already_linked,
+        "errors": errors,
+    }

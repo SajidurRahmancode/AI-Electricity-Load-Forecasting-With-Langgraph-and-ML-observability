@@ -192,6 +192,8 @@ def _validate_service_replay_guard(actor: Dict[str, Any], payload: Dict[str, Any
     ts_raw = request.headers.get('X-Service-Timestamp')
     request_ts = _parse_service_request_timestamp(ts_raw)
 
+    logger.debug("Replay guard: service=%s nonce=%s ts_raw=%s", service_name, nonce[:16] if nonce else None, ts_raw)
+
     if not nonce:
         return {
             'success': False,
@@ -222,6 +224,7 @@ def _validate_service_replay_guard(actor: Dict[str, Any], payload: Dict[str, Any
     window_seconds = _service_replay_window_seconds()
     drift = abs((now - request_ts).total_seconds())
     if drift > window_seconds:
+        logger.warning("Replay guard rejected: service=%s drift=%.1fs window=%ds", service_name, drift, window_seconds)
         return {
             'success': False,
             'status_code': 401,
@@ -248,6 +251,7 @@ def _validate_service_replay_guard(actor: Dict[str, Any], payload: Dict[str, Any
             nonce=nonce,
         ).first()
         if existing and existing.expires_at and existing.expires_at >= now:
+            logger.warning("Replay detected (DB): service=%s nonce=%s", service_name, nonce[:16])
             return {
                 'success': False,
                 'status_code': 409,
@@ -294,6 +298,7 @@ def _validate_service_replay_guard(actor: Dict[str, Any], payload: Dict[str, Any
         _cleanup_service_replay_cache(now_epoch)
         existing_expiry = _SERVICE_REPLAY_CACHE.get(cache_key)
         if existing_expiry and existing_expiry > now_epoch:
+            logger.warning("Replay detected (memory): service=%s nonce=%s", service_name, nonce[:16])
             return {
                 'success': False,
                 'status_code': 409,
@@ -332,6 +337,7 @@ def _record_service_principal_audit(
         return
 
     service_name = str(actor.get('service_name') or 'unknown_service')
+    logger.debug("Recording principal audit: service=%s status=%d outcome=%s", service_name, response_status, outcome)
     payload = {
         'service_name': service_name,
         'endpoint': request.path,
@@ -421,6 +427,7 @@ def _persist_forecast_ledger_entry(
     default_method: str,
 ) -> Optional[Dict[str, Any]]:
     """Persist forecast output for auditability and deterministic feedback linking."""
+    logger.debug("Persisting forecast ledger: location=%s method=%s", default_location, default_method)
     if not isinstance(result, dict) or not result.get('success'):
         return None
 
@@ -533,6 +540,7 @@ def _get_primary_electricity_model():
       - canary
     """
     preferred = os.getenv("ELECTRICITY_PRIMARY_SOURCE", "rf").strip().lower()
+    logger.debug("Electricity model selection: preferred=%s", preferred)
 
     def _is_ready(model):
         return model is not None and model.is_available()
@@ -627,6 +635,7 @@ register_electricity_routes(
     get_rf_electricity_model=lambda: _get_rf_electricity_model(),
     persist_forecast_ledger_entry=lambda **kwargs: _persist_forecast_ledger_entry(**kwargs),
     record_electricity_prediction_observability=lambda **kwargs: _record_electricity_prediction_observability(**kwargs),
+    get_websocket_service=lambda: websocket_service,
 )
 
 

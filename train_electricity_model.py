@@ -49,7 +49,7 @@ from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 from backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
 from backend.data_loader import load_training_dataframe
 from backend.data_quality_gates import assert_training_quality
-from backend.feature_engineering import build_features
+from backend.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
 from backend.model_registry import normalize_region_slug
 
 warnings.filterwarnings("ignore")
@@ -220,6 +220,52 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
 
 # ─── Training ─────────────────────────────────────────────────────────────────
 
+def _generate_diurnal_profile(df: pd.DataFrame, out_dir: str = "data") -> str:
+    """Generate diurnal correction profile JSON from the training DataFrame.
+
+    Computes hourly_mean / overall_mean for each hour (0-23), plus seasonal
+    variants.  Saves to ``{out_dir}/diurnal_profile.json``.
+    """
+    season_for_month = {
+        1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
+        6: "Summer", 7: "Summer", 8: "Summer", 9: "Autumn", 10: "Autumn",
+        11: "Autumn", 12: "Winter",
+    }
+
+    df = df.copy()
+    df["Datetime"] = pd.to_datetime(df["Datetime"])
+    df["_hour"] = df["Datetime"].dt.hour
+    df["_month"] = df["Datetime"].dt.month
+    df["_season"] = df["_month"].map(season_for_month)
+
+    overall_mean = df[TARGET].mean()
+    hourly_means = df.groupby("_hour")[TARGET].mean()
+    base = (hourly_means / overall_mean).to_dict()
+
+    seasonal = {}
+    for season in ["Spring", "Summer", "Autumn", "Winter"]:
+        sdf = df[df["_season"] == season]
+        if sdf.empty:
+            continue
+        smean = sdf[TARGET].mean()
+        shourly = sdf.groupby("_hour")[TARGET].mean()
+        seasonal[season] = {str(h): round(float(v), 6) for h, v in (shourly / smean).items()}
+
+    profile = {
+        "version": "1.0",
+        "description": "Diurnal correction multipliers computed from training data",
+        "base_profile": {str(h): round(float(v), 6) for h, v in base.items()},
+        "seasonal_profiles": seasonal,
+    }
+
+    out_path_json = str(Path(out_dir) / "diurnal_profile.json")
+    Path(out_path_json).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path_json, "w") as f:
+        json.dump(profile, f, indent=2)
+    log.info("── Saved diurnal profile → %s", out_path_json)
+    return out_path_json
+
+
 def train(
     csv_path: str,
     out_path:  str,
@@ -236,6 +282,8 @@ def train(
     region: str = "Tokyo",
     train_quantiles: bool = True,
     model_params: Optional[dict] = None,
+    forward_features_only: bool = False,
+    generate_diurnal_profile: bool = False,
 ) -> dict:
     """
     Full pipeline: load → engineer → split → train → evaluate → save.
@@ -265,6 +313,10 @@ def train(
     else:
         log.warning("── Data quality gates are disabled for this run")
 
+    if generate_diurnal_profile:
+        log.info("── Generating diurnal profile from training data …")
+        _generate_diurnal_profile(raw, out_dir=str(Path(out_path).parent))
+
     log.info("── Engineering features …")
     df_with_time = build_features(raw, keep_datetime=True)
     df = df_with_time.drop(columns=["Datetime"], errors="ignore")
@@ -272,6 +324,17 @@ def train(
 
     num_cols, cat_cols, target = get_feature_columns(df)
     all_features = num_cols + cat_cols
+
+    if forward_features_only:
+        available = [c for c in FORWARD_FORECAST_FEATURES if c in df.columns]
+        dropped = sorted(set(all_features) - set(available))
+        log.info("── Forward-features mode: keeping %d of %d features (dropping %d)",
+                 len(available), len(all_features), len(dropped))
+        if dropped:
+            log.info("   Dropped: %s", dropped[:10])
+        all_features = available
+        cat_cols = [c for c in cat_cols if c in available]
+        num_cols = [c for c in available if c not in cat_cols]
 
     # Lag/rolling features create cold-start rows with insufficient history.
     # Drop rows with incomplete feature windows to keep training stable.
@@ -593,6 +656,12 @@ def main():
                    help="Skip quantile model pack (P10/P50/P90) training")
     p.add_argument("--focus-mae", action="store_true",
                    help="Evaluate an expanded hyperparameter set and pick winner by MAE")
+    p.add_argument("--forward-features", action="store_true",
+                   help="Train with forward-forecast-aware features only (Tier A + B)")
+    p.add_argument("--diurnal-profile", action="store_true",
+                   help="Generate diurnal correction profile JSON from the training data")
+    p.add_argument("--horizon", default=None, choices=["short", "medium", "long"],
+                   help="Train a horizon-specific model (short=1-12h, medium=12-48h, long=48h+)")
     args = p.parse_args()
 
     allow_synthetic_fallback = not args.no_synthetic_fallback
@@ -605,6 +674,12 @@ def main():
     if out_path == DEFAULT_PKL and args.region and args.region.lower() != "tokyo":
         slug = normalize_region_slug(args.region)
         out_path = str(Path(DEFAULT_PKL).with_name(f"electricity_load_model_{slug}.pkl"))
+
+    # Horizon-specific output path: append _short/_medium/_long suffix
+    if args.horizon:
+        p_out = Path(out_path)
+        out_path = str(p_out.with_name(f"{p_out.stem}_{args.horizon}{p_out.suffix}"))
+        log.info("── Horizon-specific output: %s", out_path)
 
     if args.compare:
         results, winner = compare_models(
@@ -657,6 +732,8 @@ def main():
             promotion_metric=args.promotion_metric,
             region=args.region,
             train_quantiles=train_quantiles,
+            forward_features_only=args.forward_features,
+            generate_diurnal_profile=args.diurnal_profile,
         )
 
     log.info("")

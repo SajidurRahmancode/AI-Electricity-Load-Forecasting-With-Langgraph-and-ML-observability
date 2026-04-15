@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: alembic-check
+        name: Alembic migration drift check
+        entry: bash scripts/check_migrations.sh
+        language: system
+        pass_filenames: false
+        files: ^backend/models\.py$|^alembic/

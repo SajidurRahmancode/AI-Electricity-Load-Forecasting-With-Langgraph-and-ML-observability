@@ -2,12 +2,44 @@
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pandas as pd
 
 from backend.event_detector import is_major_event
 from backend.holiday_calendar import is_school_break
 
+log = logging.getLogger(__name__)
+
+
+# ── Forward-forecast feature tiers ──────────────────────────────────────────
+# Tier A: Always available at inference (calendar + weather from JMA/request)
+# Tier B: Available via self-bootstrap buffer during multi-hour forecasts
+# Tier C: Never available in forward forecasting (BELNDER, Bidding, long lags)
+#
+# Training with --forward-features uses only Tier A + B, forcing the model to
+# learn from features that actually carry signal during real-time inference.
+
+TIER_A_FEATURES = [
+    "hour", "hour_sin", "hour_cos",
+    "month", "month_sin", "month_cos",
+    "day_of_week_num", "Is_Weekend", "Is_Holiday", "Is_School_Break",
+    "Forecast_Temperature(°C)", "Forecast_Humidity(%)", "Forecast_CloudCover(0-10)",
+    "Season",
+]
+
+TIER_B_FEATURES = [
+    "Real_Used_Volume_Lag_1H",
+    "Real_Used_Volume_Lag_2H",
+    "Real_Used_Volume_Lag_4H",
+    "Real_Used_Volume_Lag_12H",
+    "Real_Used_Volume_Lag_24H",
+    "Real_Used_Volume_RollingMean_4H",
+    "Real_Used_Volume_RollingMean_24H",
+]
+
+FORWARD_FORECAST_FEATURES = TIER_A_FEATURES + TIER_B_FEATURES
 
 # Columns that are constants or fully NaN — always dropped
 DROP_COLS = [
@@ -27,6 +59,7 @@ DROP_COLS = [
 
 def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFrame:
     """Extract and enrich predictive features from raw half-hourly rows."""
+    log.debug("build_features called: rows=%d cols=%d keep_datetime=%s", len(df), len(df.columns), keep_datetime)
 
     df = df.copy()
 
@@ -126,4 +159,5 @@ def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFram
         drop_cols = ["Datetime"] + drop_cols
 
     df = df.drop(columns=drop_cols, errors="ignore")
+    log.debug("build_features done: output rows=%d cols=%d", len(df), len(df.columns))
     return df

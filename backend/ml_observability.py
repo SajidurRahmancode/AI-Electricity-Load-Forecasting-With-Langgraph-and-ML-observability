@@ -26,7 +26,7 @@ import logging
 import threading
 import math
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from typing import Any, Dict, List, Optional
 
@@ -458,12 +458,19 @@ class MLObservabilityService:
         region: str = "all",
         window_size: int = 200,
         high_load_quantile: float = 0.90,
+        max_age_hours: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Compute business-facing quality KPIs from recent matched pairs."""
 
         region_key = (region or "all").strip().lower()
         window_size = max(int(window_size or 1), 1)
         high_load_quantile = min(max(float(high_load_quantile), 0.5), 0.99)
+
+        # Default recency: only use records from the last 7 days so stale
+        # predictions from before model fixes don't pollute health metrics.
+        if max_age_hours is None:
+            max_age_hours = float(os.getenv("HEALTH_MAX_AGE_HOURS", "168"))
+        cutoff = datetime.now() - timedelta(hours=max(0.1, float(max_age_hours)))
 
         with self._lock:
             if region_key == "all":
@@ -479,6 +486,15 @@ class MLObservabilityService:
             actual = _to_float(row.get("actual_load_mw"))
             if predicted is None or actual is None or actual <= 0:
                 continue
+            # Apply recency filter: skip records older than max_age_hours
+            ts_str = row.get("ts")
+            if ts_str:
+                try:
+                    row_dt = datetime.fromisoformat(str(ts_str).replace("Z", "+00:00")).replace(tzinfo=None)
+                    if row_dt < cutoff:
+                        continue
+                except (ValueError, TypeError):
+                    pass
             valid_rows.append(
                 {
                     "predicted": predicted,
@@ -492,7 +508,7 @@ class MLObservabilityService:
                 "available": False,
                 "region": region_key,
                 "sample_count": 0,
-                "message": "No matched predicted/actual records available yet",
+                "message": "No matched predicted/actual records available within the recency window",
                 "generated_at": datetime.now().isoformat(),
             }
 

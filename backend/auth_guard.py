@@ -130,10 +130,15 @@ def require_auth_or_service(required_scope: str | None = None):
 
             if actor.get('actor_type') == 'service_account' and required_scope:
                 if required_scope not in (actor.get('scopes') or set()):
+                    logger.warning(
+                        "Service scope denied: service=%s required=%s available=%s endpoint=%s",
+                        actor.get('service_name'), required_scope, actor.get('scopes'), f.__name__,
+                    )
                     return jsonify({
                         "error": "Forbidden: missing required service scope",
                         "required_scope": required_scope,
                     }), 403
+                logger.debug("Service auth OK: service=%s scope=%s", actor.get('service_name'), required_scope)
 
             # For user JWTs, mirror identity into session for existing code paths.
             if actor.get('actor_type') == 'session_user' and actor.get('actor_id') is not None:

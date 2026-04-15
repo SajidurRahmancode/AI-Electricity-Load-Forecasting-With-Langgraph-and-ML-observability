@@ -155,15 +155,16 @@ def register_weather_routes(
             return jsonify({'error': 'Weather service not available'}), 500
 
         try:
-            print('Getting weather data summary...')
+            logger.debug('Getting weather data summary...')
             summary = ws.get_data_summary()
-            print(f'Summary result: {summary}')
+            logger.debug('Summary result: %s', summary)
 
             if summary:
                 return jsonify(summary)
+            logger.warning('get_data_summary returned empty/None')
             return jsonify({'error': 'Unable to load data summary'}), 500
         except Exception as e:
-            print(f'Exception in get_weather_data_summary: {e}')
+            logger.error('Exception in get_weather_data_summary: %s', e, exc_info=True)
             return jsonify({'error': 'Failed to get data summary', 'message': str(e)}), 500
 
     @api.route('/weather/recent-data', methods=['GET'])
@@ -178,6 +179,7 @@ def register_weather_routes(
 
         try:
             days = int(request.args.get('days', 7))
+            logger.debug('get_recent_weather_data: days=%d', days)
             recent_data = ws.get_recent_weather_data(days)
 
             if recent_data is not None:
@@ -187,8 +189,10 @@ def register_weather_routes(
                     'days_requested': days,
                 }
                 return jsonify(result)
+            logger.warning('get_recent_weather_data returned None')
             return jsonify({'error': 'Unable to load recent data'}), 500
         except Exception as e:
+            logger.error('Failed to get recent data: %s', e, exc_info=True)
             return jsonify({'error': 'Failed to get recent data', 'message': str(e)}), 500
 
     @api.route('/weather/predict-local', methods=['POST'])

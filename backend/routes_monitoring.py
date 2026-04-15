@@ -61,6 +61,7 @@ def register_monitoring_routes(api):
     @require_auth
     def monitoring_dashboard():
         """Real-time MLOps monitoring dashboard."""
+        logger.debug("monitoring_dashboard called")
         try:
             production_guards, observability, circuit_breakers, rate_limiter = _get_guards()
             payload = {

@@ -25,13 +25,15 @@ logger = logging.getLogger(__name__)
 def _get_user_by_id(user_id: int):
     try:
         return db.session.get(User, user_id)
-    except Exception:
+    except Exception as exc:
+        logger.debug("db.session.get failed for user_id=%s: %s, trying legacy query", user_id, exc)
         query = getattr(User, 'query', None)
         get_method = getattr(query, 'get', None)
         if callable(get_method):
             try:
                 return get_method(user_id)
-            except Exception:
+            except Exception as exc2:
+                logger.warning("Legacy query also failed for user_id=%s: %s", user_id, exc2)
                 return None
         return None
 
@@ -128,6 +130,7 @@ def register_auth_user_routes(api):
     @jwt_required()
     def get_users():
         """Get all users (protected route)."""
+        logger.debug("get_users called")
         actor = _get_jwt_user()
         admin_check = require_admin(actor)
         if admin_check is not None:
@@ -152,6 +155,7 @@ def register_auth_user_routes(api):
     @jwt_required()
     def update_user(user_id):
         """Update a user."""
+        logger.info("update_user called for user_id=%s", user_id)
         actor = _get_jwt_user()
         ownership_check = ensure_owner_or_admin(actor, user_id)
         if ownership_check is not None:
@@ -179,15 +183,18 @@ def register_auth_user_routes(api):
 
         try:
             db.session.commit()
+            logger.info("User updated successfully: user_id=%s", user_id)
             return jsonify({'message': 'User updated successfully', 'user': user.to_dict()})
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
+            logger.error("Error updating user_id=%s: %s", user_id, exc, exc_info=True)
             return jsonify({'message': 'Error updating user'}), 500
 
     @api.route('/users/<int:user_id>', methods=['DELETE'])
     @jwt_required()
     def delete_user(user_id):
         """Delete a user and all associated images."""
+        logger.info("delete_user called for user_id=%s", user_id)
         actor = _get_jwt_user()
         ownership_check = ensure_owner_or_admin(actor, user_id)
         if ownership_check is not None:
@@ -198,9 +205,11 @@ def register_auth_user_routes(api):
         try:
             db.session.delete(user)
             db.session.commit()
+            logger.info("User deleted: user_id=%s", user_id)
             return jsonify({'message': 'User deleted successfully'})
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
+            logger.error("Error deleting user_id=%s: %s", user_id, exc, exc_info=True)
             return jsonify({'message': 'Error deleting user'}), 500
 
     @api.route('/health', methods=['GET'])
