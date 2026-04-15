@@ -128,32 +128,34 @@ def signup():
         if User.query.filter_by(username=form.username.data).first():
             flash('Username already exists. Please choose a different one.', 'error')
             return render_template('signup.html', form=form)
-        
+
         if User.query.filter_by(email=form.email.data).first():
             flash('Email already registered. Please use a different email address.', 'error')
             return render_template('signup.html', form=form)
-        
+
         try:
             new_user = User(
                 username=form.username.data,
                 email=form.email.data
             )
             new_user.set_password(form.password.data)
-            
+
             db.session.add(new_user)
             db.session.commit()
-            
+
+            logger.info("Signup success user_id=%s email=%s", new_user.id, new_user.email)
             session['user_id'] = new_user.id
             flash('Account created successfully! Welcome!', 'success')
             return redirect(url_for('auth.dashboard'))
-            
+
         except Exception as e:
             db.session.rollback()
+            logger.error("Signup DB error: %s", e, exc_info=True)
             flash('Error creating account. Please try again.', 'error')
     else:
         if request.method == 'POST':
             flash('Please check your form data and try again.', 'error')
-            print(f"Form validation errors: {form.errors}")
+            logger.debug("Signup form validation errors: %s", form.errors)
     
     return render_template('signup.html', form=form)
 
@@ -285,10 +287,12 @@ def add_user():
             
             db.session.add(new_user)
             db.session.commit()
+            logger.info("Admin add_user success user_id=%s username=%s", new_user.id, new_user.username)
             flash(f'User "{new_user.username}" added successfully!', 'success')
-            
+
         except Exception as e:
             db.session.rollback()
+            logger.error("Admin add_user DB error: %s", e, exc_info=True)
             flash('Error adding user. Please try again.', 'error')
     else:
         for field, errors in form.errors.items():
@@ -330,10 +334,12 @@ def edit_user(user_id):
                 user.set_password(form.password.data)
             
             db.session.commit()
+            logger.info("Admin edit_user success user_id=%s", user_id)
             flash(f'User "{user.username}" updated successfully!', 'success')
-            
+
         except Exception as e:
             db.session.rollback()
+            logger.error("Admin edit_user DB error user_id=%s: %s", user_id, e, exc_info=True)
             flash('Error updating user. Please try again.', 'error')
     else:
         for field, errors in form.errors.items():
@@ -363,9 +369,11 @@ def delete_user(user_id):
     try:
         db.session.delete(user)
         db.session.commit()
+        logger.info("Admin delete_user success user_id=%s username=%s", user_id, username)
         flash(f'User "{username}" deleted successfully!', 'success')
     except Exception as e:
         db.session.rollback()
+        logger.error("Admin delete_user DB error user_id=%s: %s", user_id, e, exc_info=True)
         flash('Error deleting user. Please try again.', 'error')
     
     return redirect(url_for('auth.dashboard'))
@@ -382,24 +390,30 @@ def delete_account():
     
     password = request.form.get('password')
     if not password or not current_user.check_password(password):
+        logger.warning("delete_account failed password check user_id=%s", current_user.id)
         flash('Invalid password. Account deletion cancelled.', 'error')
         return redirect(url_for('auth.profile'))
-    
+
     try:
+        uid = current_user.id
         db.session.delete(current_user)
         db.session.commit()
         session.clear()
+        logger.info("Account self-deleted user_id=%s", uid)
         flash('Your account has been deleted successfully.', 'info')
         return redirect(url_for('auth.login'))
     except Exception as e:
         db.session.rollback()
+        logger.error("delete_account DB error user_id=%s: %s", current_user.id, e, exc_info=True)
         flash('Error deleting account. Please try again.', 'error')
         return redirect(url_for('auth.profile'))
 
 @auth_bp.route('/logout')
 def logout():
     """Logout user"""
+    user_id = session.get('user_id')
     session.clear()
+    logger.info("Logout user_id=%s", user_id)
     flash('You have been logged out successfully.', 'info')
     return redirect(url_for('auth.login'))
 
@@ -408,6 +422,7 @@ def logout():
 @csrf.exempt
 def api_signup():
     """Register a new user (API)"""
+    logger.debug("API signup request from %s", request.remote_addr)
     data = request.get_json()
     
     if not data:
@@ -445,7 +460,8 @@ def api_signup():
         
         db.session.add(new_user)
         db.session.commit()
-        
+
+        logger.info("API signup success user_id=%s email=%s", new_user.id, new_user.email)
         # Create access token
         access_token = create_access_token(identity=str(new_user.id))
 
@@ -454,15 +470,17 @@ def api_signup():
             'access_token': access_token,
             'user': new_user.to_dict_safe()
         }), 201
-        
+
     except Exception as e:
         db.session.rollback()
+        logger.error("API signup DB error: %s", e, exc_info=True)
         return jsonify({'message': 'Error creating user'}), 500
 
 @auth_bp.route('/api/login', methods=['POST'])
 @csrf.exempt
 def api_login():
     """Authenticate user and return JWT token (API)"""
+    logger.debug("API login request from %s", request.remote_addr)
     data = request.get_json()
     
     if not data:
@@ -481,13 +499,16 @@ def api_login():
     ).first()
     
     if not user or not user.check_password(password):
+        logger.warning("API login failed identifier=%s ip=%s", username_or_email, request.remote_addr)
         return jsonify({'message': 'Invalid credentials'}), 401
-    
+
     if not user.is_active:
+        logger.warning("API login deactivated account user_id=%s ip=%s", user.id, request.remote_addr)
         return jsonify({'message': 'Account is deactivated'}), 401
-    
+
     # Create access token
     access_token = create_access_token(identity=str(user.id))
+    logger.info("API login success user_id=%s ip=%s", user.id, request.remote_addr)
 
     return jsonify({
         'message': 'Login successful',

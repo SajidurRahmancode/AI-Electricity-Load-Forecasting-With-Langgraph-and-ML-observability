@@ -13,10 +13,12 @@ from typing import Any, Dict, List, Optional, Union
 import numpy as np
 import pandas as pd
 
+from backend.diurnal_profile import apply_diurnal_correction
 from backend.event_detector import is_major_event
 from backend.holiday_calendar import is_school_break
 from backend.model_registry import (
     normalize_region_slug,
+    resolve_horizon_model_path,
     resolve_quantile_pack_path,
     resolve_regional_model_path,
 )
@@ -82,33 +84,37 @@ class ElectricityModelService:
     def _load_artifact_for_path(self, model_path: str) -> Optional[dict]:
         """Load a model artifact by path and cache it."""
 
+        # Normalise the cache key so 'data/model.pkl' and 'data\\model.pkl'
+        # (Windows Path conversion) always hit the same entry.
+        cache_key = model_path.replace("\\", "/")
+
         path = Path(model_path)
         current_mtime = path.stat().st_mtime if path.exists() else None
 
-        if model_path in self._artifacts_by_path:
-            return self._artifacts_by_path[model_path]
-        if self._failed_artifact_mtime_by_path.get(model_path) == current_mtime:
+        if cache_key in self._artifacts_by_path:
+            return self._artifacts_by_path[cache_key]
+        if self._failed_artifact_mtime_by_path.get(cache_key) == current_mtime:
             return None
 
         with self._lock:
             path = Path(model_path)
             current_mtime = path.stat().st_mtime if path.exists() else None
-            if model_path in self._artifacts_by_path:
-                return self._artifacts_by_path[model_path]
-            if self._failed_artifact_mtime_by_path.get(model_path) == current_mtime:
+            if cache_key in self._artifacts_by_path:
+                return self._artifacts_by_path[cache_key]
+            if self._failed_artifact_mtime_by_path.get(cache_key) == current_mtime:
                 return None
             try:
                 import joblib
                 if not path.exists():
                     self._load_error = f"Model file not found: {model_path}"
                     log.warning("⚡ %s", self._load_error)
-                    self._failed_artifact_mtime_by_path[model_path] = None
+                    self._failed_artifact_mtime_by_path[cache_key] = None
                     return None
 
                 artifact = joblib.load(path)
-                self._artifacts_by_path[model_path] = artifact
-                self._failed_artifact_mtime_by_path.pop(model_path, None)
-                if model_path == self.PKL_PATH:
+                self._artifacts_by_path[cache_key] = artifact
+                self._failed_artifact_mtime_by_path.pop(cache_key, None)
+                if cache_key == self.PKL_PATH.replace("\\", "/"):
                     self._artifact = artifact
 
                 m = artifact.get("test_metrics", {})
@@ -125,26 +131,34 @@ class ElectricityModelService:
             except Exception as exc:
                 self._load_error = str(exc)
                 log.error("⚡ Failed to load electricity model: %s", exc)
-                self._failed_artifact_mtime_by_path[model_path] = current_mtime
+                self._failed_artifact_mtime_by_path[cache_key] = current_mtime
                 return None
 
-    def _resolve_model_path(self, location: str | None) -> str:
-        return resolve_regional_model_path(self.PKL_PATH, location)
+    def _resolve_model_path(self, location: str | None, horizon_hours: int | None = None) -> str:
+        path = resolve_regional_model_path(self.PKL_PATH, location)
+        if horizon_hours is not None:
+            path = resolve_horizon_model_path(path, horizon_hours)
+        log.log(5, "⚡ _resolve_model_path location=%s horizon=%s -> %s", location, horizon_hours, path)
+        return path
 
     def _load_quantile_pack(self, model_path: str) -> Optional[dict]:
         pack_path = resolve_quantile_pack_path(model_path)
-        if pack_path in self._quantile_packs_by_path:
-            return self._quantile_packs_by_path[pack_path]
+        cache_key = pack_path.replace("\\", "/")
+        if cache_key in self._quantile_packs_by_path:
+            log.log(5, "⚡ Quantile pack cache hit: %s", cache_key)
+            return self._quantile_packs_by_path[cache_key]
 
         path = Path(pack_path)
         if not path.exists():
+            log.debug("⚡ Quantile pack not found at %s", pack_path)
             return None
 
         try:
             import joblib
 
             pack = joblib.load(path)
-            self._quantile_packs_by_path[pack_path] = pack
+            self._quantile_packs_by_path[cache_key] = pack
+            log.info("⚡ Quantile pack loaded: %s", pack_path)
             return pack
         except Exception as exc:
             log.warning("⚡ Failed to load quantile pack %s: %s", pack_path, exc)
@@ -157,6 +171,7 @@ class ElectricityModelService:
         lookback_hours: int = 24 * 9,
     ) -> List[tuple[datetime, float]]:
         """Read recent actual-load history for lag hydration in online inference."""
+        log.log(5, "⚡ _query_recent_actual_loads location=%s as_of=%s lookback=%dh", location, as_of, lookback_hours)
         try:
             from sqlalchemy import func
 
@@ -181,6 +196,7 @@ class ElectricityModelService:
             ]
 
             if hydrated:
+                log.log(5, "⚡ Lag hydration: %d actual-load records found for %s", len(hydrated), region)
                 return hydrated
 
             # Compatibility fallback for legacy rows stored with non-canonical region strings.
@@ -199,6 +215,7 @@ class ElectricityModelService:
                 and normalize_region_slug(getattr(row, "region", None)) == region
             ]
             if hydrated:
+                log.log(5, "⚡ Lag hydration: %d legacy actual-load records for %s", len(hydrated), region)
                 return hydrated
 
             # Final fallback: use forecast-ledger predicted load as surrogate history
@@ -212,6 +229,7 @@ class ElectricityModelService:
                 .order_by(LoadForecast.forecast_datetime.asc())
                 .all()
             )
+            log.log(5, "⚡ Lag hydration: using %d ledger surrogates for %s", len(ledger_rows), region)
             return [
                 (row.forecast_datetime, float(row.predicted_load_mw))
                 for row in ledger_rows
@@ -248,6 +266,13 @@ class ElectricityModelService:
         resolved: Dict[str, float] = {}
         degraded_reasons: List[str] = []
 
+        # Check if ANY short-horizon bootstrap values were provided.
+        # If so, missing long-horizon lags (48h, 7d) are structurally expected
+        # and should not be flagged as degradation.
+        has_any_bootstrap = any(
+            kwargs.get(kn) is not None for _, kn, _ in lag_specs
+        )
+
         for feature_name, kwarg_name, lag_hours in lag_specs:
             explicit = kwargs.get(kwarg_name)
             if explicit is not None:
@@ -278,14 +303,30 @@ class ElectricityModelService:
 
             if chosen is None:
                 chosen = base_default
-                degraded_reasons.append(f"load_lag_history_unavailable_{lag_hours}h")
+                # Only flag as degraded when there's no bootstrap AND no DB history.
+                # When bootstrap covers short-horizon lags, missing long-horizon
+                # lags (48h, 7d) are structurally expected, not degradation.
+                if not has_any_bootstrap:
+                    degraded_reasons.append(f"load_lag_history_unavailable_{lag_hours}h")
 
             resolved[feature_name] = float(chosen)
 
         recent_4h = [val for ts, val in series if ts > (dt - timedelta(hours=4)) and ts <= dt]
         recent_24h = [val for ts, val in series if ts > (dt - timedelta(hours=24)) and ts <= dt]
+
+        # Count how many lags came from explicit (bootstrap/request) values vs DB
+        explicit_lag_count = sum(
+            1 for _, kwarg_name, _ in lag_specs
+            if kwargs.get(kwarg_name) is not None
+        )
+        has_bootstrap = explicit_lag_count > 0 and not series
+
         if recent_4h:
             resolved["Real_Used_Volume_RollingMean_4H"] = float(np.mean(recent_4h))
+        elif has_bootstrap:
+            # Compute from bootstrap lag values: use the short-horizon lags
+            vals_4h = [resolved[k] for k in ("Real_Used_Volume_Lag_1H", "Real_Used_Volume_Lag_2H", "Real_Used_Volume_Lag_4H") if k in resolved]
+            resolved["Real_Used_Volume_RollingMean_4H"] = float(np.mean(vals_4h)) if vals_4h else float(resolved["Real_Used_Volume_Lag_1H"])
         else:
             resolved["Real_Used_Volume_RollingMean_4H"] = float(resolved["Real_Used_Volume_Lag_1H"])
 
@@ -293,12 +334,20 @@ class ElectricityModelService:
             resolved["Real_Used_Volume_RollingMean_24H"] = float(np.mean(recent_24h))
             resolved["Real_Used_Volume_RollingStd_24H"] = float(np.std(recent_24h))
             resolved["Real_Used_Volume_RollingMax_24H"] = float(np.max(recent_24h))
+        elif has_bootstrap:
+            # Compute from all available bootstrap lag values
+            all_lag_vals = [resolved[fn] for fn, _, _ in lag_specs if fn in resolved]
+            resolved["Real_Used_Volume_RollingMean_24H"] = float(np.mean(all_lag_vals)) if all_lag_vals else float(resolved["Real_Used_Volume_Lag_24H"])
+            resolved["Real_Used_Volume_RollingStd_24H"] = float(np.std(all_lag_vals)) if len(all_lag_vals) > 1 else 0.0
+            resolved["Real_Used_Volume_RollingMax_24H"] = float(np.max(all_lag_vals)) if all_lag_vals else float(resolved["Real_Used_Volume_Lag_24H"])
         else:
             resolved["Real_Used_Volume_RollingMean_24H"] = float(resolved["Real_Used_Volume_Lag_24H"])
             resolved["Real_Used_Volume_RollingStd_24H"] = 0.0
             resolved["Real_Used_Volume_RollingMax_24H"] = float(resolved["Real_Used_Volume_Lag_24H"])
             degraded_reasons.append("load_rolling_history_unavailable")
 
+        if degraded_reasons:
+            log.log(5, "⚡ Lag resolution degraded for %s: %s", location, sorted(set(degraded_reasons)))
         return resolved, sorted(set(degraded_reasons))
 
     def _build_row(self, **kwargs) -> tuple[pd.DataFrame, List[str]]:
@@ -443,6 +492,7 @@ class ElectricityModelService:
 
     def _build_degraded_response(self, reason: str, model_path: str, **kwargs) -> dict:
         """Return a success response with explicit degraded-mode metadata."""
+        log.warning("⚡ Degraded response: reason=%s model_path=%s", reason, model_path)
 
         pred, lower, upper = self._heuristic_fallback_estimate(**kwargs)
         region = normalize_region_slug(kwargs.get("location"))
@@ -479,7 +529,11 @@ class ElectricityModelService:
 
     def predict(self, **kwargs) -> dict:
         """Predict electricity load for one half-hour slot."""
-        model_path = self._resolve_model_path(kwargs.get("location"))
+        log.log(5, "⚡ predict() called location=%s datetime=%s", kwargs.get("location"), kwargs.get("datetime_str"))
+        model_path = self._resolve_model_path(
+            kwargs.get("location"),
+            horizon_hours=kwargs.pop("horizon_hours", None),
+        )
         art = self._load_artifact_for_path(model_path)
         if art is None:
             return self._build_degraded_response(
@@ -502,6 +556,12 @@ class ElectricityModelService:
                 )
 
             pred = float(art["pipeline"].predict(df[feature_names])[0])
+
+            # Apply diurnal correction — injects realistic time-of-day variation
+            dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
+            dt = pd.to_datetime(dt_str)
+            season = kwargs.get("season") or _SEASON_FOR_MONTH.get(dt.month, "Spring")
+            pred = apply_diurnal_correction(pred, dt.hour, season)
 
             m = art.get("test_metrics", {})
             mape = m.get("MAPE_%", 8.0) / 100
@@ -589,133 +649,101 @@ class ElectricityModelService:
                 **kwargs,
             )
 
+    @staticmethod
+    def _interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> float:
+        """Interpolate temperature for a given hour between daily min and max.
+
+        Uses a sinusoidal approximation: minimum around 5 AM, maximum around 2 PM.
+        """
+        # Phase: 0 at hour 5 (min), pi at hour 14 (max), 2*pi at hour 5+24
+        phase = 2 * np.pi * ((hour - 5) % 24) / 24.0
+        # cosine goes from 1 (min) to -1 (max)
+        mid = (temp_min + temp_max) / 2.0
+        amp = (temp_max - temp_min) / 2.0
+        return float(mid - amp * np.cos(phase))
+
     def predict_for_weather(
         self,
         location:     str,
         days:         int = 7,
         forecast_temp: float = 20.0,
         forecast_humidity: float = 65.0,
-        season:       str = "Autumn",
+        season:       Optional[str] = None,
         **extra,
     ) -> dict:
         """High-level helper called from weather prediction routes."""
-        now = datetime.now()
-        results = []
-        slot_details = []
-        hourly_series = []
-        for day_offset in range(days):
-            day_dt = now + timedelta(days=day_offset)
-            for hour in range(24):
-                dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
-                temp_offset = 2 if 10 <= hour <= 18 else -2
-                pred = self.predict(
-                    location=location,
-                    datetime_str=dt.isoformat(),
-                    season=season,
-                    day_of_week=dt.strftime("%A"),
-                    forecast_temp=forecast_temp + temp_offset,
-                    forecast_humidity=forecast_humidity,
-                    is_weekend=1 if dt.weekday() >= 5 else 0,
-                    **extra,
-                )
-                if pred["success"]:
-                    load_mw = pred["predicted_load_mw"]
-                    results.append(load_mw)
-                    slot_details.append(pred)
-                    hourly_series.append({
-                        "datetime": dt.isoformat(),
-                        "load_mw": round(load_mw, 2),
-                    })
+        log.info("⚡ predict_for_weather location=%s days=%d temp=%.1f humidity=%.1f", location, days, forecast_temp, forecast_humidity)
+        from backend.forecast_pipeline import ForecastPipeline
 
-        if not results:
-            return {
-                "success": False,
-                "error": "No predictions generated",
-                "degraded_mode": True,
-                "degraded_reasons": ["no_prediction_slots_succeeded"],
-            }
-
-        avg = round(float(np.mean(results)), 2)
-        peak = round(float(np.max(results)), 2)
-        low  = round(float(np.min(results)), 2)
-
-        art = self._artifact
-        m = art.get("test_metrics", {}) if art else {}
-        r2 = m.get("R2") if isinstance(m, dict) else None
-        mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None
-        mae_mw = m.get("MAE") if isinstance(m, dict) else None
-        metrics_available = all(
-            isinstance(metric, (int, float))
-            for metric in (r2, mape_pct, mae_mw)
+        pipeline = ForecastPipeline(
+            service=self,
+            location=location,
+            days=days,
+            forecast_temp=forecast_temp,
+            forecast_humidity=forecast_humidity,
+            season=season,
+            **extra,
         )
-        if isinstance(r2, (int, float)) and r2 >= 0.90:
-            conf_level = "High"
-        elif isinstance(r2, (int, float)) and r2 >= 0.80:
-            conf_level = "Medium"
-        else:
-            conf_level = "Low"
+        return pipeline.run()
 
-        degraded_mode = any(item.get("degraded_mode") for item in slot_details)
-        degraded_reasons = sorted(
-            {
-                reason
-                for item in slot_details
-                for reason in (item.get("degraded_reasons") or [])
-            }
+    def predict_for_weather_orchestrated(
+        self,
+        location: str,
+        days: int = 7,
+        forecast_temp: float = 20.0,
+        forecast_humidity: float = 65.0,
+        season: Optional[str] = None,
+        workflow_id: Optional[str] = None,
+        websocket_service: Any = None,
+        observability_service: Any = None,
+        **extra,
+    ) -> dict:
+        """LangGraph-orchestrated numerical forecast path.
+
+        Falls back to the direct pipeline when orchestration is unavailable.
+        """
+        log.info(
+            "⚡ predict_for_weather_orchestrated location=%s days=%d temp=%.1f humidity=%.1f",
+            location,
+            days,
+            forecast_temp,
+            forecast_humidity,
         )
+        try:
+            from backend.forecast_orchestration_graph import ForecastOrchestrationGraph
 
-        exemplar = slot_details[0] if slot_details else {}
-        model_type = art.get("model_type", "unknown") if art else exemplar.get("model_type", "heuristic_fallback")
-        if degraded_mode and not art:
-            conf_level = "Low"
-
-        if metrics_available and not degraded_mode:
-            prediction_text = (
-                f"Based on the trained {(art or {}).get('model_type', 'ML')} model "
-                f"(R²={float(r2):.3f}, "
-                f"MAPE={float(mape_pct):.2f}%), the predicted electricity load for "
-                f"{location} over the next {days} days averages {avg:.1f} MW "
-                f"(peak {peak:.1f} MW, low {low:.1f} MW). "
-                f"The model was trained on 365 days of Tokyo Hydropower data and captures "
-                f"seasonal, weather, and demand patterns without accessing the original CSV."
+            graph = ForecastOrchestrationGraph(
+                service=self,
+                websocket_service=websocket_service,
+                observability_service=observability_service,
             )
-        else:
-            prediction_text = (
-                f"Electricity load forecast generated for {location} over the next {days} days "
-                f"(average {avg:.1f} MW, peak {peak:.1f} MW, low {low:.1f} MW). "
-                f"Model quality metrics are unavailable for this response because fallback/degraded "
-                f"execution path was used."
+            state = graph.run(
+                location=location,
+                days=days,
+                forecast_temp=forecast_temp,
+                forecast_humidity=forecast_humidity,
+                season=season,
+                extra_kwargs=extra,
+                workflow_id=workflow_id,
             )
+            response = state.get("pipeline_response") if isinstance(state, dict) else None
+            if isinstance(response, dict):
+                return response
+        except Exception as exc:
+            log.warning("⚡ Orchestrated forecast failed, falling back to direct pipeline: %s", exc)
 
-        return {
-            "success":            True,
-            "method":             "electricity_model_pkl",
-            "location":           location,
-            "prediction_days":    days,
-            "predicted_avg_mw":   avg,
-            "predicted_peak_mw":  peak,
-            "predicted_low_mw":   low,
-            "confidence_level":   conf_level,
-            "prediction": prediction_text,
-            "degraded_mode":      degraded_mode,
-            "degraded_reasons":   degraded_reasons,
-            "model_info": {
-                "model_type":   model_type,
-                "r2_score":     float(r2) if isinstance(r2, (int, float)) else None,
-                "mape_pct":     float(mape_pct) if isinstance(mape_pct, (int, float)) else None,
-                "mae_mw":       float(mae_mw) if isinstance(mae_mw, (int, float)) else None,
-                "model_metrics_available": metrics_available and not degraded_mode,
-                "metrics_status": "available" if (metrics_available and not degraded_mode) else "unavailable",
-                "trained_at":   str((art or {}).get("trained_at", "unknown"))[:19],
-                # Use .get() with fallback so missing 'version' never raises KeyError
-                "version":      (art or {}).get("version", "1.0"),
-            },
-            "hourly_series": hourly_series,
-            "error": None,
-        }
+        return self.predict_for_weather(
+            location=location,
+            days=days,
+            forecast_temp=forecast_temp,
+            forecast_humidity=forecast_humidity,
+            season=season,
+            **extra,
+        )
 
     def get_model_info(self) -> dict:
         """Return model metadata for status/monitoring endpoints."""
+        log.debug("⚡ get_model_info called pkl_path=%s", self.PKL_PATH)
         if not self._load():
             return {
                 "available":  False,

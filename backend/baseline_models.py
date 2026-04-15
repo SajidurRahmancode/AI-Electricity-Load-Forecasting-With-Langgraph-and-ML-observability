@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -79,6 +82,7 @@ def evaluate_baselines(
     step_per_day: int = 48,
 ) -> BaselinePredictions:
     """Compute all required baseline predictions for a fold."""
+    log.debug("evaluate_baselines: full=%d train=%d test=%d target=%s", len(full_df), len(train_df), len(test_df), target_col)
 
     full_series = full_df[target_col]
     test_index = test_df.index

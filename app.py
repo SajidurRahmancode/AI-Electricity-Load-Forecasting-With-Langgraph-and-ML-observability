@@ -2,6 +2,7 @@ import os
 import logging
 import atexit
 import secrets
+import time
 import traceback
 import uuid
 from datetime import timedelta
@@ -24,6 +25,7 @@ DB_INIT_ERROR = None
 _BOOT_HOOKS_COMPLETED = False
 _JMA_SCHEDULER = None
 _RETRAIN_SCHEDULER = None
+_ACTUAL_LOAD_SCHEDULER = None
 
 # Environment Variables & Logging
 load_dotenv()
@@ -246,6 +248,22 @@ def create_app():
         return _format_html_error_response(500, payload["error"], payload["message"], trace_id)
 
     @app.before_request
+    def _log_request_start():
+        request._start_time = time.time()
+        if not request.path.startswith('/static'):
+            logger.debug(">>> %s %s from %s", request.method, request.path, request.remote_addr)
+
+    @app.after_request
+    def _log_request_end(response):
+        if not request.path.startswith('/static'):
+            elapsed = (time.time() - getattr(request, '_start_time', time.time())) * 1000
+            logger.info(
+                "<<< %s %s -> %d (%.1fms)",
+                request.method, request.path, response.status_code, elapsed,
+            )
+        return response
+
+    @app.before_request
     def check_db_ready():
         # Allow health checks and static files without DB
         if request.path.startswith('/static') or request.path == '/health':
@@ -253,6 +271,7 @@ def create_app():
 
         # If DB is not ready, and it's an API call or POST, return 503
         if not IS_DB_READY and (request.path.startswith('/api/') or request.method == 'POST'):
+            logger.warning("503 DB not ready: %s %s", request.method, request.path)
             return jsonify({
                 "error": "Service Temporarily Unavailable",
                 "message": "The system is currently initializing the database. Please try again in a few seconds.",
@@ -354,7 +373,7 @@ def hydrate_observability_state():
 
 def run_boot_hooks(app: Flask, debug_mode: bool = False, source: str = 'runtime') -> bool:
     """Run optional runtime initialization hooks exactly once per process."""
-    global _BOOT_HOOKS_COMPLETED, _JMA_SCHEDULER, _RETRAIN_SCHEDULER
+    global _BOOT_HOOKS_COMPLETED, _JMA_SCHEDULER, _RETRAIN_SCHEDULER, _ACTUAL_LOAD_SCHEDULER
 
     if _BOOT_HOOKS_COMPLETED and not _is_truthy_env('ALLOW_BOOT_HOOKS_RERUN', 'false'):
         logger.info("⏭️ Boot hooks already executed in this process; skipping duplicate run.")
@@ -418,6 +437,14 @@ def run_boot_hooks(app: Flask, debug_mode: bool = False, source: str = 'runtime'
                 logger.info("⏭️ RETRAIN_SCHEDULER_ON_BOOT=false; skipping drift retrain scheduler.")
         else:
             logger.info("⏭️ ENABLE_DRIFT_RETRAIN_AUTOMATION=false; skipping drift retrain scheduler.")
+
+        if _is_truthy_env('ACTUAL_LOAD_SCHEDULER_ON_BOOT', 'true'):
+            if _ACTUAL_LOAD_SCHEDULER is None:
+                _ACTUAL_LOAD_SCHEDULER = start_actual_load_scheduler()
+            else:
+                logger.info("⏭️ Actual-load scheduler already running; skipping duplicate start.")
+        else:
+            logger.info("⏭️ ACTUAL_LOAD_SCHEDULER_ON_BOOT=false; skipping actual-load scheduler.")
     else:
         logger.warning("⚠️ Skipping scheduler starts — DB not ready.")
 
@@ -568,16 +595,81 @@ def start_retrain_scheduler():
         return None
 
 
+# ---------------------------------------------------------------------------
+# APScheduler — Auto-actual-load ingestion background job
+# ---------------------------------------------------------------------------
+
+def _run_actual_load_ingestion_job():
+    """APScheduler job: fetch yesterday's actual demand and ingest into feedback loop."""
+    with app.app_context():
+        try:
+            from backend.tepco_actual_load import fetch_tepco_actual_demand, ingest_actual_demand
+            from backend.ml_observability import observability
+
+            result = fetch_tepco_actual_demand()
+            if not result.get("success"):
+                logger.warning("⚠️ Actual load fetch failed: %s", result)
+                return
+
+            ingestion = ingest_actual_demand(
+                records=result["records"],
+                region="tokyo",
+                observability=observability,
+            )
+            logger.info(
+                "⏰ Auto actual-load ingestion done: %d/%d matched, source=%s, date=%s",
+                ingestion.get("matched_and_ingested", 0),
+                ingestion.get("total_records", 0),
+                result.get("source", "unknown"),
+                result.get("date", "unknown"),
+            )
+        except Exception as exc:
+            logger.warning("⚠️ Scheduled actual-load ingestion failed: %s", exc)
+
+
+def start_actual_load_scheduler():
+    """Start APScheduler for periodic actual-load ingestion from TEPCO."""
+    try:
+        from apscheduler.schedulers.background import BackgroundScheduler
+        interval = int(os.getenv("ACTUAL_LOAD_INTERVAL_MINUTES", "1440"))
+
+        scheduler = BackgroundScheduler(daemon=True)
+        scheduler.add_job(
+            _run_actual_load_ingestion_job,
+            trigger="interval",
+            minutes=interval,
+            id="actual_load_ingestion",
+            replace_existing=True,
+            max_instances=1,
+        )
+        scheduler.start()
+        atexit.register(lambda: scheduler.shutdown(wait=False))
+        logger.info(
+            "✅ Actual-load ingestion scheduler started — interval: every %d minutes",
+            interval,
+        )
+        return scheduler
+    except ImportError:
+        logger.warning(
+            "⚠️ APScheduler not installed — automatic actual-load ingestion disabled. "
+            "Install with: pip install apscheduler"
+        )
+        return None
+    except Exception as exc:
+        logger.warning("⚠️ Failed to start actual-load scheduler: %s", exc)
+        return None
+
+
 if __name__ == '__main__':
     debug_mode = _is_truthy_env('APP_DEBUG', os.getenv('FLASK_DEBUG', 'true'))
     run_boot_hooks(app, debug_mode=debug_mode, source='__main__')
 
-    print("🚀 Starting AI-Powered Electricity Load Forecasting App...")
-    print("=" * 60)
-    print(f"🌐 Web App: http://localhost:5000")
-    print(f"🔑 Auth:    http://localhost:5000/auth/login")
-    print(f"📊 API:     http://localhost:5000/api/forecast")
-    print(f"🗄️ DB:      XAMPP MySQL — electricity_load_db")
-    print("=" * 60)
+    logger.info("Starting AI-Powered Electricity Load Forecasting App...")
+    logger.info("=" * 60)
+    logger.info("Web App: http://localhost:5000")
+    logger.info("Auth:    http://localhost:5000/auth/login")
+    logger.info("API:     http://localhost:5000/api/forecast")
+    logger.info("DB:      XAMPP MySQL — electricity_load_db")
+    logger.info("=" * 60)
 
     socketio.run(app, debug=debug_mode, port=5000, host='0.0.0.0', allow_unsafe_werkzeug=True)

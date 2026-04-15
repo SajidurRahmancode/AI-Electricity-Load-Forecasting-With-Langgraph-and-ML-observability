@@ -184,12 +184,10 @@ class WeatherPredictionService:
             self.data = pd.read_csv(self.csv_path)
             self.data['Datetime'] = pd.to_datetime(self.data['Datetime'])
             self.data = self.data.sort_values('Datetime')
-            print(f"Loaded {len(self.data)} records from CSV")
-            logger.info(f"📊 CSV data loaded: {len(self.data)} records")
+            logger.info("📊 CSV data loaded: %d records from %s", len(self.data), self.csv_path)
             
         except Exception as e:
-            logger.error(f"❌ Error loading CSV data: {e}")
-            print(f"Error loading CSV data: {e}")
+            logger.error("Error loading CSV data: %s", e)
             self.data = None
             raise
 
@@ -546,6 +544,7 @@ Data Quality: Based on {len(self.data)} historical records from Japanese power g
         Returns:
             tuple: (prediction_text: str, forecast_days: list[dict])
         """
+        logger.debug("Creating statistical forecast: location=%s days=%d", location, prediction_days)
         try:
             # Analyze recent trends
             if len(recent_data) > 1:

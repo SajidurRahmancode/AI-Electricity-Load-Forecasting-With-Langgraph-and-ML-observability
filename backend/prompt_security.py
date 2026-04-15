@@ -33,6 +33,7 @@ class PromptSecurityGuard:
     """Validates user-supplied text for injection threats."""
 
     def validate_location(self, location: str) -> ValidationResult:
+        logger.debug("Validating location input: %r", location[:50] if isinstance(location, str) else type(location))
         if not isinstance(location, str):
             return ValidationResult(
                 is_safe=False, sanitized_input="",

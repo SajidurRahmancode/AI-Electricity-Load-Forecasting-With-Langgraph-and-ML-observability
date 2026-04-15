@@ -67,8 +67,10 @@ This application combines traditional web development with modern AI technologie
 ### Observability & Infrastructure
 - **📈 ML Observability**: Per-request JSONL tracing with `trace_id`, latency, method, fallback flags
 - **📊 Live Metrics Endpoint**: Rolling p50/p95/p99 latency + success rate at `GET /api/monitoring/dashboard`
+- **📋 Forecast Health Dashboard**: Business metrics (MAPE, RMSE, bias, high-load miss rate) with configurable alert thresholds, historical snapshots, and recency filtering (`max_age_hours`)
 - **🌐 WebSocket Agent Monitor**: Real-time LangGraph agent progress streamed to frontend via Flask-SocketIO
 - **🗂️ Pydantic v2 Schemas**: Typed request/response validation
+- **🌏 JMA Weather Pipeline**: Just-in-time Japan Meteorological Agency scraping with per-day feature extraction (temp interpolation, cloud cover, rain, solar, humidity estimation)
 
 ### User Experience
 - **🃏 Structured Day Cards**: Every forecast (3–14 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
@@ -154,11 +156,26 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
 │   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
 │   ├── 🏠 lmstudio_service.py        # Local LLM + cache management
-│   ├── ⚡ electricity_model_service.py # Random Forest load forecasting
+│   ├── ⚡ electricity_model_service.py # Random Forest load forecasting (self-bootstrap lag strategy)
+│   ├── 🔗 forecast_pipeline.py       # Staged ForecastPipeline extracted from predict_for_weather()
+│   ├── 🌏 jma_weather_features.py    # JMA weather scraper → model feature pipeline
+│   ├── 🚨 drift_alerter.py           # Drift detection alerting state machine
+│   ├── 📡 tepco_actual_load.py       # TEPCO actual-load fetch & synthetic fallback
 │   ├── 🎭 ensemble_service.py        # Weighted weather/load voting
+│   ├── 📋 model_registry.py          # Regional model path resolution & slug normalization
 │   └── 🔌 websocket_service.py       # Progress streaming for agents
-├── 💻 frontend/                      # React/Bootstrap frontend (built files)
+├── 💻 frontend/                      # Jinja2/Bootstrap frontend
+├── 🛠️ scripts/
+│   └── check_migrations.sh           # Alembic migration drift check (CI / pre-commit)
+├── ⚙️ .pre-commit-config.yaml        # Pre-commit hooks (Alembic drift check)
 ├── 🧪 test_eval_pipeline.py          # 64-test security/ML suite
+├── 🧪 test_forecast_pipeline.py      # 31-test ForecastPipeline stage-level unit tests
+├── 🧪 test_prediction_horizons.py    # 20-test 24h/48h/72h prediction integration tests
+├── 🧪 test_forecast_health_endpoints.py # 10-test forecast health & actual-load ingestion
+├── 🧪 test_jma_weather_features.py   # 23-test JMA weather feature pipeline
+├── 🧪 test_drift_alerter.py          # 18-test drift alerting state machine
+├── 🧪 test_tepco_actual_load.py      # 14-test TEPCO fetch & synthetic fallback
+├── 🧪 test_frontend_smoke.py         # 12-test frontend Chart.js & template hygiene
 └── 🐚 start_app.ps1                  # One-click startup script (Windows)
 ```
 
@@ -356,6 +373,7 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 | POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
 | POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
 | POST | `/api/forecast/actual-load` | Deterministic forecast feedback ingestion (`forecast_id` or composite key) |
+| GET | `/api/forecast/health` | Forecast quality metrics, alert flags, and historical snapshots |
 
 All prediction endpoints accept:
 { "location": "Tokyo", "timeframe": 7 }
@@ -504,6 +522,17 @@ pip install -r requirements.txt --force-reinstall --no-cache-dir
 python test_eval_pipeline.py      # auth, rate limiter, circuit breaker,
                                   # prompt security, validators, observability
 
+# Electricity model, pipeline, & observability tests (145 tests)
+python -m pytest test_forecast_pipeline.py \
+                 test_prediction_horizons.py \
+                 test_jma_weather_features.py \
+                 test_forecast_health_endpoints.py \
+                 test_electricity_fallback_contract.py \
+                 test_electricity_service_routing.py \
+                 test_drift_alerter.py \
+                 test_tepco_actual_load.py \
+                 test_frontend_smoke.py -v
+
 # Manual API testing (all day counts — requires login cookie)
 curl -X POST http://localhost:5000/api/forecast/predict-langgraph \
   -H "Content-Type: application/json" \
@@ -539,13 +568,25 @@ python app.py  # Will show detailed debug information
 
 ## 🔮 Future Roadmap
 
-### ✅ Completed (Feb 2026)
+### ✅ Completed (Feb–Apr 2026)
 - **✅ LangGraph 5-Agent Pipeline**: Full multi-agent weather prediction
 - **✅ Extended Forecasts**: 3–14 day structured day cards, all Qwen3-powered
 - **✅ Ensemble Methods**: Ensemble service combining multiple AI approaches
 - **✅ Rate Limiting + Prompt Security**: Token bucket + 18-pattern injection protection
 - **✅ Circuit Breakers**: Fault isolation for all AI services
 - **✅ ML Observability**: JSONL tracing + rolling p50/p95/p99 metrics
+- **✅ JMA Weather Integration**: Live JMA scraping → model features (temp, humidity, cloud, rain, solar) with per-day interpolation
+- **✅ Self-Bootstrap Lag Strategy**: Forward forecasts use earlier predictions as surrogate lag values for temporal coherence
+- **✅ Forecast Health Dashboard**: Business metrics (MAPE, bias, high-load miss rate), alert thresholds, historical snapshots, and recency filtering
+- **✅ Actual-Load Feedback Loop**: Deterministic ingestion via `forecast_id` or composite key with replay/rate-limit guards
+- **✅ Hard/Soft Degraded Tier Classification**: Only model-can't-run issues trigger degraded mode; lag-bootstrap and quantile-pack issues are informational
+- **✅ Regional Model Routing**: Per-region model artifacts with slug normalization and Windows path cache-key consistency
+- **✅ Drift Alerting**: State-machine drift alerter — fires on ok→critical transitions, webhook dispatch, per-region tracking, configurable alert history
+- **✅ Auto Actual-Load Ingestion**: APScheduler daily job fetching TEPCO demand data with synthetic diurnal fallback
+- **✅ Chart.js Hourly Load Chart**: Interactive line chart with gradient fill, avg reference line, and smart tick skipping replacing CSS bar chart
+- **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
+- **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
+- **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
 
 ### Planned Features
 - **🌍 Multi-location Support**: Global weather predictions with location validation
@@ -557,7 +598,7 @@ python app.py  # Will show detailed debug information
 
 ### AI Enhancements
 - **🧠 Model Fine-tuning**: Domain-specific weather prediction LoRA adapters
-- **🔍 Real-time Data**: Live weather API integration (JMA, OpenWeatherMap)
+- **🔍 Real-time Data**: Additional live weather API integration (OpenWeatherMap, etc.)
 - **🎯 Location-specific Models**: Regional seasonal pattern learning
 - **📝 Natural Language**: Conversational forecast queries via LangGraph
 

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,6 +56,7 @@ def evaluate_training_dataframe(
     config: dict | None = None,
 ) -> QualityGateResult:
     """Evaluate whether a training dataframe is safe to train on."""
+    log.debug("evaluate_training_dataframe: rows=%d cols=%d", len(df), len(df.columns))
 
     cfg = {**DEFAULT_GATE_CONFIG, **(config or {})}
     failures: list[str] = []
@@ -167,6 +171,10 @@ def evaluate_training_dataframe(
             failures.append("Forecast rainfall range violations exceed threshold")
 
     passed = len(failures) == 0
+    if passed:
+        log.info("Quality gate PASSED: rows=%d warnings=%d", len(df), len(warnings))
+    else:
+        log.warning("Quality gate FAILED: %d failures: %s", len(failures), "; ".join(failures))
     return QualityGateResult(
         passed=passed,
         failures=failures,

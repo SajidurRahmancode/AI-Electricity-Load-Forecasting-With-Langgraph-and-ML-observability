@@ -56,6 +56,12 @@
     gap: 0.6rem;
 }
 
+.health-sparkline-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem 0.8rem;
+}
+
 .health-kpi-item {
     background: #f8f9fa;
     border: 1px solid #e9ecef;
@@ -153,6 +159,10 @@
                             </div>
                             <button type="submit" class="btn btn-warning w-100" id="electricitySubmitBtn">
                                 <i class="fas fa-bolt me-1"></i>Run Electricity Forecast
+                                <span id="healthBadgeInline" class="ms-2" style="display:none;" title="Forecast health status"></span>
+                            </button>
+                            <button type="button" class="btn btn-outline-warning w-100 mt-2" id="compareHorizonsBtn">
+                                <i class="fas fa-layer-group me-1"></i>Compare 24h / 48h / 72h
                             </button>
                             <div class="mt-2 small text-muted">
                                 The main endpoint now uses the RandomForest model trained on the
@@ -190,6 +200,10 @@
                             <i class="fas fa-bolt" style="font-size: 2.5rem; opacity: 0.4;"></i>
                             <p class="mt-2 mb-0">Run a forecast to see predicted demand and summary metrics here.</p>
                         </div>
+                    </div>
+                    <div class="forecast-card d-none" id="comparisonResultsCard">
+                        <h5 class="mb-3"><i class="fas fa-layer-group me-2 text-warning"></i>Horizon Comparison — Tokyo</h5>
+                        <div id="comparisonResults"></div>
                     </div>
                 </div>
             </div>
@@ -263,5 +277,6 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="{{ url_for('static', filename='js/forecast.js') }}"></script>
 {% endblock %}

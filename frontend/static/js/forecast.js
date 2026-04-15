@@ -135,14 +135,39 @@ function renderForecastHealthCard(payload, region) {
         return;
     }
 
+    const orderedSnaps = snapshots.slice().reverse();
     const missTrend = buildSparklineSvg(
-        snapshots.slice().reverse().map(item => item.high_load_miss_rate_pct),
+        orderedSnaps.map(item => item.high_load_miss_rate_pct),
         '#f08c00',
     );
     const mapeTrend = buildSparklineSvg(
-        snapshots.slice().reverse().map(item => item.mape_pct),
+        orderedSnaps.map(item => item.mape_pct),
         '#0ca678',
     );
+    const biasTrend = buildSparklineSvg(
+        orderedSnaps.map(item => item.bias_pct),
+        '#e03131',
+    );
+    const rmseTrend = buildSparklineSvg(
+        orderedSnaps.map(item => item.rmse_mw),
+        '#7048e8',
+    );
+
+    // 7-day trend time label from snapshot dates
+    let trendLabel = '7-day trend';
+    if (snapshots.length >= 2) {
+        const newest = snapshots[0]?.captured_at;
+        const oldest = snapshots[snapshots.length - 1]?.captured_at;
+        if (newest && oldest) {
+            const fmtDate = (iso) => {
+                try { return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+                catch { return ''; }
+            };
+            const oldStr = fmtDate(oldest);
+            const newStr = fmtDate(newest);
+            if (oldStr && newStr) trendLabel = `${oldStr} — ${newStr}`;
+        }
+    }
 
     const activeFlagLabels = Object.entries(flags)
         .filter(([_, value]) => value)
@@ -180,13 +205,26 @@ function renderForecastHealthCard(payload, region) {
             </div>
         </div>
 
-        <div class="mt-2">
-            <div class="health-kpi-label">Miss Rate Trend</div>
-            ${missTrend}
+        <div class="mt-2 mb-1">
+            <div class="health-kpi-label text-muted" style="font-size:0.7rem">${trendLabel}</div>
         </div>
-        <div class="mt-1">
-            <div class="health-kpi-label">MAPE Trend</div>
-            ${mapeTrend}
+        <div class="health-sparkline-grid">
+            <div>
+                <div class="health-kpi-label" style="color:#f08c00">Miss Rate</div>
+                ${missTrend}
+            </div>
+            <div>
+                <div class="health-kpi-label" style="color:#0ca678">MAPE</div>
+                ${mapeTrend}
+            </div>
+            <div>
+                <div class="health-kpi-label" style="color:#e03131">Bias %</div>
+                ${biasTrend}
+            </div>
+            <div>
+                <div class="health-kpi-label" style="color:#7048e8">RMSE MW</div>
+                ${rmseTrend}
+            </div>
         </div>
         ${alertsBlock}
     `;
@@ -200,6 +238,7 @@ async function refreshForecastHealth(region) {
         host.innerHTML = '<div class="health-mini-note">Refreshing health metrics...</div>';
         const payload = await callForecastHealthApi(region);
         renderForecastHealthCard(payload, region);
+        updateHealthBadgeInline(payload);
     } catch (err) {
         host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Health fetch failed: ${err.message}</div>`;
     }
@@ -380,6 +419,7 @@ function renderElectricityForecast(targetId, data) {
     const modelInfo = data.model_info || {};
     const degradedMode = Boolean(data.degraded_mode);
     const degradedReasons = Array.isArray(data.degraded_reasons) ? data.degraded_reasons : [];
+    const dataQualityNotes = Array.isArray(data.data_quality_notes) ? data.data_quality_notes : [];
 
     const modelType = (modelInfo.model_type || '').toLowerCase();
     const isRandomForest = modelType === 'randomforest' || method.includes('rf');
@@ -406,13 +446,13 @@ function renderElectricityForecast(targetId, data) {
     const suppressMetrics = degradedMode || metricsExplicitlyUnavailable || hasPlaceholderZeroMetrics;
 
     const metrics = [];
-    if (!suppressMetrics && modelInfo.r2_score != null) metrics.push(`R² ${(modelInfo.r2_score).toFixed ? modelInfo.r2_score.toFixed(3) : modelInfo.r2_score}`);
+    if (!suppressMetrics && modelInfo.r2_score != null) metrics.push(`R\u00B2 ${(modelInfo.r2_score).toFixed ? modelInfo.r2_score.toFixed(3) : modelInfo.r2_score}`);
     if (!suppressMetrics && modelInfo.mape_pct != null) metrics.push(`MAPE ${modelInfo.mape_pct.toFixed ? modelInfo.mape_pct.toFixed(2) : modelInfo.mape_pct}%`);
     if (!suppressMetrics && modelInfo.mae_mw != null) metrics.push(`MAE ${modelInfo.mae_mw.toFixed ? modelInfo.mae_mw.toFixed(1) : modelInfo.mae_mw} MW`);
-    const metricsText = metrics.join(' · ');
+    const metricsText = metrics.join(' \u00B7 ');
 
     let degradedNotice = '';
-    if (degradedMode || suppressMetrics) {
+    if (degradedMode) {
         const reasonText = degradedReasons.length > 0
             ? degradedReasons.join(', ')
             : 'fallback_or_unavailable_model_metrics';
@@ -420,6 +460,13 @@ function renderElectricityForecast(targetId, data) {
             <div class="alert alert-warning mt-2 mb-0 py-2">
                 <i class="fas fa-exclamation-triangle me-2"></i>
                 <strong>Degraded mode:</strong> Model quality metrics unavailable for this forecast (${reasonText}).
+            </div>
+        `;
+    } else if (dataQualityNotes.length > 0) {
+        degradedNotice = `
+            <div class="alert alert-info mt-2 mb-0 py-2">
+                <i class="fas fa-info-circle me-2"></i>
+                <small>Using self-bootstrapped load history for this forward forecast.</small>
             </div>
         `;
     }
@@ -470,60 +517,116 @@ function renderElectricityForecast(targetId, data) {
             </div>
         </div>
         ${summaryText ? `<div class="alert alert-light border text-start"><i class="fas fa-align-left me-2 text-warning"></i>${summaryText}</div>` : ''}
-        ${_buildHourlyChart(data.hourly_series, avg)}
+        ${_buildHourlyChartHtml(data.hourly_series)}
     `;
+
+    // Initialize Chart.js after DOM insertion
+    _initHourlyLoadChart('hourlyLoadChart', data.hourly_series, avg);
 }
 
-function _buildHourlyChart(series, avg) {
+// ---------- Chart.js hourly load chart ----------
+
+let _hourlyChartInstance = null;
+
+function _buildHourlyChartHtml(series) {
     if (!Array.isArray(series) || series.length === 0) return '';
-
-    const values = series.map(s => s.load_mw);
-    const minVal = Math.min(...values);
-    const maxVal = Math.max(...values);
-    const range = maxVal - minVal || 1;
-    const chartHeight = 180;
-
-    const bars = series.map((s, i) => {
-        const pct = ((s.load_mw - minVal) / range);
-        const height = Math.max(4, Math.round(pct * chartHeight));
-        const dt = new Date(s.datetime);
-        const hourLabel = dt.getHours().toString().padStart(2, '0') + ':00';
-        const dateLabel = (dt.getMonth() + 1) + '/' + dt.getDate();
-
-        let color;
-        if (avg && s.load_mw > avg * 1.02) color = '#dc3545';
-        else if (avg && s.load_mw < avg * 0.98) color = '#28a745';
-        else color = '#ffc107';
-
-        const showDateSep = i > 0 && new Date(series[i - 1].datetime).getDate() !== dt.getDate();
-        const dateSep = showDateSep
-            ? `<div style="position:absolute;top:-18px;left:-2px;font-size:0.6rem;color:#6c757d;white-space:nowrap;">${dateLabel}</div>`
-            : (i === 0 ? `<div style="position:absolute;top:-18px;left:0;font-size:0.6rem;color:#6c757d;white-space:nowrap;">${dateLabel}</div>` : '');
-
-        const showHourLabel = series.length <= 24 ? true : (dt.getHours() % 6 === 0);
-
-        return `<div style="position:relative;flex:1;display:flex;flex-direction:column;align-items:center;min-width:0;" title="${dateLabel} ${hourLabel} — ${s.load_mw.toFixed(1)} MW">
-            ${dateSep}
-            <div style="flex:1;display:flex;align-items:flex-end;width:100%;justify-content:center;">
-                <div style="width:70%;max-width:14px;height:${height}px;background:${color};border-radius:2px 2px 0 0;transition:height 0.3s;"></div>
-            </div>
-            ${showHourLabel ? `<div style="font-size:0.55rem;color:#888;margin-top:2px;white-space:nowrap;">${hourLabel}</div>` : `<div style="height:0.55rem;margin-top:2px;"></div>`}
-        </div>`;
-    }).join('');
-
     return `
         <div class="mt-3">
-            <h6 class="text-muted mb-2"><i class="fas fa-chart-bar me-2"></i>Hourly Load Profile (${series.length}h)</h6>
-            <div style="display:flex;align-items:flex-end;height:${chartHeight + 30}px;padding-top:20px;gap:1px;overflow-x:auto;">
-                ${bars}
-            </div>
-            <div class="d-flex justify-content-center gap-3 mt-2" style="font-size:0.75rem;">
-                <span><span style="display:inline-block;width:10px;height:10px;background:#28a745;border-radius:2px;"></span> Below avg</span>
-                <span><span style="display:inline-block;width:10px;height:10px;background:#ffc107;border-radius:2px;"></span> Near avg</span>
-                <span><span style="display:inline-block;width:10px;height:10px;background:#dc3545;border-radius:2px;"></span> Above avg</span>
+            <h6 class="text-muted mb-2"><i class="fas fa-chart-line me-2"></i>Hourly Load Profile (${series.length}h)</h6>
+            <div style="position:relative; height:220px;">
+                <canvas id="hourlyLoadChart"></canvas>
             </div>
         </div>
     `;
+}
+
+function _initHourlyLoadChart(canvasId, series, avg) {
+    if (!Array.isArray(series) || series.length === 0) return;
+    if (typeof Chart === 'undefined') return;
+
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+
+    // Destroy previous chart to avoid canvas reuse issues
+    if (_hourlyChartInstance) {
+        _hourlyChartInstance.destroy();
+        _hourlyChartInstance = null;
+    }
+
+    const labels = series.map(s => {
+        const dt = new Date(s.datetime);
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        return dayNames[dt.getDay()] + ' ' + dt.getHours().toString().padStart(2, '0') + ':00';
+    });
+    const values = series.map(s => s.load_mw);
+
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createLinearGradient(0, 0, 0, 220);
+    gradient.addColorStop(0, 'rgba(255, 193, 7, 0.35)');
+    gradient.addColorStop(1, 'rgba(255, 193, 7, 0.02)');
+
+    const datasets = [{
+        label: 'Load (MW)',
+        data: values,
+        borderColor: '#ffc107',
+        backgroundColor: gradient,
+        borderWidth: 2,
+        fill: true,
+        tension: 0.3,
+        pointRadius: series.length <= 24 ? 3 : 1,
+        pointHoverRadius: 5,
+        pointBackgroundColor: '#ffc107',
+    }];
+
+    // Avg reference line
+    if (avg != null && Number.isFinite(avg)) {
+        datasets.push({
+            label: 'Average (' + avg.toFixed(0) + ' MW)',
+            data: new Array(values.length).fill(avg),
+            borderColor: 'rgba(108, 117, 125, 0.5)',
+            borderWidth: 1,
+            borderDash: [6, 4],
+            pointRadius: 0,
+            fill: false,
+        });
+    }
+
+    // Thin tick labels for 48h/72h charts
+    const skipFactor = series.length <= 24 ? 1 : series.length <= 48 ? 2 : 3;
+
+    _hourlyChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: true, position: 'top', labels: { boxWidth: 14, font: { size: 11 } } },
+                tooltip: {
+                    callbacks: {
+                        title: (items) => items[0]?.label || '',
+                        label: (item) => item.dataset.label + ': ' + item.parsed.y.toFixed(1) + ' MW',
+                    },
+                },
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        maxRotation: 45,
+                        font: { size: 10 },
+                        callback: function(val, idx) { return idx % skipFactor === 0 ? this.getLabelForValue(val) : ''; },
+                    },
+                    grid: { display: false },
+                },
+                y: {
+                    title: { display: true, text: 'MW', font: { size: 11 } },
+                    ticks: { font: { size: 10 } },
+                    grid: { color: 'rgba(0,0,0,0.06)' },
+                },
+            },
+        },
+    });
 }
 
 async function handleWeatherForecastSubmit(event) {
@@ -592,6 +695,188 @@ async function handleElectricityForecastSubmit(event) {
     }
 }
 
+// ---------- Health badge inline (next to Predict button) ----------
+
+function updateHealthBadgeInline(payload) {
+    const badge = document.getElementById('healthBadgeInline');
+    if (!badge) return;
+
+    const status = (payload?.status_flags || payload?.forecast_health?.status_flags || {});
+    const overall = (status.overall_status || 'unknown').toLowerCase();
+
+    const colorMap = { ok: '#20c997', warning: '#f59f00', critical: '#f03e3e', insufficient_data: '#adb5bd' };
+    const color = colorMap[overall] || colorMap.insufficient_data;
+    const labelMap = { ok: 'OK', warning: 'Warning', critical: 'Critical', insufficient_data: 'No data' };
+    const label = labelMap[overall] || 'Unknown';
+
+    badge.innerHTML = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${color};"></span>`;
+    badge.title = `Forecast health: ${label}`;
+    badge.style.display = 'inline';
+}
+
+// ---------- Horizon comparison view ----------
+
+let _comparisonChartInstance = null;
+
+async function handleCompareHorizons() {
+    const region = (document.getElementById('electricity_region') || {}).value || 'Tokyo';
+    const card = document.getElementById('comparisonResultsCard');
+    const host = document.getElementById('comparisonResults');
+    const btn = document.getElementById('compareHorizonsBtn');
+    if (!card || !host) return;
+
+    card.classList.remove('d-none');
+    host.innerHTML = `
+        <div class="text-center py-3">
+            <div class="spinner-border text-warning mb-2" role="status"><span class="visually-hidden">Loading...</span></div>
+            <p class="mb-0 text-muted">Running 24h, 48h, and 72h forecasts in parallel...</p>
+        </div>
+    `;
+    if (btn) btn.disabled = true;
+
+    try {
+        const endpoint = '/api/forecast/electricity';
+        const [r24, r48, r72] = await Promise.all([
+            callForecastApi(endpoint, { location: region, region, horizon_hours: 24 }),
+            callForecastApi(endpoint, { location: region, region, horizon_hours: 48 }),
+            callForecastApi(endpoint, { location: region, region, horizon_hours: 72 }),
+        ]);
+        renderComparisonView(host, r24, r48, r72, region);
+    } catch (err) {
+        host.innerHTML = `<div class="alert alert-danger"><i class="fas fa-exclamation-triangle me-1"></i>Comparison failed: ${err.message}</div>`;
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+function renderComparisonView(host, r24, r48, r72, region) {
+    const horizons = [
+        { label: '24h', data: r24, color: '#0984e3', bgAlpha: '0.15' },
+        { label: '48h', data: r48, color: '#f59f00', bgAlpha: '0.10' },
+        { label: '72h', data: r72, color: '#e03131', bgAlpha: '0.08' },
+    ];
+
+    // Summary cards
+    const summaryCards = horizons.map(h => {
+        const d = h.data;
+        const ok = d && d.success;
+        const avg = ok ? (d.predicted_avg_mw ?? 0).toFixed(1) : '--';
+        const peak = ok ? (d.predicted_peak_mw ?? 0).toFixed(1) : '--';
+        const low = ok ? (d.predicted_low_mw ?? 0).toFixed(1) : '--';
+        const degraded = d?.degraded_mode ? '<span class="badge bg-warning text-dark ms-1" style="font-size:0.6rem">degraded</span>' : '';
+
+        return `
+            <div class="col-md-4 mb-2">
+                <div class="card border-0 shadow-sm h-100" style="border-left: 3px solid ${h.color} !important;">
+                    <div class="card-body py-2 px-3">
+                        <div class="fw-bold mb-1" style="color:${h.color}">${h.label} Forecast ${degraded}</div>
+                        <div class="d-flex justify-content-between" style="font-size:0.85rem">
+                            <div><span class="text-muted">Avg:</span> ${avg} MW</div>
+                            <div><span class="text-muted">Peak:</span> ${peak} MW</div>
+                            <div><span class="text-muted">Low:</span> ${low} MW</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    host.innerHTML = `
+        <div class="row">${summaryCards}</div>
+        <div class="mt-3">
+            <h6 class="text-muted mb-2"><i class="fas fa-chart-line me-2"></i>Overlaid Load Profiles — ${region}</h6>
+            <div style="position:relative; height:260px;">
+                <canvas id="comparisonChart"></canvas>
+            </div>
+        </div>
+    `;
+
+    // Build overlaid Chart.js chart
+    _initComparisonChart(horizons);
+}
+
+function _initComparisonChart(horizons) {
+    if (typeof Chart === 'undefined') return;
+    const canvas = document.getElementById('comparisonChart');
+    if (!canvas) return;
+
+    if (_comparisonChartInstance) {
+        _comparisonChartInstance.destroy();
+        _comparisonChartInstance = null;
+    }
+
+    // Build longest label set (72h)
+    const longest = horizons.reduce((a, b) => {
+        const aLen = (a.data?.hourly_series || []).length;
+        const bLen = (b.data?.hourly_series || []).length;
+        return bLen > aLen ? b : a;
+    });
+    const longestSeries = longest.data?.hourly_series || [];
+    const labels = longestSeries.map(s => {
+        const dt = new Date(s.datetime);
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        return dayNames[dt.getDay()] + ' ' + dt.getHours().toString().padStart(2, '0') + ':00';
+    });
+
+    const ctx = canvas.getContext('2d');
+
+    const datasets = horizons.map(h => {
+        const series = h.data?.hourly_series || [];
+        const values = series.map(s => s.load_mw);
+
+        const gradient = ctx.createLinearGradient(0, 0, 0, 260);
+        gradient.addColorStop(0, h.color + '25');
+        gradient.addColorStop(1, h.color + '03');
+
+        return {
+            label: h.label + ' Load (MW)',
+            data: values,
+            borderColor: h.color,
+            backgroundColor: gradient,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.3,
+            pointRadius: series.length <= 24 ? 2 : 0,
+            pointHoverRadius: 4,
+        };
+    });
+
+    const skipFactor = longestSeries.length <= 24 ? 1 : longestSeries.length <= 48 ? 2 : 3;
+
+    _comparisonChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { display: true, position: 'top', labels: { boxWidth: 14, font: { size: 11 } } },
+                tooltip: {
+                    callbacks: {
+                        label: (item) => item.dataset.label + ': ' + (item.parsed.y != null ? item.parsed.y.toFixed(1) : '--') + ' MW',
+                    },
+                },
+            },
+            scales: {
+                x: {
+                    ticks: {
+                        maxRotation: 45,
+                        font: { size: 9 },
+                        callback: function(val, idx) { return idx % skipFactor === 0 ? this.getLabelForValue(val) : ''; },
+                    },
+                    grid: { display: false },
+                },
+                y: {
+                    title: { display: true, text: 'MW', font: { size: 11 } },
+                    ticks: { font: { size: 10 } },
+                    grid: { color: 'rgba(0,0,0,0.06)' },
+                },
+            },
+        },
+    });
+}
+
 // Attach listeners when the unified forecasts page is loaded
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -619,5 +904,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const region = (document.getElementById('electricity_region') || {}).value || 'Tokyo';
             refreshForecastHealth(region);
         });
+    }
+
+    const compareBtn = document.getElementById('compareHorizonsBtn');
+    if (compareBtn) {
+        compareBtn.addEventListener('click', handleCompareHorizons);
     }
 });

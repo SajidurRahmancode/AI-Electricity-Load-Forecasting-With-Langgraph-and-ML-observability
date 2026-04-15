@@ -71,7 +71,10 @@ _COMPILED_INJECTION = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECT
 
 def check_prompt_injection(text: str) -> List[str]:
     """Return a list of matched threat pattern snippets, or [] if clean."""
-    return [p.pattern[:60] for p in _COMPILED_INJECTION if p.search(text)]
+    threats = [p.pattern[:60] for p in _COMPILED_INJECTION if p.search(text)]
+    if threats:
+        logger.warning("Prompt injection detected: %d patterns matched in input len=%d", len(threats), len(text))
+    return threats
 
 # ---------------------------------------------------------------------------
 # Allowed values
