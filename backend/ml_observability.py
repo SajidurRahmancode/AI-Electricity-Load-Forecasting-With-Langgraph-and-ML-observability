@@ -32,23 +32,15 @@ from typing import Any, Dict, List, Optional
 
 from flask import has_app_context
 
+from backend.utils import as_float
+
 logger = logging.getLogger(__name__)
 
 LOG_DIR  = "logs"
 LOG_FILE = os.path.join(LOG_DIR, "ml_predictions.jsonl")
 
-
-def _to_float(value: Any) -> Optional[float]:
-    """Best-effort numeric coercion for observability payloads."""
-    try:
-        if value is None:
-            return None
-        num = float(value)
-        if math.isnan(num) or math.isinf(num):
-            return None
-        return num
-    except (TypeError, ValueError):
-        return None
+# Local alias — identical to backend.utils.as_float (NaN/Inf safe).
+_to_float = as_float
 
 
 def _to_iso_datetime(value: Any) -> Optional[str]:

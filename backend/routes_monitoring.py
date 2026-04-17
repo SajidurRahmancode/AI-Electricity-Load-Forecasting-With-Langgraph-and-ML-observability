@@ -13,18 +13,15 @@ from backend.route_helpers.auth_helpers import coerce_user_id, require_admin, is
 
 import logging
 
+from backend.utils import get_production_guards as _get_guards_dict
+
 logger = logging.getLogger(__name__)
 
 
 def _get_guards():
     """Return (production_guards, observability, circuit_breakers, rate_limiter)."""
-    try:
-        from backend.ml_observability import observability
-        from backend.circuit_breaker import circuit_breakers
-        from backend.rate_limiter import rate_limiter
-        return True, observability, circuit_breakers, rate_limiter
-    except Exception:
-        return False, None, None, None
+    g = _get_guards_dict()
+    return g['active'], g['observability'], g['circuit_breakers'], g['rate_limiter']
 
 
 def _read_service_principal_audit(service_name: str | None, status_code: int | None, limit: int) -> list[dict[str, Any]]:

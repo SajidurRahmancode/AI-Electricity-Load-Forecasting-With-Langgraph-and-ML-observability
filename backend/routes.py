@@ -9,15 +9,14 @@ from backend.models import (
 )
 from backend.extensions import csrf
 import json
-import hashlib
 import logging
 import os
 from datetime import datetime, timedelta
 import threading
 import time
 from typing import Optional, Any, Dict, List
-from backend.logging_config import configure_logging
 from backend.route_helpers.auth_helpers import coerce_user_id as _coerce_user_id
+from backend.utils import as_float, as_int, as_iso_datetime, hash_payload, is_truthy_env, get_production_guards
 from backend.routes_auth_user import register_auth_user_routes
 from backend.routes_electricity import register_electricity_routes
 from backend.routes_monitoring import register_monitoring_routes
@@ -39,32 +38,16 @@ except Exception:
 # ---------------------------------------------------------------------------
 # Production AI/ML infrastructure
 # ---------------------------------------------------------------------------
-try:
-    from backend.rate_limiter   import rate_limiter
-    from backend.circuit_breaker import circuit_breakers
-    from backend.prompt_security import security_guard
-    from backend.ml_observability import observability
-    try:
-        from backend.validators import WeatherPredictionRequest, ValidationError, PYDANTIC_AVAILABLE
-    except Exception:
-        PYDANTIC_AVAILABLE = False
-        WeatherPredictionRequest = None
-        ValidationError = Exception
-    PRODUCTION_GUARDS = True
-except Exception as _prod_err:
-    PRODUCTION_GUARDS = False
-    logger_boot = logging.getLogger(__name__)
-    logger_boot.warning("Production guards not loaded: %s", _prod_err)
-    rate_limiter = None
-    circuit_breakers = None
-    security_guard = None
-    observability = None
-    WeatherPredictionRequest = None
-    ValidationError = Exception
-    PYDANTIC_AVAILABLE = False
+_guards = get_production_guards()
+PRODUCTION_GUARDS = _guards['active']
+rate_limiter = _guards['rate_limiter']
+circuit_breakers = _guards['circuit_breakers']
+security_guard = _guards['security_guard']
+observability = _guards['observability']
+WeatherPredictionRequest = _guards['WeatherPredictionRequest']
+ValidationError = _guards['ValidationError']
+PYDANTIC_AVAILABLE = _guards['pydantic_available']
 
-# Configure logging
-configure_logging()
 logger = logging.getLogger(__name__)
 
 _SERVICE_REPLAY_LOCK = threading.Lock()
@@ -116,35 +99,9 @@ register_forecast_routes(
 )
 
 
-def _as_float(value: Any) -> Optional[float]:
-    try:
-        if value is None:
-            return None
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _as_int(value: Any) -> Optional[int]:
-    try:
-        if value is None:
-            return None
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _as_iso_datetime(value: Any) -> Optional[datetime]:
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        # Support UTC suffix while keeping local naive behavior used by existing code.
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).replace(tzinfo=None)
-    except ValueError:
-        return None
+_as_float = as_float
+_as_int = as_int
+_as_iso_datetime = as_iso_datetime
 
 
 def _parse_service_request_timestamp(raw_value: Any) -> Optional[datetime]:
@@ -383,12 +340,7 @@ def _record_service_principal_audit(
             del _SERVICE_AUDIT_FALLBACK[:-500]
 
 
-def _hash_payload(payload: Any) -> str:
-    try:
-        serialized = json.dumps(payload, sort_keys=True, default=str)
-    except Exception:
-        serialized = str(payload)
-    return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
+_hash_payload = hash_payload
 
 
 def _extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:

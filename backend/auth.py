@@ -3,9 +3,9 @@ from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identi
 from backend.models import db, User
 from backend.forms import LoginForm, SignupForm, ProfileForm, AddUserForm, EditUserForm
 from backend.extensions import csrf
+from backend.route_helpers.auth_helpers import is_admin_user
 import logging
 import re
-import os
 
 auth_bp = Blueprint('auth', __name__)
 logger = logging.getLogger(__name__)
@@ -33,24 +33,6 @@ def get_current_user():
     if is_logged_in():
         return db.session.get(User, session['user_id'])
     return None
-
-
-def _admin_email_set() -> set:
-    raw_value = os.getenv('ADMIN_EMAILS', '')
-    return {
-        email.strip().lower()
-        for email in raw_value.split(',')
-        if email.strip()
-    }
-
-
-def is_admin_user(user) -> bool:
-    if user is None:
-        return False
-    admins = _admin_email_set()
-    if not admins:
-        return False
-    return user.email.lower() in admins
 
 
 def require_admin_page_access():

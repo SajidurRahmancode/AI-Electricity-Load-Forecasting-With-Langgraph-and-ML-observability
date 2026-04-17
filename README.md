@@ -52,6 +52,7 @@ This application combines traditional web development with modern AI technologie
 
 ### Forecasting Capabilities
 - **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
+- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), per-node WebSocket broadcasting, and ML observability trace events. Bridges the LLM weather analysis and numerical ML inference under one orchestration layer
 - **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
 - **🗂️ KV Cache Management**: `clear_prompt_cache()` erases LM Studio slots before large requests, preventing generation stalls from cache pressure
 - **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
@@ -158,6 +159,7 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   ├── 🏠 lmstudio_service.py        # Local LLM + cache management
 │   ├── ⚡ electricity_model_service.py # Random Forest load forecasting (self-bootstrap lag strategy)
 │   ├── 🔗 forecast_pipeline.py       # Staged ForecastPipeline extracted from predict_for_weather()
+│   ├── 🕸️ forecast_orchestration_graph.py # LangGraph orchestration wrapper for ML forecast pipeline
 │   ├── 🌏 jma_weather_features.py    # JMA weather scraper → model feature pipeline
 │   ├── 🚨 drift_alerter.py           # Drift detection alerting state machine
 │   ├── 📡 tepco_actual_load.py       # TEPCO actual-load fetch & synthetic fallback
@@ -169,6 +171,8 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   └── check_migrations.sh           # Alembic migration drift check (CI / pre-commit)
 ├── ⚙️ .pre-commit-config.yaml        # Pre-commit hooks (Alembic drift check)
 ├── 🧪 test_eval_pipeline.py          # 64-test security/ML suite
+├── 🧪 test_forecast_orchestration_graph.py # 4-test LangGraph orchestration graph (contract, retry, routing, service entrypoint)
+├── 🧪 test_forecast_orchestration_routes.py # 3-test orchestrated endpoint routing & env flag integration
 ├── 🧪 test_forecast_pipeline.py      # 31-test ForecastPipeline stage-level unit tests
 ├── 🧪 test_prediction_horizons.py    # 20-test 24h/48h/72h prediction integration tests
 ├── 🧪 test_forecast_health_endpoints.py # 10-test forecast health & actual-load ingestion
@@ -257,6 +261,14 @@ GROQ_MODEL=llama-3.3-70b-versatile
 
 # Local LLM — default port for LM Studio
 LM_STUDIO_API_URL=http://127.0.0.1:1234
+
+# LangGraph Orchestration (opt-in for main endpoint)
+USE_LANGGRAPH_ORCHESTRATION=false
+
+# LangSmith Tracing (optional — traces every LangGraph node)
+LANGCHAIN_TRACING_V2=false
+LANGCHAIN_API_KEY=your_langsmith_api_key_here
+LANGCHAIN_PROJECT=electricity-load-forecasting
 ```
 
 > **Important**: All API keys must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — keys in `backend/.env` are not auto-loaded.
@@ -369,7 +381,8 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 ### Forecast / Electricity Load API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features |
+| POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features (opt into orchestration via `USE_LANGGRAPH_ORCHESTRATION=true`) |
+| POST | `/api/forecast/electricity-orchestrated` | **🆕 LangGraph-orchestrated electricity forecast** — always uses the 7-node orchestration graph with tracing |
 | POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
 | POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
 | POST | `/api/forecast/actual-load` | Deterministic forecast feedback ingestion (`forecast_id` or composite key) |
@@ -522,8 +535,10 @@ pip install -r requirements.txt --force-reinstall --no-cache-dir
 python test_eval_pipeline.py      # auth, rate limiter, circuit breaker,
                                   # prompt security, validators, observability
 
-# Electricity model, pipeline, & observability tests (145 tests)
+# Electricity model, pipeline, orchestration & observability tests (152 tests)
 python -m pytest test_forecast_pipeline.py \
+                 test_forecast_orchestration_graph.py \
+                 test_forecast_orchestration_routes.py \
                  test_prediction_horizons.py \
                  test_jma_weather_features.py \
                  test_forecast_health_endpoints.py \
@@ -587,6 +602,7 @@ python app.py  # Will show detailed debug information
 - **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
 - **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
 - **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
+- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, per-node WebSocket broadcasting, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`
 
 ### Planned Features
 - **🌍 Multi-location Support**: Global weather predictions with location validation

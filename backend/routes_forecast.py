@@ -17,49 +17,19 @@ from backend.drift_alerter import drift_alerter
 from backend.extensions import csrf
 from backend.model_registry import normalize_region_slug
 from backend.models import db, LoadForecast, ForecastActualLoadLink, ForecastHealthSnapshot
+from backend.utils import as_float, as_int, as_iso_datetime, get_production_guards as _get_guards_dict
 
 logger = logging.getLogger(__name__)
 
-
-def _as_float(value: Any) -> Optional[float]:
-    try:
-        if value is None:
-            return None
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _as_int(value: Any) -> Optional[int]:
-    try:
-        if value is None:
-            return None
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _as_iso_datetime(value: Any) -> Optional[datetime]:
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).replace(tzinfo=None)
-    except ValueError:
-        return None
+_as_float = as_float
+_as_int = as_int
+_as_iso_datetime = as_iso_datetime
 
 
 def _get_production_guards():
     """Return (guards_active, observability, rate_limiter)."""
-    try:
-        from backend.ml_observability import observability
-        from backend.rate_limiter import rate_limiter
-        return True, observability, rate_limiter
-    except Exception as exc:
-        logger.debug("Production guards unavailable: %s", exc)
-        return False, None, None
+    g = _get_guards_dict()
+    return g['active'], g['observability'], g['rate_limiter']
 
 
 # ---------------------------------------------------------------------------
