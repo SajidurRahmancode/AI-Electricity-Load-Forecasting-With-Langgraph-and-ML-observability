@@ -18,6 +18,7 @@ from backend.routes import api
 from backend.auth import auth_bp
 from backend.websocket_service import websocket_service
 from backend.extensions import csrf
+from backend.utils import is_truthy_env as _is_truthy_env
 
 # Global flags for database readiness and last initialization error
 IS_DB_READY = False
@@ -31,14 +32,6 @@ _ACTUAL_LOAD_SCHEDULER = None
 load_dotenv()
 configure_logging()
 logger = logging.getLogger(__name__)
-
-# Note: we intentionally only load the root .env for local XAMPP MySQL.
-# backend/.env is reserved for optional/legacy cloud configs and is not
-# auto-loaded to avoid confusing overrides during local development.
-
-
-def _is_truthy_env(name: str, default: str = 'false') -> bool:
-    return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def _request_prefers_json() -> bool:
@@ -156,7 +149,7 @@ def create_app():
         if 'user_id' in session:
             try:
                 current_user = db.session.get(User, session['user_id'])
-            except:
+            except Exception:
                 pass
         return dict(current_user=current_user)
     
@@ -479,36 +472,38 @@ def _run_jma_scrape_job():
             logger.warning("⚠️ Scheduled JMA scrape failed: %s", exc)
 
 
-def start_jma_scheduler():
-    """Start APScheduler for periodic JMA weather scraping."""
+def _create_interval_scheduler(job_func, interval_minutes, job_id, label):
+    """Create and start an APScheduler BackgroundScheduler with standard config."""
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
-        interval = int(os.getenv("JMA_SCRAPER_INTERVAL_MINUTES", "30"))
-
         scheduler = BackgroundScheduler(daemon=True)
         scheduler.add_job(
-            _run_jma_scrape_job,
+            job_func,
             trigger="interval",
-            minutes=interval,
-            id="jma_scraper",
+            minutes=interval_minutes,
+            id=job_id,
             replace_existing=True,
             max_instances=1,
         )
         scheduler.start()
         atexit.register(lambda: scheduler.shutdown(wait=False))
-        logger.info(
-            "✅ JMA scraper scheduler started — interval: every %d minutes", interval
-        )
+        logger.info("✅ %s started — interval: every %d minutes", label, interval_minutes)
         return scheduler
     except ImportError:
         logger.warning(
-            "⚠️ APScheduler not installed — periodic JMA scraping disabled. "
-            "Install with: pip install apscheduler"
+            "⚠️ APScheduler not installed — %s disabled. Install with: pip install apscheduler",
+            label,
         )
         return None
     except Exception as exc:
-        logger.warning("⚠️ Failed to start JMA scheduler: %s", exc)
+        logger.warning("⚠️ Failed to start %s: %s", label, exc)
         return None
+
+
+def start_jma_scheduler():
+    """Start APScheduler for periodic JMA weather scraping."""
+    interval = int(os.getenv("JMA_SCRAPER_INTERVAL_MINUTES", "30"))
+    return _create_interval_scheduler(_run_jma_scrape_job, interval, "jma_scraper", "JMA scraper scheduler")
 
 
 def _run_drift_retrain_check_job():
@@ -564,35 +559,8 @@ def _run_drift_retrain_check_job():
 
 def start_retrain_scheduler():
     """Start APScheduler for periodic drift checks and optional policy retraining."""
-    try:
-        from apscheduler.schedulers.background import BackgroundScheduler
-        interval = int(os.getenv("RETRAIN_CHECK_INTERVAL_MINUTES", "60"))
-
-        scheduler = BackgroundScheduler(daemon=True)
-        scheduler.add_job(
-            _run_drift_retrain_check_job,
-            trigger="interval",
-            minutes=interval,
-            id="drift_retrain_policy",
-            replace_existing=True,
-            max_instances=1,
-        )
-        scheduler.start()
-        atexit.register(lambda: scheduler.shutdown(wait=False))
-        logger.info(
-            "✅ Drift retrain scheduler started — interval: every %d minutes",
-            interval,
-        )
-        return scheduler
-    except ImportError:
-        logger.warning(
-            "⚠️ APScheduler not installed — drift retraining checks disabled. "
-            "Install with: pip install apscheduler"
-        )
-        return None
-    except Exception as exc:
-        logger.warning("⚠️ Failed to start drift retrain scheduler: %s", exc)
-        return None
+    interval = int(os.getenv("RETRAIN_CHECK_INTERVAL_MINUTES", "60"))
+    return _create_interval_scheduler(_run_drift_retrain_check_job, interval, "drift_retrain_policy", "Drift retrain scheduler")
 
 
 # ---------------------------------------------------------------------------
@@ -629,35 +597,8 @@ def _run_actual_load_ingestion_job():
 
 def start_actual_load_scheduler():
     """Start APScheduler for periodic actual-load ingestion from TEPCO."""
-    try:
-        from apscheduler.schedulers.background import BackgroundScheduler
-        interval = int(os.getenv("ACTUAL_LOAD_INTERVAL_MINUTES", "1440"))
-
-        scheduler = BackgroundScheduler(daemon=True)
-        scheduler.add_job(
-            _run_actual_load_ingestion_job,
-            trigger="interval",
-            minutes=interval,
-            id="actual_load_ingestion",
-            replace_existing=True,
-            max_instances=1,
-        )
-        scheduler.start()
-        atexit.register(lambda: scheduler.shutdown(wait=False))
-        logger.info(
-            "✅ Actual-load ingestion scheduler started — interval: every %d minutes",
-            interval,
-        )
-        return scheduler
-    except ImportError:
-        logger.warning(
-            "⚠️ APScheduler not installed — automatic actual-load ingestion disabled. "
-            "Install with: pip install apscheduler"
-        )
-        return None
-    except Exception as exc:
-        logger.warning("⚠️ Failed to start actual-load scheduler: %s", exc)
-        return None
+    interval = int(os.getenv("ACTUAL_LOAD_INTERVAL_MINUTES", "1440"))
+    return _create_interval_scheduler(_run_actual_load_ingestion_job, interval, "actual_load_ingestion", "Actual-load ingestion scheduler")
 
 
 if __name__ == '__main__':

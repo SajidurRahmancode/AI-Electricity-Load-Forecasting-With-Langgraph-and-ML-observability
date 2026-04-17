@@ -11,24 +11,18 @@ from flask import jsonify, request, session
 
 from backend.auth_guard import require_auth, get_session_user_id
 from backend.extensions import csrf
+from backend.utils import get_production_guards as _get_guards_dict
 
 logger = logging.getLogger(__name__)
 
 
 def _get_production_guards():
     """Return (guards_active, rate_limiter, security_guard, WeatherPredictionRequest, ValidationError, pydantic_available)."""
-    try:
-        from backend.rate_limiter import rate_limiter
-        from backend.prompt_security import security_guard
-        try:
-            from backend.validators import WeatherPredictionRequest, ValidationError, PYDANTIC_AVAILABLE
-        except Exception:
-            WeatherPredictionRequest = None
-            ValidationError = Exception
-            PYDANTIC_AVAILABLE = False
-        return True, rate_limiter, security_guard, WeatherPredictionRequest, ValidationError, PYDANTIC_AVAILABLE
-    except Exception:
-        return False, None, None, None, Exception, False
+    g = _get_guards_dict()
+    return (
+        g['active'], g['rate_limiter'], g['security_guard'],
+        g['WeatherPredictionRequest'], g['ValidationError'], g['pydantic_available'],
+    )
 
 
 def register_weather_routes(
@@ -41,14 +35,11 @@ def register_weather_routes(
     """Register advanced weather prediction and alias routes."""
 
     @api.route('/weather/test', methods=['GET', 'POST'])
+    @require_auth
     def test_weather_api():
         """Test endpoint to verify API connectivity."""
         try:
             logger.info('🧪 Weather API test endpoint called')
-
-            if 'user_id' not in session:
-                logger.warning('❌ Unauthorized test request')
-                return jsonify({'error': 'Authentication required', 'endpoint': 'test'}), 401
 
             ws = get_weather_service()
             service_status = 'available' if ws is not None else 'unavailable'
@@ -145,11 +136,9 @@ def register_weather_routes(
             return jsonify({'error': 'Prediction failed', 'message': str(e), 'success': False}), 500
 
     @api.route('/weather/data-summary', methods=['GET'])
+    @require_auth
     def get_weather_data_summary():
         """Get summary of the weather dataset."""
-        if 'user_id' not in session:
-            return jsonify({'error': 'Authentication required'}), 401
-
         ws = get_weather_service()
         if ws is None:
             return jsonify({'error': 'Weather service not available'}), 500
@@ -168,11 +157,9 @@ def register_weather_routes(
             return jsonify({'error': 'Failed to get data summary', 'message': str(e)}), 500
 
     @api.route('/weather/recent-data', methods=['GET'])
+    @require_auth
     def get_recent_weather_data():
         """Get recent weather data for visualization."""
-        if 'user_id' not in session:
-            return jsonify({'error': 'Authentication required'}), 401
-
         ws = get_weather_service()
         if ws is None:
             return jsonify({'error': 'Weather service not available'}), 500
@@ -281,12 +268,10 @@ def register_weather_routes(
             return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
 
     @api.route('/weather/lm-studio-status', methods=['GET'])
+    @require_auth
     def get_lm_studio_status():
         """Get LM Studio service status and connection info."""
         try:
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
             logger.info('📊 LM Studio status request received')
 
             ws = get_weather_service()
@@ -308,12 +293,10 @@ def register_weather_routes(
             }), 500
 
     @api.route('/weather/service-overview', methods=['GET'])
+    @require_auth
     def get_service_overview():
         """Get comprehensive overview of all weather prediction services."""
         try:
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
             logger.info('📈 Service overview request received')
 
             overview = {'timestamp': datetime.now().isoformat(), 'services': {}}
@@ -501,12 +484,10 @@ def register_weather_routes(
             return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
 
     @api.route('/weather/predict-langgraph-websocket', methods=['POST'])
+    @require_auth
     def predict_weather_langgraph_websocket():
         """Ultimate weather prediction using LangGraph with real-time WebSocket updates."""
         try:
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
             logger.info('🧠🔗 LangGraph WebSocket multi-agent weather prediction request received')
 
             data = request.get_json()
@@ -592,12 +573,10 @@ def register_weather_routes(
             return jsonify({'error': f'Server error: {str(e)}', 'success': False, 'error_type': 'server_error'}), 500
 
     @api.route('/weather/langgraph-status', methods=['GET'])
+    @require_auth
     def get_langgraph_status():
         """Get LangGraph multi-agent service status and capabilities."""
         try:
-            if 'user_id' not in session:
-                return jsonify({'error': 'Authentication required'}), 401
-
             logger.info('📊 LangGraph multi-agent status request received')
 
             ws = get_weather_service()
@@ -645,8 +624,6 @@ def register_weather_routes(
                     season = req.season or 'auto'
                     enable_multiquery = req.enable_multiquery
                 except ValidationError as ve:
-                    if production_guards:
-                        rate_limiter.release(user_id)
                     return jsonify({'error': 'Validation failed', 'details': str(ve)}), 400
             else:
                 location = str(data.get('location', 'Tokyo')).strip() or 'Tokyo'
@@ -657,13 +634,10 @@ def register_weather_routes(
             if production_guards:
                 sec = security_guard.validate_location(location)
                 if not sec.is_safe:
-                    rate_limiter.release(user_id)
                     return jsonify({'error': sec.rejection_reason, 'success': False}), 400
                 location = sec.sanitized_input
 
             if not (1 <= days <= 14):
-                if production_guards:
-                    rate_limiter.release(user_id)
                 return jsonify({'error': 'days must be between 1 and 14'}), 400
             if season not in ('auto', 'Winter', 'Spring', 'Summer', 'Autumn'):
                 season = 'auto'
@@ -696,8 +670,6 @@ def register_weather_routes(
                 result = future.result(timeout=ens_timeout)
             except _cf.TimeoutError:
                 logger.warning('⏱️ Ensemble route timeout after %ss', ens_timeout)
-                if production_guards:
-                    rate_limiter.release(user_id)
                 return jsonify({
                     'success': False,
                     'error': 'Ensemble prediction timed out. The model took too long to respond.',
@@ -728,16 +700,10 @@ def register_weather_routes(
             }), 500
 
         except (TypeError, ValueError) as e:
-            pg, rl, *_ = _get_production_guards()
-            if pg:
-                rl.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
             return jsonify({'error': f'Invalid parameters: {str(e)}', 'success': False}), 400
 
         except Exception as e:
             logger.error('Ensemble endpoint error: %s', str(e))
-            pg, rl, *_ = _get_production_guards()
-            if pg:
-                rl.release(str(get_session_user_id()) if 'user_id' in session else '__none__')
             return jsonify({'error': f'Server error: {str(e)}', 'success': False}), 500
 
         finally:
@@ -775,20 +741,3 @@ def register_weather_routes(
             logger.error('❌ Ensemble status error: %s', str(e))
             return jsonify({'error': str(e), 'success': False}), 500
 
-    return {
-        'test_weather_api': test_weather_api,
-        'predict_weather': predict_weather,
-        'get_weather_data_summary': get_weather_data_summary,
-        'get_recent_weather_data': get_recent_weather_data,
-        'predict_weather_local': predict_weather_local,
-        'predict_weather_hybrid': predict_weather_hybrid,
-        'get_lm_studio_status': get_lm_studio_status,
-        'get_service_overview': get_service_overview,
-        'predict_weather_langgraph': predict_weather_langgraph,
-        'predict_weather_langgraph_websocket': predict_weather_langgraph_websocket,
-        'get_langgraph_status': get_langgraph_status,
-        'predict_weather_ensemble': predict_weather_ensemble,
-        'forecast_predict_ensemble': forecast_predict_ensemble,
-        'forecast_predict_langgraph': forecast_predict_langgraph,
-        'get_ensemble_status': get_ensemble_status,
-    }

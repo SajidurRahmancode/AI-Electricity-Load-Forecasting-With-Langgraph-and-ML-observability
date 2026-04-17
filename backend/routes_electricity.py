@@ -11,6 +11,7 @@ from flask import jsonify, session
 
 from backend.auth_guard import require_auth
 from backend.extensions import csrf
+from backend.utils import is_truthy_env as _is_truthy_env
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +22,6 @@ def _resolve_days_from_horizon(raw_horizon: Any) -> int:
     except (TypeError, ValueError):
         horizon_hours = 24.0
     return int(max(1, min(14, round(horizon_hours / 24.0) or 1)))
-
-
-def _is_truthy_env(name: str, default: str = 'false') -> bool:
-    return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def register_electricity_routes(
