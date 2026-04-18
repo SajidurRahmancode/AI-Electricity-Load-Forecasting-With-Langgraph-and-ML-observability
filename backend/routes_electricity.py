@@ -39,12 +39,21 @@ def register_electricity_routes(
     def _predict_electricity_load(*, orchestrated: bool):
         """Shared request handler for direct and orchestrated electricity paths."""
         from flask import request
+        from backend.prompt_security import security_guard
 
         data = request.get_json(silent=True) or {}
 
-        location = data.get('location', 'Tokyo')
+        location = str(data.get('location', 'Tokyo')).strip() or 'Tokyo'
+        sec = security_guard.validate_location(location)
+        if not sec.is_safe:
+            return jsonify({'success': False, 'error': sec.rejection_reason}), 400
+        location = sec.sanitized_input
+
         if data.get('days') is not None:
-            days = min(int(data.get('days', 7)), 14)
+            try:
+                days = max(1, min(int(data.get('days', 7)), 14))
+            except (TypeError, ValueError):
+                return jsonify({'success': False, 'error': 'days must be an integer between 1 and 14'}), 400
         else:
             days = _resolve_days_from_horizon(data.get('horizon_hours'))
 
@@ -274,7 +283,10 @@ def register_electricity_routes(
         rf = get_rf_electricity_model()
         canary = get_canary_electricity_model()
 
-        payload = {'success': True}
+        payload = {
+            'success': True,
+            'primary_source': os.getenv('ELECTRICITY_PRIMARY_SOURCE', 'rf').strip().lower(),
+        }
 
         if rf is not None:
             payload['rf_model'] = rf.get_model_info()
@@ -286,7 +298,7 @@ def register_electricity_routes(
         else:
             payload['canary_model'] = {'available': False, 'error': 'Canary service import failed'}
 
-        primary = rf if rf is not None and rf.is_available() else canary
+        primary = get_primary_electricity_model()
         payload['primary'] = primary.get_model_info() if primary is not None else {
             'available': False,
             'error': 'No electricity model available',

@@ -70,6 +70,49 @@ TARGET      = "Real_Used_Volume"
 SEASON_ORDER = ["Spring", "Summer", "Autumn", "Winter"]
 
 
+def _check_artifact_pin(
+    out_path: str,
+    new_metrics: dict,
+    promotion_metric: str = "MAE",
+) -> None:
+    """Refuse to overwrite a promoted artifact with a worse model.
+
+    Loads the existing pkl at *out_path* and compares *new_metrics* against
+    its stored test metrics on *promotion_metric* (lower-is-better).  If the
+    existing artifact passed its promotion gate and the new model is worse,
+    raises ``RuntimeError`` so the caller can decide to ``--force-overwrite``.
+    """
+    path = Path(out_path)
+    if not path.exists():
+        return
+
+    try:
+        existing = joblib.load(path)
+    except Exception as exc:
+        log.warning("── Artifact pin: could not load existing %s (%s); allowing overwrite", out_path, exc)
+        return
+
+    gate = existing.get("promotion_gate") or {}
+    if not gate.get("passed"):
+        return
+
+    old_val = (existing.get("test_metrics") or {}).get(promotion_metric)
+    new_val = new_metrics.get(promotion_metric)
+    if old_val is None or new_val is None:
+        return
+
+    if new_val > old_val:
+        raise RuntimeError(
+            f"Artifact pin: new model {promotion_metric}={new_val:.3f} is worse "
+            f"than existing promoted artifact {promotion_metric}={old_val:.3f} at "
+            f"{out_path}. Use --force-overwrite to bypass."
+        )
+    log.info(
+        "── Artifact pin: new %s=%.3f beats existing %.3f — overwrite allowed",
+        promotion_metric, new_val, old_val,
+    )
+
+
 def get_feature_columns(df: pd.DataFrame) -> tuple[list, list, str]:
     """
     Returns (numeric_features, categorical_features, target).
@@ -284,6 +327,7 @@ def train(
     model_params: Optional[dict] = None,
     forward_features_only: bool = False,
     generate_diurnal_profile: bool = False,
+    force_overwrite: bool = False,
 ) -> dict:
     """
     Full pipeline: load → engineer → split → train → evaluate → save.
@@ -478,6 +522,10 @@ def train(
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
+
+    if not force_overwrite:
+        _check_artifact_pin(out_path, test_metrics, promotion_metric)
+
     joblib.dump(artifact, out, compress=3)
     size_kb = out.stat().st_size / 1024
     log.info("── Saved → %s  (%.1f KB)", out, size_kb)
@@ -662,6 +710,8 @@ def main():
                    help="Generate diurnal correction profile JSON from the training data")
     p.add_argument("--horizon", default=None, choices=["short", "medium", "long"],
                    help="Train a horizon-specific model (short=1-12h, medium=12-48h, long=48h+)")
+    p.add_argument("--force-overwrite", action="store_true",
+                   help="Overwrite existing promoted artifact even if new model is worse")
     args = p.parse_args()
 
     allow_synthetic_fallback = not args.no_synthetic_fallback
@@ -715,6 +765,7 @@ def main():
             region=args.region,
             train_quantiles=train_quantiles,
             model_params=winner_spec["model_params"],
+            force_overwrite=args.force_overwrite,
         )
     else:
         train(
@@ -734,6 +785,7 @@ def main():
             train_quantiles=train_quantiles,
             forward_features_only=args.forward_features,
             generate_diurnal_profile=args.diurnal_profile,
+            force_overwrite=args.force_overwrite,
         )
 
     log.info("")

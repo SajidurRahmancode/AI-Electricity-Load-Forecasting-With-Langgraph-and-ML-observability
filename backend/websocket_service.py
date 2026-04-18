@@ -10,7 +10,7 @@ This avoids the "OSError: [Errno 9] Bad file descriptor" and
 "WORKER TIMEOUT" errors caused by mismatched async_mode and worker class.
 """
 
-from flask import Flask
+from flask import Flask, request
 from flask_socketio import SocketIO, emit, join_room, leave_room
 import json
 import threading
@@ -162,8 +162,7 @@ class LangGraphWebSocketService:
                     emit('workflow_status', workflow.to_dict())
                     
         @self.socketio.on('disconnect')
-        def handle_disconnect():
-            # Clean up connected_clients to prevent memory leak
+        def handle_disconnect(reason=None):
             sid = request.sid if hasattr(request, 'sid') else None
             for cid, info in list(self.connected_clients.items()):
                 if info.get('session_id') == sid or sid is None:

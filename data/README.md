@@ -40,4 +40,5 @@ data/
 
 ## Notes
 
+- **Artifact pinning**: `train_electricity_model.py` includes `_check_artifact_pin()` which prevents automated retrains from overwriting a promoted artifact with a worse model (compared on MAE). Use `--force-overwrite` to bypass intentionally.
 - If models are retrained, the corresponding `.pkl` files in this folder should be replaced with new artifacts.

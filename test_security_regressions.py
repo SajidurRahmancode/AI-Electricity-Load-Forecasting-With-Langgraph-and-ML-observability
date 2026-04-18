@@ -12,6 +12,7 @@ import pytest
 import app as app_module
 from app import app as flask_app
 from backend import routes as routes_module
+from backend import routes_auth_user as auth_routes_module
 
 
 @pytest.fixture(scope="module")
@@ -108,31 +109,31 @@ def test_non_api_500_prefers_html_response(client, monkeypatch):
 def test_non_owner_cannot_access_other_user_profile(monkeypatch):
     """Non-admin users must receive 403 when accessing another user profile."""
     actor = SimpleNamespace(id=1, email="student@example.com")
-    monkeypatch.setattr(routes_module, "_get_jwt_user", lambda: actor)
+    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: actor)
 
     with flask_app.test_request_context("/api/users/2", method="GET"):
-        result = routes_module.get_user.__wrapped__(2)
+        result = flask_app.view_functions["api.get_user"].__wrapped__(2)
 
     response, status_code = _unwrap_response(result)
     assert status_code == 403
     assert response.get_json()["message"] == "Forbidden: insufficient privileges"
 
 
-def test_non_admin_cannot_create_image_for_another_user(monkeypatch):
-    """Non-admin users must not create images for other users."""
+def test_non_owner_cannot_update_another_user(monkeypatch):
+    """Non-admin users must receive 403 when updating another user's profile."""
     actor = SimpleNamespace(id=1, email="student@example.com")
-    monkeypatch.setattr(routes_module, "_get_jwt_user", lambda: actor)
+    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: actor)
 
     with flask_app.test_request_context(
-        "/api/images",
-        method="POST",
-        json={"title": "x", "url": "https://example.com/x.png", "user_id": 2},
+        "/api/users/2",
+        method="PUT",
+        json={"username": "hacked"},
     ):
-        result = routes_module.create_image.__wrapped__()
+        result = flask_app.view_functions["api.update_user"].__wrapped__(2)
 
     response, status_code = _unwrap_response(result)
     assert status_code == 403
-    assert response.get_json()["message"] == "Forbidden: cannot create images for another user"
+    assert response.get_json()["message"] == "Forbidden: insufficient privileges"
 
 
 def test_admin_can_access_other_user_profile(monkeypatch):
@@ -160,11 +161,11 @@ def test_admin_can_access_other_user_profile(monkeypatch):
 
     admin_actor = SimpleNamespace(id=1, email="admin@example.com")
     monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
-    monkeypatch.setattr(routes_module, "_get_jwt_user", lambda: admin_actor)
-    monkeypatch.setattr(routes_module, "User", _DummyUserModel)
+    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: admin_actor)
+    monkeypatch.setattr(auth_routes_module, "User", _DummyUserModel)
 
     with flask_app.test_request_context("/api/users/2", method="GET"):
-        result = routes_module.get_user.__wrapped__(2)
+        result = flask_app.view_functions["api.get_user"].__wrapped__(2)
 
     response, status_code = _unwrap_response(result)
     assert status_code == 200
