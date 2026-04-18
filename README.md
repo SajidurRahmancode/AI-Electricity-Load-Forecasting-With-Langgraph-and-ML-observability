@@ -262,8 +262,8 @@ GROQ_MODEL=llama-3.3-70b-versatile
 # Local LLM — default port for LM Studio
 LM_STUDIO_API_URL=http://127.0.0.1:1234
 
-# LangGraph Orchestration (opt-in for main endpoint)
-USE_LANGGRAPH_ORCHESTRATION=false
+# LangGraph Orchestration (enabled — all electricity forecasts use the 7-node graph)
+USE_LANGGRAPH_ORCHESTRATION=true
 
 # LangSmith Tracing (optional — traces every LangGraph node)
 LANGCHAIN_TRACING_V2=false
@@ -381,7 +381,7 @@ These endpoints are kept for backward compatibility and mirror the newer `/api/f
 ### Forecast / Electricity Load API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features (opt into orchestration via `USE_LANGGRAPH_ORCHESTRATION=true`) |
+| POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features (uses LangGraph orchestration by default) |
 | POST | `/api/forecast/electricity-orchestrated` | **🆕 LangGraph-orchestrated electricity forecast** — always uses the 7-node orchestration graph with tracing |
 | POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
 | POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
@@ -602,7 +602,9 @@ python app.py  # Will show detailed debug information
 - **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
 - **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
 - **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
-- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, per-node WebSocket broadcasting, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`
+- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, per-node WebSocket broadcasting, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`. Enabled by default for all electricity forecasts
+- **✅ Frontend LangGraph Mode Selector**: Electricity dashboard mode toggle (LangGraph Orchestrated / Direct Pipeline) with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
+- **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
 
 ### Planned Features
 - **🌍 Multi-location Support**: Global weather predictions with location validation

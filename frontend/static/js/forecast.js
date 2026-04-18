@@ -424,11 +424,18 @@ function renderElectricityForecast(targetId, data) {
     const modelType = (modelInfo.model_type || '').toLowerCase();
     const isRandomForest = modelType === 'randomforest' || method.includes('rf');
     const isGradientBoosting = modelType === 'gradientboosting' || method.includes('gb');
+    const isOrchestrated = method.includes('orchestrated') || !!data.orchestration_trace;
 
     let methodLabel = 'Electricity Load Model';
     let methodBadgeClass = 'bg-warning text-dark';
-    if (isRandomForest) {
-        methodLabel = 'Current RandomForest Model';
+    if (isOrchestrated && isRandomForest) {
+        methodLabel = 'LangGraph + RandomForest';
+        methodBadgeClass = 'bg-purple';
+    } else if (isOrchestrated) {
+        methodLabel = 'LangGraph Orchestrated';
+        methodBadgeClass = 'bg-purple';
+    } else if (isRandomForest) {
+        methodLabel = 'Direct RandomForest';
         methodBadgeClass = 'badge-experimental';
     } else if (isGradientBoosting) {
         methodLabel = 'Legacy GradientBoosting (Backup)';
@@ -517,11 +524,69 @@ function renderElectricityForecast(targetId, data) {
             </div>
         </div>
         ${summaryText ? `<div class="alert alert-light border text-start"><i class="fas fa-align-left me-2 text-warning"></i>${summaryText}</div>` : ''}
+        ${_buildOrchestrationTraceHtml(data.orchestration_trace)}
         ${_buildHourlyChartHtml(data.hourly_series)}
     `;
 
     // Initialize Chart.js after DOM insertion
     _initHourlyLoadChart('hourlyLoadChart', data.hourly_series, avg);
+}
+
+// ---------- LangGraph orchestration trace ----------
+
+const _NODE_DISPLAY = {
+    resolve_weather:      { label: 'Weather Resolution', icon: 'fa-database',   color: '#0984e3' },
+    route_model_path:     { label: 'Model Routing',      icon: 'fa-chart-line', color: '#6c5ce7' },
+    run_predictions:      { label: 'Prediction Engine',  icon: 'fa-cloud-sun',  color: '#00b894' },
+    aggregate_results:    { label: 'Aggregation',        icon: 'fa-layer-group',color: '#fdcb6e' },
+    extract_metrics:      { label: 'Metrics Extraction', icon: 'fa-shield-alt', color: '#e17055' },
+    classify_degradation: { label: 'Quality Control',    icon: 'fa-check-circle',color: '#00cec9' },
+    build_response:       { label: 'Response Assembly',  icon: 'fa-flag-checkered', color: '#636e72' },
+};
+
+function _buildOrchestrationTraceHtml(trace) {
+    if (!trace || !Array.isArray(trace.node_traces) || trace.node_traces.length === 0) return '';
+
+    const totalMs = trace.node_traces.reduce((sum, n) => sum + (n.duration_ms || 0), 0);
+    const routeLabel = trace.route_decision === 'full_model' ? 'Full Model' : 'Degraded Path';
+    const jmaLabel = (trace.jma_source || 'defaults').replace(/_/g, ' ');
+
+    const nodeRows = trace.node_traces.map(n => {
+        const display = _NODE_DISPLAY[n.node] || { label: n.node, icon: 'fa-cog', color: '#636e72' };
+        const statusIcon = n.success ? '<i class="fas fa-check-circle text-success"></i>' : '<i class="fas fa-times-circle text-danger"></i>';
+        const durationStr = (n.duration_ms || 0) < 1 ? '<1ms' : `${n.duration_ms.toFixed(1)}ms`;
+        const barWidth = totalMs > 0 ? Math.max(2, (n.duration_ms / totalMs) * 100) : 0;
+        return `
+            <div class="d-flex align-items-center mb-1" style="font-size:0.82rem;">
+                <div style="width:22px;text-align:center;">
+                    <i class="fas ${display.icon}" style="color:${display.color};"></i>
+                </div>
+                <div style="width:140px;" class="ms-2 text-truncate">${display.label}</div>
+                <div class="flex-grow-1 mx-2">
+                    <div style="background:#e9ecef;border-radius:3px;height:6px;overflow:hidden;">
+                        <div style="width:${barWidth}%;background:${display.color};height:100%;border-radius:3px;"></div>
+                    </div>
+                </div>
+                <div style="width:55px;text-align:right;" class="text-muted">${durationStr}</div>
+                <div style="width:22px;text-align:center;" class="ms-1">${statusIcon}</div>
+            </div>`;
+    }).join('');
+
+    return `
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body py-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h6 class="mb-0"><i class="fas fa-project-diagram me-2" style="color:#6c5ce7;"></i>LangGraph Pipeline</h6>
+                    <div>
+                        <span class="badge bg-secondary">${routeLabel}</span>
+                        <span class="badge bg-info ms-1">JMA: ${jmaLabel}</span>
+                        <span class="badge bg-dark ms-1">${totalMs.toFixed(0)}ms total</span>
+                    </div>
+                </div>
+                ${nodeRows}
+                ${trace.trace_id ? `<div class="text-muted mt-1" style="font-size:0.72rem;">trace: ${trace.trace_id}</div>` : ''}
+            </div>
+        </div>`;
 }
 
 // ---------- Chart.js hourly load chart ----------
@@ -671,15 +736,17 @@ async function handleElectricityForecastSubmit(event) {
     const horizonHours = parseInt(document.getElementById('electricity_horizon').value || '24', 10);
     const safeHorizon = Number.isFinite(horizonHours) ? horizonHours : 24;
 
+    const mode = document.querySelector('input[name="electricity_mode"]:checked')?.value || 'orchestrated';
+
     const payload = {
-        // Backend accepts both `location` (preferred) and `region` for
-        // convenience. RF endpoint also maps horizon_hours -> days.
         location: region,
         region,
         horizon_hours: safeHorizon,
     };
 
-    const endpoint = '/api/forecast/electricity';
+    const endpoint = mode === 'orchestrated'
+        ? '/api/forecast/electricity-orchestrated'
+        : '/api/weather/predict-electricity';
 
     setLoading('electricityLoading', 'electricitySubmitBtn', true);
 
