@@ -31,7 +31,7 @@ class QualityGateResult:
 
 
 DEFAULT_GATE_CONFIG = {
-    "expected_frequency_seconds": 1800,
+    "expected_frequency_seconds": "auto",
     "max_gap_fraction": 0.05,
     "max_target_null_fraction": 0.02,
     "max_temp_out_of_range_fraction": 0.05,
@@ -95,7 +95,11 @@ def evaluate_training_dataframe(
     ordered = dt.dropna().sort_values()
     if len(ordered) > 1:
         diffs = ordered.diff().dropna().dt.total_seconds()
-        abnormal_gap_fraction = float((diffs != cfg["expected_frequency_seconds"]).mean())
+        expected_freq = cfg["expected_frequency_seconds"]
+        if expected_freq == "auto":
+            expected_freq = float(diffs.median())
+            stats["detected_frequency_seconds"] = expected_freq
+        abnormal_gap_fraction = float((diffs != expected_freq).mean())
     else:
         abnormal_gap_fraction = 0.0
     stats["abnormal_gap_fraction"] = round(abnormal_gap_fraction, 6)

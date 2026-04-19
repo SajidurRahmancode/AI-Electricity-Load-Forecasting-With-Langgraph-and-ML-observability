@@ -104,3 +104,52 @@ Winner by MAE: `RF_n700_depth24`
 ### Cutover Guidance (Post-Revision 2)
 - Keep canary side-by-side monitoring active for reconciliation confidence.
 - If no canary regressions are observed on live reconciled MAE, promote v2 to primary and retain v1 as rollback artifact.
+
+---
+
+## Revision 3: Real TEPCO Data Retrain & Production Cutover (2026-04-19)
+
+### Context
+All prior revisions trained on **synthetic** data (~1,100 MW scale). This revision retrains from scratch on **real TEPCO hourly demand** (2023-04 → 2025-04) joined with Open-Meteo historical weather for Tokyo, producing a model at real demand scale (~18,500–59,300 MW).
+
+### Training Data
+- Source: `data/real_training_data.csv` (35,496 rows, built from TEPCO zip archives + Open-Meteo weather)
+- Feature selection: Forward-features mode kept 21 of 49 engineered features (dropped humidity lags, rainfall, solar, redundant temp lags)
+- Cold-start rows dropped: 48 (incomplete lag/rolling features)
+- Split: 80/20 chronological (train=28,358, test=7,090)
+
+### Model
+- Algorithm: **GradientBoosting** (sklearn `GradientBoostingRegressor`)
+- Walk-forward backtest: 46 monthly folds, 15 seasonal folds — promotion gate PASS
+- Quantile models: P10/P50/P90 trained for uncertainty bands
+- Artifact size: 619 KB (vs old 38 MB RandomForest)
+
+### Metrics
+
+| Metric | Old (RF, synthetic) | New (GB, real TEPCO) |
+|---|---:|---:|
+| MAE | 33.133 | 509.607 |
+| RMSE | 42.143 | 713.405 |
+| R2 | 0.92148 | 0.99033 |
+| MAPE_% | 2.767 | 1.528 |
+
+**Note**: Raw MAE/RMSE are not comparable across scales. The meaningful metrics are R² and MAPE — both substantially improved. MAPE dropped from 2.77% to 1.53%; R² rose from 0.92 to 0.99.
+
+### Top-5 Feature Importances
+| Feature | Importance |
+|---|---:|
+| Real_Used_Volume_Lag_1H | 0.4978 |
+| Real_Used_Volume_Lag_12H | 0.3791 |
+| hour_cos | 0.0388 |
+| Forecast_Temperature(°C) | 0.0288 |
+| hour_sin | 0.0147 |
+
+### Deployment Steps
+1. Old model archived to `data/old_model/electricity_model_rf.pkl` (38 MB)
+2. New model renamed to `data/electricity_model_rf.pkl` (619 KB) — zero code changes needed for loading paths
+3. `train_electricity_model.py` `DEFAULT_PKL` updated to `data/electricity_model_rf.pkl` so future retrains overwrite production directly
+4. `test_electricity_model.py` updated: plausible ranges, base_load parameters, lag features, metric tolerances adjusted for real-data scale
+5. All 26 tests passed
+
+### Artifact Pin Note
+Initial retrain attempt was blocked by `_check_artifact_pin()` comparing MAE cross-scale (509 vs 33). Rerun with `--force-overwrite` after confirming MAPE improvement. Future retrains at the same scale will be correctly gated.

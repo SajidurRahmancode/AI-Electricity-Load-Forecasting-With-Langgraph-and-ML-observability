@@ -436,6 +436,13 @@ def run_boot_hooks(app: Flask, debug_mode: bool = False, source: str = 'runtime'
                 _ACTUAL_LOAD_SCHEDULER = start_actual_load_scheduler()
             else:
                 logger.info("⏭️ Actual-load scheduler already running; skipping duplicate start.")
+
+            if _is_truthy_env('ACTUAL_LOAD_INGEST_ON_BOOT', 'true'):
+                logger.info("⚡ Running initial TEPCO actual-load ingestion on boot...")
+                try:
+                    _run_actual_load_ingestion_job()
+                except Exception as exc:
+                    logger.warning("⚠️ Boot actual-load ingestion failed (non-fatal): %s", exc)
         else:
             logger.info("⏭️ ACTUAL_LOAD_SCHEDULER_ON_BOOT=false; skipping actual-load scheduler.")
     else:
@@ -520,8 +527,9 @@ def _run_drift_retrain_check_job():
             from train_electricity_model import run_retrain_from_policy
 
             csv_path = os.getenv("RETRAIN_CSV_PATH", "data/Generated_electricity_load_japan_past365days.csv")
-            real_data_path = os.getenv("RETRAIN_REAL_DATA_PATH") or None
+            real_data_path = os.getenv("RETRAIN_REAL_DATA_PATH", "data/real_training_data.csv") or None
             model_type = os.getenv("RETRAIN_MODEL_TYPE", "GradientBoosting")
+            forward_features = _is_truthy_env("RETRAIN_FORWARD_FEATURES", "true")
 
             for region_key in decision.get("regions_triggered", []):
                 region_name = region_key.title()
@@ -531,6 +539,7 @@ def _run_drift_retrain_check_job():
                         real_data_path=real_data_path,
                         csv_path=csv_path,
                         model_type=model_type,
+                        forward_features_only=forward_features,
                     )
                     observability.register_retrain_result(
                         region=region_key,
@@ -567,6 +576,40 @@ def start_retrain_scheduler():
 # APScheduler — Auto-actual-load ingestion background job
 # ---------------------------------------------------------------------------
 
+def _persist_actual_load_records(records, region, source):
+    """Save every TEPCO hourly record to ActualLoadRecord for training data."""
+    from backend.models import db, ActualLoadRecord
+    from datetime import date as date_type
+
+    saved = 0
+    for rec in records:
+        rec_date = rec.get("date")
+        hour = rec.get("hour")
+        actual_mw = rec.get("actual_load_mw")
+        if rec_date is None or hour is None or actual_mw is None:
+            continue
+        if isinstance(rec_date, str):
+            rec_date = date_type.fromisoformat(rec_date)
+        try:
+            existing = ActualLoadRecord.query.filter_by(
+                region=region, record_date=rec_date, hour=int(hour),
+            ).first()
+            if existing:
+                continue
+            db.session.add(ActualLoadRecord(
+                region=region,
+                record_date=rec_date,
+                hour=int(hour),
+                actual_load_mw=float(actual_mw),
+                source=source,
+            ))
+            db.session.commit()
+            saved += 1
+        except Exception:
+            db.session.rollback()
+    return saved
+
+
 def _run_actual_load_ingestion_job():
     """APScheduler job: fetch yesterday's actual demand and ingest into feedback loop."""
     with app.app_context():
@@ -578,6 +621,14 @@ def _run_actual_load_ingestion_job():
             if not result.get("success"):
                 logger.warning("⚠️ Actual load fetch failed: %s", result)
                 return
+
+            # Persist all hourly records for training data assembly
+            saved = _persist_actual_load_records(
+                result["records"],
+                region="tokyo",
+                source=result.get("source", "unknown"),
+            )
+            logger.info("💾 Persisted %d new actual-load records to ActualLoadRecord", saved)
 
             ingestion = ingest_actual_demand(
                 records=result["records"],
@@ -591,13 +642,29 @@ def _run_actual_load_ingestion_job():
                 result.get("source", "unknown"),
                 result.get("date", "unknown"),
             )
+
+            # Rebuild real training CSV after new data is available
+            try:
+                from backend.build_real_training_data import build_real_training_csv
+                etl_result = build_real_training_csv(region="tokyo")
+                if etl_result.get("success"):
+                    logger.info(
+                        "📊 ETL rebuilt real training CSV: %d rows, JMA coverage %.1f%%",
+                        etl_result.get("row_count", 0),
+                        etl_result.get("jma_coverage_pct", 0),
+                    )
+                else:
+                    logger.info("📊 ETL skipped: %s", etl_result.get("reason", "unknown"))
+            except Exception as etl_exc:
+                logger.warning("⚠️ ETL rebuild failed (non-fatal): %s", etl_exc)
+
         except Exception as exc:
             logger.warning("⚠️ Scheduled actual-load ingestion failed: %s", exc)
 
 
 def start_actual_load_scheduler():
     """Start APScheduler for periodic actual-load ingestion from TEPCO."""
-    interval = int(os.getenv("ACTUAL_LOAD_INTERVAL_MINUTES", "1440"))
+    interval = int(os.getenv("ACTUAL_LOAD_INTERVAL_MINUTES", "360"))
     return _create_interval_scheduler(_run_actual_load_ingestion_job, interval, "actual_load_ingestion", "Actual-load ingestion scheduler")
 
 
