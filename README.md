@@ -134,7 +134,9 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 ├── 🗃️ setup_database.py              # Automated MySQL setup
 ├── 📋 requirements.txt                # Python dependencies
 ├── 📊 data/                          # Weather datasets & ML models (Japan Scope)
-│   └── Generated_electricity_load_...csv # Synthetic Japan load datasets
+│   ├── real_training_data.csv         # 35K-row real TEPCO demand + Open-Meteo weather
+│   ├── old_model/                     # Archived previous synthetic-trained model
+│   └── Generated_electricity_load_...csv # Synthetic Japan load datasets (fallback)
 ├── 📑 docs/                          # Project Documentation & Methodology
 │   └── AI_METHODOLOGY.docx            # Detailed LangGraph technical deep-dive
 ├── 🧪 experiments/                   # Notebooks and research scripts
@@ -157,7 +159,7 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
 │   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
 │   ├── 🏠 lmstudio_service.py        # Local LLM + cache management
-│   ├── ⚡ electricity_model_service.py # Random Forest load forecasting (self-bootstrap lag strategy)
+│   ├── ⚡ electricity_model_service.py # GradientBoosting load forecasting (real TEPCO data, self-bootstrap lag strategy)
 │   ├── 🔗 forecast_pipeline.py       # Staged ForecastPipeline extracted from predict_for_weather()
 │   ├── 🕸️ forecast_orchestration_graph.py # LangGraph orchestration wrapper for ML forecast pipeline
 │   ├── 🌏 jma_weather_features.py    # JMA weather scraper → model feature pipeline
@@ -179,6 +181,7 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 ├── 🧪 test_jma_weather_features.py   # 23-test JMA weather feature pipeline
 ├── 🧪 test_drift_alerter.py          # 18-test drift alerting state machine
 ├── 🧪 test_tepco_actual_load.py      # 14-test TEPCO fetch & synthetic fallback
+├── 🧪 test_electricity_model.py       # 26-test production model artifact & prediction validation
 ├── 🧪 test_frontend_smoke.py         # 12-test frontend Chart.js & template hygiene
 └── 🐚 start_app.ps1                  # One-click startup script (Windows)
 ```
@@ -535,7 +538,7 @@ pip install -r requirements.txt --force-reinstall --no-cache-dir
 python test_eval_pipeline.py      # auth, rate limiter, circuit breaker,
                                   # prompt security, validators, observability
 
-# Electricity model, pipeline, orchestration & observability tests (152 tests)
+# Electricity model, pipeline, orchestration & observability tests (178 tests)
 python -m pytest test_forecast_pipeline.py \
                  test_forecast_orchestration_graph.py \
                  test_forecast_orchestration_routes.py \
@@ -546,6 +549,7 @@ python -m pytest test_forecast_pipeline.py \
                  test_electricity_service_routing.py \
                  test_drift_alerter.py \
                  test_tepco_actual_load.py \
+                 test_electricity_model.py \
                  test_frontend_smoke.py -v
 
 # Manual API testing (all day counts — requires login cookie)
@@ -605,6 +609,7 @@ python app.py  # Will show detailed debug information
 - **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, per-node WebSocket broadcasting, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`. Enabled by default for all electricity forecasts
 - **✅ Frontend LangGraph Mode Selector**: Electricity dashboard mode toggle (LangGraph Orchestrated / Direct Pipeline) with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
 - **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
+- **✅ Real TEPCO Data Training**: Production model retrained on 35,496 rows of real TEPCO hourly demand (2023-04 → 2025-04) joined with Open-Meteo weather. GradientBoosting achieves R²=0.99, MAPE=1.53% — replacing the earlier synthetic-data RandomForest (R²=0.92, MAPE=2.77%). Forward-features mode selects 21 predictive features; top drivers are demand lags (Lag_1H=49.8%, Lag_12H=37.9%)
 
 ### Planned Features
 - **🌍 Multi-location Support**: Global weather predictions with location validation

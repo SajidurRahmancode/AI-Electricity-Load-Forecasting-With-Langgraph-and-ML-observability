@@ -64,7 +64,7 @@ log = logging.getLogger(__name__)
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 DEFAULT_CSV = "data/Generated_electricity_load_japan_past365days.csv"
-DEFAULT_PKL = "data/electricity_load_model_v2.pkl"
+DEFAULT_PKL = "data/electricity_model_rf.pkl"
 TARGET      = "Real_Used_Volume"
 
 SEASON_ORDER = ["Spring", "Summer", "Autumn", "Winter"]
@@ -389,8 +389,9 @@ def train(
         log.info("── Dropping %d cold-start rows with incomplete lag/rolling features", dropped_rows)
         df = df.loc[complete_mask].reset_index(drop=True)
         df_with_time = df_with_time.loc[complete_mask].reset_index(drop=True)
-        num_cols, cat_cols, target = get_feature_columns(df)
-        all_features = num_cols + cat_cols
+        if not forward_features_only:
+            num_cols, cat_cols, target = get_feature_columns(df)
+            all_features = num_cols + cat_cols
 
     X = df[all_features]
     y = df[target].values
@@ -634,6 +635,7 @@ def run_retrain_from_policy(
     csv_path: str = DEFAULT_CSV,
     out_path: Optional[str] = None,
     model_type: str = "GradientBoosting",
+    forward_features_only: bool = True,
 ) -> dict:
     """Programmatic retraining entrypoint used by observability policy jobs."""
 
@@ -646,10 +648,11 @@ def run_retrain_from_policy(
             target_out = str(Path(DEFAULT_PKL).with_name(f"electricity_load_model_{region_slug}.pkl"))
 
     log.info(
-        "── Policy-triggered retrain start region=%s out=%s real_data=%s",
+        "── Policy-triggered retrain start region=%s out=%s real_data=%s forward_features=%s",
         region,
         target_out,
         bool(real_data_path),
+        forward_features_only,
     )
 
     return train(
@@ -666,6 +669,7 @@ def run_retrain_from_policy(
         promotion_metric="MAE",
         region=region,
         train_quantiles=True,
+        forward_features_only=forward_features_only,
     )
 
 
