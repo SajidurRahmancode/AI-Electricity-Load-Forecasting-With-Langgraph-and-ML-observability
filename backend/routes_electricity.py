@@ -257,9 +257,8 @@ def register_electricity_routes(
     @csrf.exempt
     @require_auth
     def forecast_electricity_load():
-        """Alias endpoint; can opt into orchestration via env flag."""
-        use_orchestration = _is_truthy_env('USE_LANGGRAPH_ORCHESTRATION', 'false')
-        return _predict_electricity_load(orchestrated=use_orchestration)
+        """Alias endpoint; always uses LangGraph orchestration."""
+        return _predict_electricity_load(orchestrated=True)
 
     @api.route('/forecast/electricity-orchestrated', methods=['POST'])
     @csrf.exempt
