@@ -423,15 +423,8 @@ function renderElectricityForecast(targetId, data) {
 
     const isOrchestrated = method.includes('orchestrated') || !!data.orchestration_trace;
 
-    let methodLabel = 'Electricity Load Model';
-    let methodBadgeClass = 'bg-warning text-dark';
-    if (isOrchestrated) {
-        methodLabel = 'LangGraph Orchestrated Pipeline';
-        methodBadgeClass = 'bg-purple';
-    } else if (method.includes('primary') || method.includes('electricity_model')) {
-        methodLabel = 'Direct ML Pipeline';
-        methodBadgeClass = 'bg-success';
-    }
+    const methodLabel = 'LangGraph Orchestrated Pipeline';
+    const methodBadgeClass = 'bg-purple';
     const confidenceBadge = conf
         ? `<span class="badge bg-${(conf || '').toLowerCase() === 'high' ? 'success' : (conf || '').toLowerCase() === 'medium' ? 'warning' : 'secondary'}">${conf.toUpperCase()}</span>`
         : '';
@@ -728,17 +721,13 @@ async function handleElectricityForecastSubmit(event) {
     const horizonHours = parseInt(document.getElementById('electricity_horizon').value || '24', 10);
     const safeHorizon = Number.isFinite(horizonHours) ? horizonHours : 24;
 
-    const mode = document.querySelector('input[name="electricity_mode"]:checked')?.value || 'orchestrated';
-
     const payload = {
         location: region,
         region,
         horizon_hours: safeHorizon,
     };
 
-    const endpoint = mode === 'orchestrated'
-        ? '/api/forecast/electricity-orchestrated'
-        : '/api/weather/predict-electricity';
+    const endpoint = '/api/forecast/electricity-orchestrated';
 
     setLoading('electricityLoading', 'electricitySubmitBtn', true);
 

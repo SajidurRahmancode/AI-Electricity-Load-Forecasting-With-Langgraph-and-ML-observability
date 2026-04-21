@@ -214,23 +214,6 @@
                                     <option value="72">Next 72 hours</option>
                                 </select>
                             </div>
-                            <div class="mb-3">
-                                <label class="form-label fw-bold">Mode</label>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="electricity_mode" id="electricity_orchestrated" value="orchestrated" checked>
-                                    <label class="form-check-label" for="electricity_orchestrated">
-                                        <i class="fas fa-project-diagram me-1 text-purple"></i> LangGraph Orchestrated
-                                    </label>
-                                    <div class="form-text ms-4">7-node state graph with weather retry, model routing, and observability tracing</div>
-                                </div>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="electricity_mode" id="electricity_direct" value="direct">
-                                    <label class="form-check-label" for="electricity_direct">
-                                        <i class="fas fa-bolt me-1"></i> Direct Pipeline
-                                    </label>
-                                    <div class="form-text ms-4">Straight sklearn inference, no orchestration overhead</div>
-                                </div>
-                            </div>
                             <button type="submit" class="btn btn-warning w-100" id="electricitySubmitBtn">
                                 <i class="fas fa-bolt me-1"></i>Run Electricity Forecast
                                 <span id="healthBadgeInline" class="ms-2" style="display:none;" title="Forecast health status"></span>
@@ -239,8 +222,8 @@
                                 <i class="fas fa-layer-group me-1"></i>Compare 24h / 48h / 72h
                             </button>
                             <div class="mt-2 small text-muted">
-                                Orchestrated mode runs through the LangGraph state graph with
-                                per-node tracing. Direct mode bypasses orchestration for faster inference.
+                                All forecasts run through the LangGraph 7-node state graph with
+                                per-node tracing, JMA weather retry, and observability.
                             </div>
                         </form>
                     </div>
