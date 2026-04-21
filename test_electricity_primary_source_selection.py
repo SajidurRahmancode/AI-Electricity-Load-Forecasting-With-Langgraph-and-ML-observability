@@ -15,49 +15,49 @@ def test_primary_source_canary_prefers_canary_when_available(monkeypatch):
     monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
 
     canary = _DummyModel(True)
-    rf = _DummyModel(True)
+    trained = _DummyModel(True)
 
     monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_rf_electricity_model", lambda: rf)
+    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
 
     selected = routes_module._get_primary_electricity_model()
     assert selected is canary
 
 
-def test_primary_source_canary_falls_back_to_rf_when_canary_unavailable(monkeypatch):
+def test_primary_source_canary_falls_back_to_trained_when_canary_unavailable(monkeypatch):
     monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
 
     canary = _DummyModel(False)
-    rf = _DummyModel(True)
+    trained = _DummyModel(True)
 
     monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_rf_electricity_model", lambda: rf)
+    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
 
     selected = routes_module._get_primary_electricity_model()
-    assert selected is rf
+    assert selected is trained
 
 
-def test_primary_source_default_prefers_rf(monkeypatch):
+def test_primary_source_default_prefers_trained(monkeypatch):
     monkeypatch.delenv("ELECTRICITY_PRIMARY_SOURCE", raising=False)
 
     canary = _DummyModel(True)
-    rf = _DummyModel(True)
+    trained = _DummyModel(True)
 
     monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_rf_electricity_model", lambda: rf)
+    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
 
     selected = routes_module._get_primary_electricity_model()
-    assert selected is rf
+    assert selected is trained
 
 
 def test_primary_source_canary_returns_service_when_artifact_unavailable(monkeypatch):
     monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
 
     canary = _DummyModel(False)
-    rf = _DummyModel(False)
+    trained = _DummyModel(False)
 
     monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_rf_electricity_model", lambda: rf)
+    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
 
     selected = routes_module._get_primary_electricity_model()
     assert selected is canary

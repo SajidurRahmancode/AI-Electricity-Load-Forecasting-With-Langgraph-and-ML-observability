@@ -57,6 +57,33 @@ This application combines traditional web development with modern AI technologie
 - **🗂️ KV Cache Management**: `clear_prompt_cache()` erases LM Studio slots before large requests, preventing generation stalls from cache pressure
 - **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
 
+### Electricity Forecast Request Flow
+
+```mermaid
+flowchart LR
+    A[User Request] --> B{Auth + CSRF}
+    B -->|Denied| X1[401 / 403]
+    B -->|OK| C{Rate Limiter}
+    C -->|Over limit| X2[429 Too Many Requests]
+    C -->|OK| D{Circuit Breaker}
+    D -->|Open| X3[Degraded Fallback]
+    D -->|Closed| E[LangGraph Orchestration]
+
+    subgraph E[LangGraph 7-Node StateGraph]
+        direction TB
+        E1[resolve_weather] -->|JMA fail & retries < 2| E1
+        E1 --> E2[route_model_path]
+        E2 -->|full_model| E3[run_predictions]
+        E2 -->|degraded_path| E3
+        E3 --> E4[aggregate_results]
+        E4 --> E5[extract_metrics]
+        E5 --> E6[classify_degradation]
+        E6 --> E7[build_response]
+    end
+
+    E7 --> F[JSON Response + orchestration_trace]
+```
+
 ### Security & Reliability
 - **🔐 `@require_auth` Decorator**: Single decorator replaces 21 copy-pasted session checks
 - **⏱️ Token Bucket Rate Limiter**: Anonymous 10 req/hr, authenticated 60 req/hr, RFC-compliant headers
@@ -610,6 +637,37 @@ python app.py  # Will show detailed debug information
 - **✅ Frontend LangGraph Mode Selector**: Electricity dashboard mode toggle (LangGraph Orchestrated / Direct Pipeline) with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
 - **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
 - **✅ Real TEPCO Data Training**: Production model retrained on 35,496 rows of real TEPCO hourly demand (2023-04 → 2025-04) joined with Open-Meteo weather. GradientBoosting achieves R²=0.99, MAPE=1.53% — replacing the earlier synthetic-data RandomForest (R²=0.92, MAPE=2.77%). Forward-features mode selects 21 predictive features; top drivers are demand lags (Lag_1H=49.8%, Lag_12H=37.9%)
+- **✅ ETL-Before-Retrain**: Drift-triggered retrains now call `build_real_training_csv()` to rebuild `real_training_data.csv` from the latest scraped TEPCO actuals + JMA weather in the database before training. Graceful fallback — if the DB has insufficient data (< 168 rows), retraining proceeds with the existing CSV on disk
+
+### Drift Detection → ETL → Retrain Pipeline
+
+```mermaid
+flowchart TD
+    A["APScheduler tick (every 60 min)"] --> B[evaluate_retrain_need]
+    B --> C{Drift breaches?}
+    C -->|No| Z1[No action — log and exit]
+    C -->|Yes| D{Consecutive breaches >= threshold?}
+    D -->|No| Z1
+    D -->|Yes| E{Cooldown elapsed?}
+    E -->|No| Z1
+    E -->|Yes| F["build_real_training_csv() — ETL refresh"]
+
+    F --> G{DB has >= 168 records?}
+    G -->|Yes| H[Rebuild real_training_data.csv from DB]
+    G -->|No| I[Skip ETL — use existing CSV on disk]
+
+    H --> J[run_retrain_from_policy]
+    I --> J
+
+    J --> K[GradientBoosting train + quality gates]
+    K --> L[Walk-forward backtesting]
+    L --> M{Promotion gate — MAE pass?}
+    M -->|Fail| Z2[Reject — keep current model]
+    M -->|Pass| N{Artifact pin — new MAE <= existing?}
+    N -->|Worse| Z2
+    N -->|Better or equal| O["Save electricity_model_rf.pkl"]
+    O --> P[register_retrain_result — reset breach counter]
+```
 
 ### Planned Features
 - **🌍 Multi-location Support**: Global weather predictions with location validation

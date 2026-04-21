@@ -180,6 +180,15 @@ def create_app():
         from flask import make_response
         return make_response('', 204)
 
+    from flask_wtf.csrf import CSRFError
+
+    @app.errorhandler(CSRFError)
+    def handle_csrf_error(e):
+        from flask import flash, redirect, url_for
+        logger.warning("CSRF validation failed path=%s ip=%s: %s", request.path, request.remote_addr, e.description)
+        flash('Your session expired. Please try again.', 'error')
+        return redirect(request.url)
+
     @app.errorhandler(Exception)
     def handle_exception(e):
         from werkzeug.exceptions import HTTPException
@@ -313,9 +322,9 @@ def initialize_database_and_tables(app):
 def warmup_ml_models():
     """Warm-load electricity models so joblib.load runs at startup."""
     try:
-        from backend.random_forest_electricity_service import rf_electricity_model
+        from backend.primary_electricity_service import primary_electricity_model
 
-        for name, svc in [("RF", rf_electricity_model)]:
+        for name, svc in [("Primary", primary_electricity_model)]:
             try:
                 logger.info("🔁 Warming %s electricity model...", name)
                 available = svc is not None and svc.is_available()
@@ -523,6 +532,20 @@ def _run_drift_retrain_check_job():
             if not decision.get("trigger_retrain"):
                 logger.info("📉 Drift retrain check: no trigger")
                 return
+
+            try:
+                from backend.build_real_training_data import build_real_training_csv
+                etl_result = build_real_training_csv(region="tokyo")
+                if etl_result.get("success"):
+                    logger.info(
+                        "📊 Pre-retrain ETL: rebuilt CSV with %d rows, JMA coverage %.1f%%",
+                        etl_result.get("row_count", 0),
+                        etl_result.get("jma_coverage_pct", 0),
+                    )
+                else:
+                    logger.info("📊 Pre-retrain ETL skipped: %s (will use existing CSV)", etl_result.get("reason", "unknown"))
+            except Exception as etl_exc:
+                logger.warning("⚠️ Pre-retrain ETL failed (non-fatal, using existing CSV): %s", etl_exc)
 
             from train_electricity_model import run_retrain_from_policy
 

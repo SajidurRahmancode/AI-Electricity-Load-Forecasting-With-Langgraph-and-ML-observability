@@ -63,7 +63,7 @@ def create_tables_if_not_exist():
                 `id` INT AUTO_INCREMENT PRIMARY KEY,
                 `username` VARCHAR(80) NOT NULL UNIQUE,
                 `email` VARCHAR(120) NOT NULL UNIQUE,
-                `password_hash` VARCHAR(128) NOT NULL,
+                `password_hash` VARCHAR(256) NOT NULL,
                 `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
                 `is_active` BOOLEAN DEFAULT TRUE,
                 INDEX `idx_username` (`username`),
@@ -72,6 +72,9 @@ def create_tables_if_not_exist():
             """
             
             cursor.execute(create_user_table)
+            cursor.execute(
+                "ALTER TABLE `user` MODIFY COLUMN `password_hash` VARCHAR(256) NOT NULL"
+            )
             print("✅ User table created or already exists")
             
             # Create Image table

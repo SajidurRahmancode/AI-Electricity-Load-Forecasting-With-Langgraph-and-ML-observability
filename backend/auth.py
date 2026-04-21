@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, render_template, redirect, url_for, flash, session
+from flask import Blueprint, request, jsonify, render_template, redirect, url_for, flash, session, make_response
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from backend.models import db, User
 from backend.forms import LoginForm, SignupForm, ProfileForm, AddUserForm, EditUserForm
@@ -9,6 +9,14 @@ import re
 
 auth_bp = Blueprint('auth', __name__)
 logger = logging.getLogger(__name__)
+
+
+@auth_bp.after_request
+def no_cache_auth_pages(response):
+    if request.endpoint and request.endpoint.startswith('auth.') and response.content_type and 'text/html' in response.content_type:
+        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+    return response
 
 def validate_email(email):
     """Validate email format"""
@@ -94,7 +102,11 @@ def login():
                 request.remote_addr,
             )
             flash('Invalid username/email or password.', 'error')
-    
+    else:
+        if request.method == 'POST':
+            logger.warning("Login form validation failed ip=%s errors=%s", request.remote_addr, form.errors)
+            flash('Please check your form data and try again.', 'error')
+
     return render_template('login.html', form=form)
 
 @auth_bp.route('/signup', methods=['GET', 'POST'])

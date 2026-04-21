@@ -467,19 +467,19 @@ def _persist_forecast_ledger_entry(
 # Electricity load models
 """Electricity load model services.
 
-The legacy GradientBoosting artifact has been retired.
-Primary traffic is routed between RandomForest and canary artifacts.
+Primary traffic is routed between the trained model and canary artifacts.
+The actual algorithm (GradientBoosting, etc.) is determined by the .pkl artifact.
 """
 
 
-def _get_rf_electricity_model():
-    """Lazy import for the RandomForest model service (now primary)."""
+def _get_trained_electricity_model():
+    """Lazy import for the primary trained electricity model service."""
     try:
-        from backend.random_forest_electricity_service import rf_electricity_model
-        return rf_electricity_model
+        from backend.primary_electricity_service import primary_electricity_model
+        return primary_electricity_model
     except Exception as exc:
         logger.error(
-            "⚡ Could not load random_forest_electricity_service: %s", exc
+            "⚡ Could not load primary_electricity_service: %s", exc
         )
         return None
 
@@ -488,10 +488,10 @@ def _get_primary_electricity_model():
     """Return the primary electricity model service based on env-configured priority.
 
     ELECTRICITY_PRIMARY_SOURCE supports:
-      - rf (default)
-      - canary
+      - trained (default) — the main production artifact
+      - canary            — experimental / shadow artifact
     """
-    preferred = os.getenv("ELECTRICITY_PRIMARY_SOURCE", "rf").strip().lower()
+    preferred = os.getenv("ELECTRICITY_PRIMARY_SOURCE", "trained").strip().lower()
     logger.debug("Electricity model selection: preferred=%s", preferred)
 
     def _is_ready(model):
@@ -499,23 +499,23 @@ def _get_primary_electricity_model():
 
     if preferred == "canary":
         canary = _get_canary_electricity_model()
-        rf = _get_rf_electricity_model()
+        trained = _get_trained_electricity_model()
 
         if _is_ready(canary):
             return canary
-        if _is_ready(rf):
-            return rf
-        return canary or rf
+        if _is_ready(trained):
+            return trained
+        return canary or trained
 
-    # Default: RF primary, then canary.
-    rf = _get_rf_electricity_model()
+    # Default: trained primary, then canary fallback.
+    trained = _get_trained_electricity_model()
     canary = _get_canary_electricity_model()
 
-    if _is_ready(rf):
-        return rf
+    if _is_ready(trained):
+        return trained
     if _is_ready(canary):
         return canary
-    return rf or canary
+    return trained or canary
 
 
 _CANARY_ELECTRICITY_MODEL = None
@@ -584,7 +584,7 @@ register_electricity_routes(
     api,
     get_primary_electricity_model=lambda: _get_primary_electricity_model(),
     get_canary_electricity_model=lambda: _get_canary_electricity_model(),
-    get_rf_electricity_model=lambda: _get_rf_electricity_model(),
+    get_trained_electricity_model=lambda: _get_trained_electricity_model(),
     persist_forecast_ledger_entry=lambda **kwargs: _persist_forecast_ledger_entry(**kwargs),
     record_electricity_prediction_observability=lambda **kwargs: _record_electricity_prediction_observability(**kwargs),
     get_websocket_service=lambda: websocket_service,

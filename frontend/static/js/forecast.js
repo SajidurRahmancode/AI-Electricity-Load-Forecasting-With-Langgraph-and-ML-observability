@@ -421,24 +421,16 @@ function renderElectricityForecast(targetId, data) {
     const degradedReasons = Array.isArray(data.degraded_reasons) ? data.degraded_reasons : [];
     const dataQualityNotes = Array.isArray(data.data_quality_notes) ? data.data_quality_notes : [];
 
-    const modelType = (modelInfo.model_type || '').toLowerCase();
-    const isRandomForest = modelType === 'randomforest' || method.includes('rf');
-    const isGradientBoosting = modelType === 'gradientboosting' || method.includes('gb');
     const isOrchestrated = method.includes('orchestrated') || !!data.orchestration_trace;
 
     let methodLabel = 'Electricity Load Model';
     let methodBadgeClass = 'bg-warning text-dark';
-    if (isOrchestrated && isRandomForest) {
-        methodLabel = 'LangGraph + RandomForest';
+    if (isOrchestrated) {
+        methodLabel = 'LangGraph Orchestrated Pipeline';
         methodBadgeClass = 'bg-purple';
-    } else if (isOrchestrated) {
-        methodLabel = 'LangGraph Orchestrated';
-        methodBadgeClass = 'bg-purple';
-    } else if (isRandomForest) {
-        methodLabel = 'Direct RandomForest';
-        methodBadgeClass = 'badge-experimental';
-    } else if (isGradientBoosting) {
-        methodLabel = 'Legacy GradientBoosting (Backup)';
+    } else if (method.includes('primary') || method.includes('electricity_model')) {
+        methodLabel = 'Direct ML Pipeline';
+        methodBadgeClass = 'bg-success';
     }
     const confidenceBadge = conf
         ? `<span class="badge bg-${(conf || '').toLowerCase() === 'high' ? 'success' : (conf || '').toLowerCase() === 'medium' ? 'warning' : 'secondary'}">${conf.toUpperCase()}</span>`
