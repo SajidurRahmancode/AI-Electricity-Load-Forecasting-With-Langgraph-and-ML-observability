@@ -67,14 +67,16 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Loading states for buttons
+    // Loading states for buttons — use 'submit' event on the form, not 'click'
+    // on the button, to avoid disabling the submitter before the browser acts.
     const loadingButtons = document.querySelectorAll('[data-loading]');
     loadingButtons.forEach(button => {
-        button.addEventListener('click', function() {
-            if (this.closest('form').checkValidity()) {
-                showLoadingState(this);
-            }
-        });
+        const parentForm = button.closest('form');
+        if (parentForm) {
+            parentForm.addEventListener('submit', function() {
+                setTimeout(() => showLoadingState(button), 0);
+            });
+        }
     });
 
     // Edit user inline functionality

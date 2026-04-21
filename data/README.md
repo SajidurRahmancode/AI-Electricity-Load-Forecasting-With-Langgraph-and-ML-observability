@@ -44,8 +44,37 @@ The `old_model/` folder contains the previous production model archived on 2026-
 - `old_model/electricity_model_rf.pkl`: RandomForest trained on synthetic data (R²=0.9215, MAPE=2.77%, ~1,100 MW scale, 38 MB).
 - `old_model/electricity_model_rf_quantiles.pkl`: Corresponding quantile pack.
 
+## Data Lifecycle
+
+```mermaid
+flowchart TD
+    subgraph Scraping["Scheduled Scraping (APScheduler)"]
+        T["TEPCO actual-load fetch (every 6h)"] --> DB1[(ActualLoadRecord)]
+        J["JMA weather scrape (every 30min)"] --> DB2[(JMAScraperLog)]
+    end
+
+    subgraph ETL["ETL — build_real_training_csv()"]
+        DB1 --> E[Join load + weather by date]
+        DB2 --> E
+        E --> CSV["real_training_data.csv"]
+    end
+
+    subgraph Training["Drift-Triggered Retrain"]
+        DRIFT["Drift detection (every 60min)"] -->|Breaches + cooldown| ETL
+        CSV --> TRAIN["GradientBoosting train()"]
+        FALLBACK["Generated_*.csv (synthetic)"] -.->|Fallback if ETL skips| TRAIN
+        TRAIN --> QG[Quality gates + backtesting]
+        QG --> PIN{Artifact pin — MAE check}
+        PIN -->|Pass| PKL["electricity_model_rf.pkl"]
+        PIN -->|Fail| REJECT[Reject — keep current model]
+    end
+
+    PKL --> SERVE["Production inference"]
+```
+
 ## Notes
 
 - **Artifact pinning**: `train_electricity_model.py` includes `_check_artifact_pin()` which prevents automated retrains from overwriting a promoted artifact with a worse model (compared on MAE). Use `--force-overwrite` to bypass intentionally.
+- **ETL-before-retrain**: When drift detection triggers a retrain, `build_real_training_csv()` rebuilds `real_training_data.csv` from the latest `ActualLoadRecord` + `JMAScraperLog` rows in the database before training begins. If the DB has fewer than 168 records (1 week), the ETL is skipped and the existing CSV is used as fallback.
 - **Scale change**: The production model predicts at real Tokyo demand scale (~18,500–59,300 MW) vs the old synthetic scale (~1,100 MW). Test thresholds in `test_electricity_model.py` reflect the real-data scale.
 - If models are retrained, the corresponding `.pkl` files in this folder should be replaced with new artifacts.

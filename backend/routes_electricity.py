@@ -29,7 +29,7 @@ def register_electricity_routes(
     *,
     get_primary_electricity_model: Callable[[], Any],
     get_canary_electricity_model: Callable[[], Any],
-    get_rf_electricity_model: Callable[[], Any],
+    get_trained_electricity_model: Callable[[], Any],
     persist_forecast_ledger_entry: Callable[..., Dict[str, Any] | None],
     record_electricity_prediction_observability: Callable[..., None],
     get_websocket_service: Optional[Callable[[], Any]] = None,
@@ -280,18 +280,18 @@ def register_electricity_routes(
     def electricity_model_status():
         """Return metadata for active primary/canary model services."""
         logger.debug('electricity_model_status endpoint called')
-        rf = get_rf_electricity_model()
+        trained = get_trained_electricity_model()
         canary = get_canary_electricity_model()
 
         payload = {
             'success': True,
-            'primary_source': os.getenv('ELECTRICITY_PRIMARY_SOURCE', 'rf').strip().lower(),
+            'primary_source': os.getenv('ELECTRICITY_PRIMARY_SOURCE', 'trained').strip().lower(),
         }
 
-        if rf is not None:
-            payload['rf_model'] = rf.get_model_info()
+        if trained is not None:
+            payload['trained_model'] = trained.get_model_info()
         else:
-            payload['rf_model'] = {'available': False, 'error': 'RF service import failed'}
+            payload['trained_model'] = {'available': False, 'error': 'Trained model service import failed'}
 
         if canary is not None:
             payload['canary_model'] = canary.get_model_info()

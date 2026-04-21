@@ -54,7 +54,7 @@ def _match_prefecture(location: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 # JMA weather codes:  100-series = sunny,  200-series = cloudy,  300-series = rain
-# These heuristics approximate feature values the RF model was trained on.
+# These heuristics approximate feature values the trained model expects.
 
 def _weather_code_to_features(code: Optional[int]) -> Dict[str, float]:
     """Derive cloud cover, solar irradiance, and rainfall from a JMA weather code."""

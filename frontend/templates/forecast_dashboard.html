@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}AI Forecasts – Weather & Electricity{% endblock %}
+{% block title %}AI Forecasts – Tokyo Weather & Electricity{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -168,20 +168,20 @@
 <div class="container-fluid">
     <div class="forecast-header mb-4">
         <h1 class="display-6 mb-2">
-            <i class="fas fa-chart-line me-2"></i>AI Electricity Load and Weather Forecasts
+            <i class="fas fa-chart-line me-2"></i>AI Electricity Load and Weather Forecasts — Tokyo
         </h1>
-        <p class="mb-0">Unified dashboard for <strong>electricity load</strong> and <strong>weather</strong> forecasting.
+        <p class="mb-0">Unified dashboard for <strong>Tokyo-area electricity load</strong> and <strong>weather</strong> forecasting.
             Both pipelines are powered by the <strong>LangGraph multi-agent orchestration system</strong>.
             Electricity load forecasts run through a 7-node state graph (weather resolution, model routing,
             prediction, aggregation, metrics, degradation classification, and response assembly) backed by
-            RandomForest and GradientBoosting models trained on Japan synthetic data.</p>
+            GradientBoosting models trained on <strong>TEPCO real demand data</strong> for the Tokyo/Kanto region.</p>
     </div>
 
     <!-- Tabs: Electricity vs Weather -->
     <ul class="nav nav-pills mb-4 forecast-tabs" id="forecastTab" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active" id="electricity-tab" data-bs-toggle="pill" data-bs-target="#electricity-panel" type="button" role="tab" aria-controls="electricity-panel" aria-selected="true">
-                <i class="fas fa-bolt me-1"></i>Electricity
+                <i class="fas fa-bolt me-1"></i>Electricity (Tokyo)
             </button>
         </li>
         <li class="nav-item" role="presentation">
@@ -265,11 +265,11 @@
                             <div class="spinner-border text-warning mb-2" role="status">
                                 <span class="visually-hidden">Loading...</span>
                             </div>
-                            <p class="mb-0">Running electricity load forecast...</p>
+                            <p class="mb-0">Running Tokyo electricity load forecast...</p>
                         </div>
                     </div>
                     <div class="forecast-card electricity-card" id="electricityResultsCard">
-                        <h5 class="mb-3"><i class="fas fa-bolt me-2 text-warning"></i>Electricity Results</h5>
+                        <h5 class="mb-3"><i class="fas fa-bolt me-2 text-warning"></i>Tokyo Electricity Results</h5>
                         <div id="electricityResults" class="forecast-results-placeholder">
                             <i class="fas fa-bolt" style="font-size: 2.5rem; opacity: 0.4;"></i>
                             <p class="mt-2 mb-0">Run a forecast to see predicted demand and summary metrics here.</p>

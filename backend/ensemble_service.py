@@ -393,8 +393,8 @@ class EnsemblePredictionService:
                     temp_max = float(np.max(y_pred))
 
                     prediction = (
-                        f"RandomForest Weather Baseline for {location} ({days} days)\n\n"
-                        f"Using an RF model trained on historical Japanese weather patterns, "
+                        f"ML Weather Baseline for {location} ({days} days)\n\n"
+                        f"Using a model trained on historical Japanese weather patterns, "
                         f"the expected daytime temperature over the next {days} days is "
                         f"around {temp_avg:.1f}°C (range approx. {temp_min:.1f}–{temp_max:.1f}°C).\n\n"
                         f"This baseline reflects recent dynamics and seasonality and is "
