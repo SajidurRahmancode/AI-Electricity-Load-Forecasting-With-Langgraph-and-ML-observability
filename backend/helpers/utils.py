@@ -76,7 +76,6 @@ def get_production_guards() -> dict:
         'active': False,
         'observability': None,
         'rate_limiter': None,
-        'circuit_breakers': None,
         'security_guard': None,
         'pydantic_available': False,
         'ValidationError': Exception,
@@ -84,13 +83,11 @@ def get_production_guards() -> dict:
     try:
         from backend.infrastructure.ml_observability import observability
         from backend.infrastructure.rate_limiter import rate_limiter
-        from backend.infrastructure.circuit_breaker import circuit_breakers
         from backend.infrastructure.prompt_security import security_guard
         result.update(
             active=True,
             observability=observability,
             rate_limiter=rate_limiter,
-            circuit_breakers=circuit_breakers,
             security_guard=security_guard,
         )
         try:

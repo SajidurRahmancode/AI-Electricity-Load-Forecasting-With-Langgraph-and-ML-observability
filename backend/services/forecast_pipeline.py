@@ -15,6 +15,8 @@ from typing import Any, List, Optional, TYPE_CHECKING
 
 import numpy as np
 
+from backend.ml.electricity_feature_rows import interpolate_hourly_temp as _interpolate_hourly_temp
+
 if TYPE_CHECKING:
     from backend.services.electricity_model_service import ElectricityModelService
 
@@ -229,7 +231,7 @@ class ForecastPipeline:
             for hour in range(24):
                 dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
 
-                hourly_temp = self._service._interpolate_hourly_temp(
+                hourly_temp = _interpolate_hourly_temp(
                     hour, day_weather["temp_min"], day_weather["temp_max"]
                 )
 
@@ -284,7 +286,7 @@ class ForecastPipeline:
     def _extract_model_metrics(self) -> None:
         """Read test metrics from the model artifact and set confidence level."""
         log.debug("Stage 4: extracting model metrics")
-        art = self._service._artifact
+        art = self._service._loader._artifact
         m = art.get("test_metrics", {}) if art else {}
 
         self._r2 = m.get("R2") if isinstance(m, dict) else None
@@ -345,7 +347,7 @@ class ForecastPipeline:
 
     def _build_response(self) -> dict:
         """Assemble the final success response dict."""
-        art = self._service._artifact
+        art = self._service._loader._artifact
 
         exemplar = self._slot_details[0] if self._slot_details else {}
         model_type = (

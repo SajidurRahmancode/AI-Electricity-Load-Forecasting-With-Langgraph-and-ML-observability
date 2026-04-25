@@ -15,10 +15,6 @@ from backend.models.observability import (
 )
 from backend.models.scraper import JMAScraperLog
 from backend.models.actual_load import ActualLoadRecord
-from backend.models.security import (
-    ServiceReplayNonceGuard,
-    ServicePrincipalAuditLog,
-)
 
 __all__ = [
     'db',
@@ -31,6 +27,4 @@ __all__ = [
     'ObservabilityStateSnapshot',
     'JMAScraperLog',
     'ActualLoadRecord',
-    'ServiceReplayNonceGuard',
-    'ServicePrincipalAuditLog',
 ]

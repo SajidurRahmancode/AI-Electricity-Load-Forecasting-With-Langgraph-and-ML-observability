@@ -20,9 +20,9 @@ logger = logging.getLogger('wsgi')
 logger.info("🚀 WSGI entry point starting (Python %s)", os.sys.version)
 
 try:
-    from app import app, socketio
+    from app import app
     from backend.infrastructure.boot_hooks import run_boot_hooks
-    logger.info("✅ App and SocketIO imported successfully")
+    logger.info("✅ App imported successfully")
     run_boot_hooks(app, debug_mode=False, source='wsgi')
 except Exception as e:
     logger.error("❌ Failed to import app: %s", e, exc_info=True)
@@ -31,4 +31,4 @@ except Exception as e:
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     logger.info("🌐 Running locally on port %s", port)
-    socketio.run(app, host='0.0.0.0', port=port)
+    app.run(host='0.0.0.0', port=port)

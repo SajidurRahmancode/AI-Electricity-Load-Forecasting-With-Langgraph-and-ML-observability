@@ -27,23 +27,17 @@ class PrimaryElectricityModelService(ElectricityModelService):
 
     PKL_PATH = "data/electricity_model_rf.pkl"
 
-    def _load(self) -> bool:
-        if self._artifact is not None:
-            return True
-
+    def __init__(self, pkl_path=None):
+        resolved = pkl_path or self.PKL_PATH
         for candidate in _PKL_CANDIDATES:
             if Path(candidate).exists():
-                if candidate != self.PKL_PATH:
+                if candidate != resolved:
                     log.info("⚡ Artifact found at alternate path: %s", candidate)
-                    self.PKL_PATH = candidate
+                resolved = candidate
                 break
         else:
-            log.warning(
-                "⚡ Artifact not found at any candidate path: %s",
-                _PKL_CANDIDATES,
-            )
-
-        return super()._load()
+            log.warning("⚡ Artifact not found at any candidate path: %s", _PKL_CANDIDATES)
+        super().__init__(pkl_path=resolved)
 
 
 primary_electricity_model = PrimaryElectricityModelService()

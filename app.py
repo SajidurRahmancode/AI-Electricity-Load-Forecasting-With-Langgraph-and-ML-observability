@@ -16,7 +16,6 @@ from backend.models import db
 from backend.controllers import api
 from backend.controllers.auth_controller import auth_bp
 from backend.controllers.auth_api_controller import auth_api_bp
-from backend.services.websocket_service import websocket_service
 from backend.extensions import csrf
 from backend.helpers.utils import is_truthy_env as _is_truthy_env
 from backend.infrastructure.boot_hooks import run_boot_hooks, should_run_boot_hooks, initialize_database_and_tables
@@ -120,10 +119,19 @@ def create_app():
     else:
         logger.info('🛡️ Global API CSRF exemption is disabled; use targeted @csrf.exempt only where required.')
     db.init_app(app)
-    
-    # Lazy initialize WebSocket to prevent port binding hangs
-    socketio = websocket_service.init_app(app, cors_allowed_origins="*")
-    app.config['SOCKETIO'] = socketio
+
+    # Synchronous DB table sync — ensures IS_DB_READY is set regardless of
+    # entry point (python app.py, flask run, gunicorn, VS Code, etc.).
+    with app.app_context():
+        try:
+            db.create_all()
+            global IS_DB_READY, DB_INIT_ERROR
+            IS_DB_READY = True
+            DB_INIT_ERROR = None
+            logger.info("✅ Database tables synchronized")
+        except Exception as e:
+            DB_INIT_ERROR = f"{type(e).__name__}: {e}"
+            logger.error("❌ Database init failed: %s", DB_INIT_ERROR)
 
     # Context processors
     @app.context_processor
@@ -276,11 +284,10 @@ def create_app():
             "db_error_present": bool(DB_INIT_ERROR)
         }), status_code
 
-    return app, socketio
+    return app
 
 
-# Create app and socketio
-app, socketio = create_app()
+app = create_app()
 
 
 if __name__ == '__main__':
@@ -295,4 +302,4 @@ if __name__ == '__main__':
     logger.info("DB:      XAMPP MySQL — electricity_load_db")
     logger.info("=" * 60)
 
-    socketio.run(app, debug=debug_mode, port=5000, host='0.0.0.0', allow_unsafe_werkzeug=True)
+    app.run(debug=debug_mode, port=5000, host='0.0.0.0')
