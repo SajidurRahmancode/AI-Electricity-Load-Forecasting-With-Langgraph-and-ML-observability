@@ -5,8 +5,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from backend.data_loader import load_training_dataframe
-from backend.data_quality_gates import assert_training_quality, evaluate_training_dataframe
+from backend.ml.data_loader import load_training_dataframe
+from backend.ml.data_quality_gates import assert_training_quality, evaluate_training_dataframe
 
 
 def _make_base_dataframe() -> pd.DataFrame:

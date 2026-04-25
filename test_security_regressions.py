@@ -11,8 +11,8 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import routes as routes_module
-from backend import routes_auth_user as auth_routes_module
+from backend import controllers as routes_module
+from backend.controllers import user_controller as auth_routes_module
 
 
 @pytest.fixture(scope="module")

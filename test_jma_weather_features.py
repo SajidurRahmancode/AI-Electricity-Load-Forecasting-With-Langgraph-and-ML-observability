@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from backend.jma_weather_features import (
+from backend.infrastructure.jma_weather_features import (
     _match_prefecture,
     _weather_code_to_features,
     _estimate_humidity_from_weather,
@@ -175,7 +175,7 @@ class TestFindDayRecord:
 
 class TestHourlyTempInterpolation:
     def test_min_around_5am_max_around_2pm(self):
-        from backend.electricity_model_service import ElectricityModelService
+        from backend.services.electricity_model_service import ElectricityModelService
 
         temp_min = 15.0
         temp_max = 30.0
@@ -189,7 +189,7 @@ class TestHourlyTempInterpolation:
         assert abs(t14 - temp_max) < 3.0
 
     def test_stays_within_range(self):
-        from backend.electricity_model_service import ElectricityModelService
+        from backend.services.electricity_model_service import ElectricityModelService
 
         temp_min = 10.0
         temp_max = 35.0

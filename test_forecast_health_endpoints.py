@@ -7,8 +7,9 @@ from sqlalchemy.sql import column
 
 import app as app_module
 from app import app as flask_app
-from backend import routes_forecast as routes_forecast_module
-from backend.ml_observability import MLObservabilityService
+from backend.controllers import forecast_controller as routes_forecast_module
+from backend.helpers import forecast_helpers as helpers_module
+from backend.infrastructure.ml_observability import MLObservabilityService
 
 
 @pytest.fixture(scope="module")
@@ -103,8 +104,8 @@ def test_forecast_actual_load_endpoint_ingests_and_returns_metrics(client, monke
 
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_resolve_forecast_for_actual_submission",
+        helpers_module,
+        "resolve_forecast_for_actual_submission",
         lambda payload, region_hint: {
             "success": True,
             "record": _DummyForecastRecord(),
@@ -112,10 +113,10 @@ def test_forecast_actual_load_endpoint_ingests_and_returns_metrics(client, monke
             "matcher_inputs": {"forecast_id": 42},
         },
     )
-    monkeypatch.setattr(routes_forecast_module, "_get_actual_link_by_forecast_id", lambda _fid: None)
+    monkeypatch.setattr(helpers_module, "get_actual_link_by_forecast_id", lambda _fid: None)
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_actual_link",
+        helpers_module,
+        "persist_forecast_actual_link",
         lambda forecast_row, actual_load_mw, match_method, matcher_inputs: {
             "id": 7,
             "forecast_id": forecast_row.id,
@@ -124,8 +125,8 @@ def test_forecast_actual_load_endpoint_ingests_and_returns_metrics(client, monke
         },
     )
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_health_snapshot",
+        helpers_module,
+        "persist_forecast_health_snapshot",
         lambda region, metrics: {"id": 123, "region": region, "sample_count": metrics.get("sample_count", 0)},
     )
 
@@ -192,8 +193,8 @@ def test_forecast_health_endpoint_returns_metrics_and_snapshots(client, monkeypa
 
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_fetch_forecast_health_snapshots",
+        helpers_module,
+        "fetch_forecast_health_snapshots",
         lambda region, limit: [
             {
                 "id": 10,
@@ -234,7 +235,7 @@ def test_forecast_health_endpoint_applies_alert_thresholds(client, monkeypatch, 
         )
 
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
-    monkeypatch.setattr(routes_forecast_module, "_fetch_forecast_health_snapshots", lambda region, limit: [])
+    monkeypatch.setattr(helpers_module, "fetch_forecast_health_snapshots", lambda region, limit: [])
 
     resp = client.get(
         "/api/forecast/health?region=tokyo&high_load_miss_rate_alert_pct=50"
@@ -283,11 +284,11 @@ def test_persist_forecast_actual_link_normalizes_region_slug(monkeypatch):
         predicted_load_mw = 980.0
 
     session = _DummySession()
-    monkeypatch.setattr(routes_forecast_module, "ForecastActualLoadLink", _DummyForecastActualLoadLink)
-    monkeypatch.setattr(routes_forecast_module, "get_request_actor", lambda: {"actor_type": "session_user", "actor_id": 1})
-    monkeypatch.setattr(routes_forecast_module.db, "session", session)
+    monkeypatch.setattr(helpers_module, "ForecastActualLoadLink", _DummyForecastActualLoadLink)
+    monkeypatch.setattr(helpers_module, "get_request_actor", lambda: {"actor_type": "session_user", "actor_id": 1})
+    monkeypatch.setattr(helpers_module.db, "session", session)
 
-    payload = routes_forecast_module._persist_forecast_actual_link(
+    payload = helpers_module.persist_forecast_actual_link(
         forecast_row=_DummyForecastRow(),
         actual_load_mw=1000.0,
         match_method="forecast_id",
@@ -340,9 +341,9 @@ def test_resolve_forecast_composite_key_uses_raw_and_slug_region_candidates(monk
 
     _DummyLoadForecastModel.query = query
 
-    monkeypatch.setattr(routes_forecast_module, "LoadForecast", _DummyLoadForecastModel)
+    monkeypatch.setattr(helpers_module, "LoadForecast", _DummyLoadForecastModel)
 
-    out = routes_forecast_module._resolve_forecast_for_actual_submission(
+    out = helpers_module.resolve_forecast_for_actual_submission(
         {
             "region": "Tokyo, Japan",
             "forecast_datetime": "2026-04-05T10:00:00",

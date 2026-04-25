@@ -1,6 +1,6 @@
 # ⚡ AI-Powered Electricity Load Forecasting App
 
-A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, Qwen3-14B local LLM via LM Studio, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
+A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, Groq Cloud LLM, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
 
 ![Forecast Dashboard](Weather.png)
 
@@ -31,7 +31,7 @@ This capstone is intentionally scoped as **Japan-first**, not Japan-only.
 - **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, local LLM, observability) within practical compute/time limits.
 - **Transferable architecture**: The orchestration and API design are location-agnostic; scaling to additional countries is primarily a data onboarding and calibration task.
 
-Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with local-first LM Studio inference and Groq cloud fallback when configured.
+Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with Groq Cloud inference and Gemini fallback when configured.
 
 ---
 
@@ -40,10 +40,10 @@ Scope boundary for this release: electricity load forecasts are generated from w
 This application combines traditional web development with modern AI technologies to provide intelligent electricity load forecasts. The system features:
 
 - **🕸️ LangGraph Multi-Agent System**: 5 specialized AI agents (Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator) collaborate for load-aware forecast quality
-- **🧠 Qwen3-14B Local LLM**: Chain-of-thought JSON forecasting via LM Studio — 3–14 day structured day cards, all AI-generated
+- **🧠 Groq Cloud LLM**: Chain-of-thought JSON forecasting via Groq Cloud (Llama-3.3-70B) — 3–14 day structured day cards, all AI-generated
 
 - **�🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
-- **🛡️ Circuit Breakers**: Fault isolation for LM Studio, LangGraph, and Ensemble services
+- **🛡️ Circuit Breakers**: Fault isolation for Groq, LangGraph, and Ensemble services
 - **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, fallback tracking
 - **⚡ Real-time Predictions**: WebSocket agent monitoring + multi-layer fallbacks ensuring reliability
 - **🎯 Structured Day Cards**: Server-side JSON parsing renders emoji day cards for every forecast length
@@ -54,7 +54,7 @@ This application combines traditional web development with modern AI technologie
 - **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
 - **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), per-node WebSocket broadcasting, and ML observability trace events. Bridges the LLM weather analysis and numerical ML inference under one orchestration layer
 - **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
-- **🗂️ KV Cache Management**: `clear_prompt_cache()` erases LM Studio slots before large requests, preventing generation stalls from cache pressure
+- **🗂️ Token Budget Management**: Token limits scale with forecast day count to prevent generation truncation
 - **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
 
 ### Electricity Forecast Request Flow
@@ -88,7 +88,7 @@ flowchart LR
 - **🔐 `@require_auth` Decorator**: Single decorator replaces 21 copy-pasted session checks
 - **⏱️ Token Bucket Rate Limiter**: Anonymous 10 req/hr, authenticated 60 req/hr, RFC-compliant headers
 - **🛡️ Prompt Injection Protection**: 18 block patterns, location sanitization
-- **🔌 Circuit Breakers**: 3 named breakers (LM Studio, LangGraph, Ensemble) — open circuits return immediately instead of blocking
+- **🔌 Circuit Breakers**: 3 named breakers (Groq, LangGraph, Ensemble) — open circuits return immediately instead of blocking
 - **🔑 Password Hash Fix**: `String(256)` column prevents scrypt hash truncation that silently broke all logins
 - **🛡️ CSRF**: Correct instance exemption applied to all API blueprints
 
@@ -115,13 +115,12 @@ flowchart LR
 3. **Start Apache and MySQL services** in XAMPP Control Panel
 4. **Verify MySQL is running** - you should see "Running" status in green
 
-### LM Studio Setup (Optional - for Local LLM)
-1. **Download LM Studio** from [https://lmstudio.ai/](https://lmstudio.ai/)
-2. **Install Qwen3-14B** (`qwen/qwen3-14b`) — the model the app is optimised for. Alternatives: Qwen2.5-14B, Mistral-7B
-3. **Start the Local Server** in LM Studio
-4. **Configure API endpoint** at `http://127.0.0.1:1234` (default)
-5. **Recommended RAM**: 16 GB+ for Qwen3-14B; 8 GB minimum for Qwen2.5-7B
-6. **Groq Cloud Fallback**: If LM Studio is not reachable but `GROQ_API_KEY` is set, all "Local LLM" features automatically route through Groq Cloud instead of falling back to pure statistical predictions
+### Groq Cloud Setup (Primary LLM)
+1. **Sign up for Groq** at [https://console.groq.com/](https://console.groq.com/)
+2. **Get a free API key** from the Groq dashboard
+3. **Add to `.env`**: `GROQ_API_KEY=your_groq_api_key_here`
+4. **Default model**: Llama-3.3-70B-Versatile (override with `GROQ_MODEL`)
+5. **Fallback chain**: Groq Cloud -> Gemini -> Statistical
 
 ### Google AI API (Optional - for Gemini AI)
 1. **Get API Key** from [Google AI Studio](https://makersuite.google.com/app/apikey)
@@ -185,7 +184,7 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   ├── 🗂️ models.py                 # Database models
 │   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
 │   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
-│   ├── 🏠 lmstudio_service.py        # Local LLM + cache management
+│   ├── ☁️  groq_fallback_service.py    # Cloud LLM (Groq)
 │   ├── ⚡ electricity_model_service.py # GradientBoosting load forecasting (real TEPCO data, self-bootstrap lag strategy)
 │   ├── 🔗 forecast_pipeline.py       # Staged ForecastPipeline extracted from predict_for_weather()
 │   ├── 🕸️ forecast_orchestration_graph.py # LangGraph orchestration wrapper for ML forecast pipeline
@@ -226,8 +225,7 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 ### AI & Machine Learning
 - **🕸️ LangGraph**: Multi-agent state machine orchestration
 - **🧠 LangChain**: Advanced LLM orchestration with conversation memory
-- **🤖 Qwen3-14B via LM Studio**: Local CoT JSON forecasting, `/no_think` optimised
-- **☁️ Groq Cloud Fallback**: Llama-3.3-70B via OpenAI-compatible API, auto-used when LM Studio is offline (e.g. on Render)
+- **☁️ Groq Cloud**: Llama-3.3-70B via OpenAI-compatible API — primary cloud LLM
 - **🤖 Google Generative AI**: Cloud-based intelligence (optional)
 - **📊 Pandas + NumPy**: Data processing and analysis
 
@@ -282,15 +280,13 @@ DB_NAME=electricity_load_db
 DB_USER=root
 DB_PASSWORD=
 
-# Gemini AI (cloud LLM — used when LM Studio is offline)
+# Gemini AI (cloud LLM — used when Groq is unavailable)
 GEMINI_API_KEY=your_google_api_key_here
 
-# Groq Cloud (free fallback when both LM Studio and Gemini are unavailable)
+# Groq Cloud (primary cloud LLM)
 GROQ_API_KEY=your_groq_api_key_here
 GROQ_MODEL=llama-3.3-70b-versatile
 
-# Local LLM — default port for LM Studio
-LM_STUDIO_API_URL=http://127.0.0.1:1234
 
 # LangGraph Orchestration (enabled — all electricity forecasts use the 7-node graph)
 USE_LANGGRAPH_ORCHESTRATION=true
@@ -333,13 +329,13 @@ python app.py
 - **5 Specialised Agents**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator
 - **Qwen3-14B CoT**: Structured JSON output with exactly N day objects, rendered as emoji day cards
 - **Scaled Resources**: Token budget and HTTP timeout scale with day count (3d=600 tok/90s → 14d=1300 tok/225s)
-- **KV Cache Clearing**: Frees LM Studio cache before 7+ day requests, preventing mid-generation stalls
+- **Token Budget Scaling**: Token limits scale with forecast day count to prevent truncation
 - **WebSocket Monitoring**: Real-time agent progress streamed to the dashboard
 - **Robust Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical JSON (always returns structured cards)
 
 **Best for**: All forecast lengths (3–14 days), maximum AI quality
 
-### 🏠 Local LLM via LM Studio
+### ☁️ Cloud LLM via Groq
 - **Complete Privacy**: All processing happens locally, no data leaves the machine
 - **No API Limits**: Unlimited predictions without quotas
 - **Qwen3 Optimised**: `/no_think` suppression, `strip_thinking()` post-processing
@@ -359,7 +355,7 @@ python app.py
 - **JSON Day Objects**: Returns same structured format as AI methods — renders day cards
 - **Current-Conditions Seeded**: Uses live temperature/humidity/wind as baseline
 - **Seasonal Variation**: Applies daily variation patterns
-- **Zero Dependencies**: No LM Studio, no API keys required
+- **Zero Dependencies**: No API keys required
 
 **Best for**: Reliable baseline when all AI services are unavailable
 
@@ -380,8 +376,8 @@ python app.py
 - **CORS Configuration**: Controlled cross-origin access
 
 ### Fault Isolation
-- **Circuit Breakers** (`backend/circuit_breaker.py`): 3 named breakers — `lm_studio`, `langgraph`, `ensemble`. Trips after repeated failures, returns immediately while open, self-resets after cooldown
-- **Multi-Layer Fallbacks**: Every prediction path degrades gracefully through LM Studio → Gemini → Groq Cloud → Statistical — AI failure never surfaces as a 500 error to the user
+- **Circuit Breakers** (`backend/circuit_breaker.py`): 3 named breakers — `groq`, `langgraph`, `ensemble`. Trips after repeated failures, returns immediately while open, self-resets after cooldown
+- **Multi-Layer Fallbacks**: Every prediction path degrades gracefully through Groq Cloud → Gemini → Statistical — AI failure never surfaces as a 500 error to the user
 
 ## 📊 API Endpoints
 
@@ -458,23 +454,18 @@ Admin monitoring:
 ### Service Status API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/weather/lm-studio-status` | LM Studio availability |
+| GET | `/api/weather/groq-status` | Groq Cloud availability |
 | GET | `/api/weather/langgraph-status` | LangGraph pipeline status |
 | GET | `/api/forecast/electricity/status` | Electricity model status |
 | GET | `/api/monitoring/circuit-breakers` | Circuit breaker states |
 | GET | `/health` | Application health check |
 
-### LM Studio Setup
+### Groq Cloud Setup
 ```bash
-# 1. Download LM Studio from https://lmstudio.ai/
-# 2. Download recommended model:
-#    - qwen/qwen3-14b (14GB, optimised — best results)
-#    - qwen2.5-14b-instruct (14GB, fast alternative)
-#    - mistral-7b-instruct (7GB, lightweight)
-# 3. Start Local Server in LM Studio
-# 4. Verify endpoint: http://127.0.0.1:1234
-# 5. App auto-detects the model and applies Qwen3 optimisations
-#    (strips <think> tags, injects /no_think, clears KV cache for 7+ day forecasts)
+# 1. Sign up at https://console.groq.com/
+# 2. Create a free API key
+# 3. Add to root .env file: GROQ_API_KEY=your_key
+# 4. Default model: llama-3.3-70b-versatile (override with GROQ_MODEL)
 ```
 
 ### Google AI Integration
@@ -508,37 +499,13 @@ except Exception as e:
 "
 ```
 
-### LM Studio Issues
-```bash
-# ❌ LM Studio not detected
-# 1. Ensure LM Studio is running
-# 2. Start Local Server in LM Studio
-# 3. Check endpoint: http://127.0.0.1:1234/v1/models
-# 4. Load Qwen3-14B (or compatible model)
-
-# Test LM Studio connectivity
-curl http://127.0.0.1:1234/v1/models
-# Should return JSON with available models
-
-# ❌ 7/10/14-day forecast times out or returns wrong day count
-# App automatically clears LM Studio KV cache (POST /slots/{id}/action)
-# before large requests — requires LM Studio >= 0.3.5
-# If on older version, reduce forecast days or restart LM Studio manually
-
-# ❌ <think> tags leaking into output
-# App injects /no_think in every system prompt and sets
-# chat_template_kwargs: {enable_thinking: false} in the payload
-# If still appearing: ensure Qwen3 model is loaded (not Qwen2.5)
-```
-
 ### AI Service Issues
 ```bash
 # ❌ "Service not available" errors
-# 1. Check GEMINI_API_KEY and GROQ_API_KEY in root .env file
+# 1. Check GROQ_API_KEY and GEMINI_API_KEY in root .env file
 #    (NOT backend/.env — only root .env is auto-loaded)
-# 2. Verify internet connection for cloud AI (Gemini / Groq)
-# 3. Ensure LM Studio is running for local AI
-# 4. Fallback chain: LM Studio → Gemini → Groq Cloud → Statistical
+# 2. Verify internet connection for cloud AI (Groq / Gemini)
+# 3. Fallback chain: Groq Cloud → Gemini → Statistical
 #    At least statistical always works — you should never see a 500
 ```
 
@@ -712,7 +679,7 @@ This project is licensed under the MIT License. See LICENSE file for details.
 
 ### Acknowledgments
 - **LangChain**: For powerful LLM orchestration framework
-- **LM Studio**: For local LLM hosting capabilities
+- **Groq Cloud**: For cloud LLM inference
 - **Google AI**: For Gemini API integration
 - **Flask Community**: For excellent web framework
 - **Bootstrap**: For responsive UI components

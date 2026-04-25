@@ -1,6 +1,6 @@
 """Tests for drift detection and retrain trigger policy."""
 
-from backend.ml_observability import MLObservabilityService
+from backend.infrastructure.ml_observability import MLObservabilityService
 
 
 def test_drift_policy_triggers_retrain_when_breaches_accumulate(tmp_path):

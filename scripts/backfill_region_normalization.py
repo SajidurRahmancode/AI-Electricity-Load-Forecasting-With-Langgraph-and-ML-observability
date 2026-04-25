@@ -19,7 +19,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from app import app
-from backend.model_registry import normalize_region_slug
+from backend.ml.model_registry import normalize_region_slug
 from backend.models import ForecastActualLoadLink, LoadForecast, db
 
 

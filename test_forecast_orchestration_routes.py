@@ -6,8 +6,8 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import jma_weather_features as jma_module
-from backend import routes as routes_module
+from backend.infrastructure import jma_weather_features as jma_module
+from backend import controllers as routes_module
 
 
 @pytest.fixture(scope="module")

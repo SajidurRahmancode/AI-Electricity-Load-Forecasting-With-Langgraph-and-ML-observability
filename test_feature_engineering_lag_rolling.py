@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from backend.feature_engineering import build_features
+from backend.ml.feature_engineering import build_features
 
 
 def _sample_frame(rows: int = 420) -> pd.DataFrame:

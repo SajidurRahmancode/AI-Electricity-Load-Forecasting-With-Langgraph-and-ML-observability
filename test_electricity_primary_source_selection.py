@@ -1,6 +1,6 @@
 """Tests for env-driven primary electricity model source selection."""
 
-from backend import routes as routes_module
+from backend.helpers import electricity_helpers as helpers_module
 
 
 class _DummyModel:
@@ -17,10 +17,10 @@ def test_primary_source_canary_prefers_canary_when_available(monkeypatch):
     canary = _DummyModel(True)
     trained = _DummyModel(True)
 
-    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
+    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
 
-    selected = routes_module._get_primary_electricity_model()
+    selected = helpers_module.get_primary_electricity_model()
     assert selected is canary
 
 
@@ -30,10 +30,10 @@ def test_primary_source_canary_falls_back_to_trained_when_canary_unavailable(mon
     canary = _DummyModel(False)
     trained = _DummyModel(True)
 
-    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
+    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
 
-    selected = routes_module._get_primary_electricity_model()
+    selected = helpers_module.get_primary_electricity_model()
     assert selected is trained
 
 
@@ -43,10 +43,10 @@ def test_primary_source_default_prefers_trained(monkeypatch):
     canary = _DummyModel(True)
     trained = _DummyModel(True)
 
-    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
+    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
 
-    selected = routes_module._get_primary_electricity_model()
+    selected = helpers_module.get_primary_electricity_model()
     assert selected is trained
 
 
@@ -56,8 +56,8 @@ def test_primary_source_canary_returns_service_when_artifact_unavailable(monkeyp
     canary = _DummyModel(False)
     trained = _DummyModel(False)
 
-    monkeypatch.setattr(routes_module, "_get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(routes_module, "_get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
+    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
 
-    selected = routes_module._get_primary_electricity_model()
+    selected = helpers_module.get_primary_electricity_model()
     assert selected is canary

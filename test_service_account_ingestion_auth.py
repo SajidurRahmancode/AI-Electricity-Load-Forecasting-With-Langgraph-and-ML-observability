@@ -7,11 +7,12 @@ from flask_jwt_extended import create_access_token, decode_token
 
 import app as app_module
 from app import app as flask_app
-from backend import routes as routes_module
-from backend import routes_forecast as routes_forecast_module
-from backend import routes_auth_user as routes_auth_user_module
-from backend import routes_monitoring as routes_monitoring_module
-from backend.ml_observability import MLObservabilityService
+from backend import controllers as routes_module
+from backend.controllers import forecast_controller as routes_forecast_module
+from backend.helpers import forecast_helpers as helpers_module
+from backend.controllers import user_controller as routes_auth_user_module
+from backend.controllers import monitoring_controller as routes_monitoring_module
+from backend.infrastructure.ml_observability import MLObservabilityService
 
 
 class _DummyForecastRecord:
@@ -48,8 +49,8 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
 
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_resolve_forecast_for_actual_submission",
+        helpers_module,
+        "resolve_forecast_for_actual_submission",
         lambda payload, region_hint: {
             "success": True,
             "record": _DummyForecastRecord(),
@@ -57,10 +58,10 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
             "matcher_inputs": {"forecast_id": _DummyForecastRecord.id},
         },
     )
-    monkeypatch.setattr(routes_forecast_module, "_get_actual_link_by_forecast_id", lambda _fid: None)
+    monkeypatch.setattr(helpers_module, "get_actual_link_by_forecast_id", lambda _fid: None)
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_actual_link",
+        helpers_module,
+        "persist_forecast_actual_link",
         lambda forecast_row, actual_load_mw, match_method, matcher_inputs: {
             "id": 77,
             "forecast_id": forecast_row.id,
@@ -69,8 +70,8 @@ def test_actual_load_endpoint_accepts_scoped_service_token(monkeypatch, tmp_path
         },
     )
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_health_snapshot",
+        helpers_module,
+        "persist_forecast_health_snapshot",
         lambda region, metrics: {"id": 123, "region": region, "sample_count": metrics.get("sample_count", 0)},
     )
 
@@ -137,8 +138,8 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
     monkeypatch.setattr(routes_forecast_module, "_get_production_guards", lambda: (True, obs, None))
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_resolve_forecast_for_actual_submission",
+        helpers_module,
+        "resolve_forecast_for_actual_submission",
         lambda payload, region_hint: {
             "success": True,
             "record": _DummyForecastRecord(),
@@ -146,10 +147,10 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
             "matcher_inputs": {"forecast_id": _DummyForecastRecord.id},
         },
     )
-    monkeypatch.setattr(routes_forecast_module, "_get_actual_link_by_forecast_id", lambda _fid: None)
+    monkeypatch.setattr(helpers_module, "get_actual_link_by_forecast_id", lambda _fid: None)
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_actual_link",
+        helpers_module,
+        "persist_forecast_actual_link",
         lambda forecast_row, actual_load_mw, match_method, matcher_inputs: {
             "id": 91,
             "forecast_id": forecast_row.id,
@@ -158,8 +159,8 @@ def test_actual_load_endpoint_blocks_replay_nonce(monkeypatch, tmp_path):
         },
     )
     monkeypatch.setattr(
-        routes_forecast_module,
-        "_persist_forecast_health_snapshot",
+        helpers_module,
+        "persist_forecast_health_snapshot",
         lambda region, metrics: {"id": 124, "region": region, "sample_count": metrics.get("sample_count", 0)},
     )
     # Force deterministic in-memory replay guard behavior for this test run.
@@ -221,7 +222,7 @@ def test_actual_load_endpoint_service_rate_limit(monkeypatch, tmp_path):
     app_module.IS_DB_READY = True
 
     obs = MLObservabilityService(log_file=str(tmp_path / "ml_obs.jsonl"))
-    from backend.rate_limiter import rate_limiter as _rl
+    from backend.infrastructure.rate_limiter import rate_limiter as _rl
     class _FakeRL:
         def check(self, user_id, tier): return (False, {"error": "Rate limit exceeded"})
         def release(self, user_id): return None

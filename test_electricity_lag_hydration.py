@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import numpy as np
 from sqlalchemy.sql import column
 
-from backend.electricity_model_service import ElectricityModelService
+from backend.services.electricity_model_service import ElectricityModelService
 
 
 class _CapturePipeline:

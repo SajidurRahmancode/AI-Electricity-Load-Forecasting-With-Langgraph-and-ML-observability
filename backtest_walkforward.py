@@ -8,7 +8,7 @@ from typing import Callable, Iterable
 import numpy as np
 import pandas as pd
 
-from backend.baseline_models import evaluate_baselines
+from backend.ml.baseline_models import evaluate_baselines
 
 
 def _compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:

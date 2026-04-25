@@ -4,15 +4,15 @@ import pytest
 
 
 def test_websocket_and_langgraph_imports():
-    from backend.websocket_service import LangGraphWebSocketService
-    from backend.langgraph_service import get_langgraph_service
+    from backend.services.websocket_service import LangGraphWebSocketService
+    from backend.services.langgraph_service import get_langgraph_service
 
     assert LangGraphWebSocketService is not None
     assert get_langgraph_service is not None
 
 
 def test_websocket_workflow_lifecycle():
-    from backend.websocket_service import LangGraphWebSocketService
+    from backend.services.websocket_service import LangGraphWebSocketService
 
     ws_service = LangGraphWebSocketService()
     assert isinstance(ws_service.agent_definitions, dict)
@@ -39,7 +39,7 @@ def test_websocket_workflow_lifecycle():
 def test_weather_service_import_optional_dependency():
     """Skip this check when optional Gemini transport deps are unavailable."""
     try:
-        from backend.weather_service import LoadForecastService
+        from backend.services.load_forecast_service import LoadForecastService
     except ModuleNotFoundError as exc:
         if "google.ai.generativelanguage_v1beta" in str(exc):
             pytest.skip("Optional Google generative language transport dependency is unavailable")

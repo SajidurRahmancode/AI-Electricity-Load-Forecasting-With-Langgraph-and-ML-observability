@@ -1,4 +1,4 @@
-// Shared JS for unified forecasts dashboard (weather + electricity)
+// Shared JS for electricity forecasts dashboard
 
 function getCSRFToken() {
     const el = document.querySelector('meta[name=csrf-token]');
@@ -242,155 +242,6 @@ async function refreshForecastHealth(region) {
     } catch (err) {
         host.innerHTML = `<div class="alert alert-danger py-2 mb-0">Health fetch failed: ${err.message}</div>`;
     }
-}
-
-// -------- Weather rendering --------
-
-function formatWeatherForecastDays(data) {
-    let days = (data && Array.isArray(data.forecast_days) && data.forecast_days.length > 0)
-        ? data.forecast_days
-        : null;
-    let analysis = (data && data.forecast_analysis) ? data.forecast_analysis : null;
-
-    if (!days) {
-        const predictionStr = (data && data.prediction)
-            ? data.prediction
-            : (typeof data === 'string' ? data : '');
-        let cleaned = predictionStr.trim();
-        cleaned = cleaned.replace(/^```json\s*/i, '')
-            .replace(/^```\s*/i, '')
-            .replace(/```\s*$/i, '')
-            .trim();
-        let forecast = null;
-        try {
-            forecast = JSON.parse(cleaned);
-        } catch (e) {
-            forecast = null;
-        }
-        if (forecast && Array.isArray(forecast.predictions) && forecast.predictions.length > 0) {
-            days = forecast.predictions;
-            analysis = forecast.analysis || null;
-        }
-    }
-
-    return { days, analysis };
-}
-
-function renderWeatherForecast(targetId, data, method) {
-    const el = document.getElementById(targetId);
-    if (!el) return;
-
-    if (!data || data.success === false) {
-        const msg = data && data.error ? data.error : 'Prediction failed';
-        el.innerHTML = `
-            <div class="alert alert-danger">
-                <i class="fas fa-exclamation-triangle me-2"></i>${msg}
-            </div>
-        `;
-        return;
-    }
-
-    const { days, analysis } = formatWeatherForecastDays(data);
-    const location = data.location || 'Tokyo';
-    const numDays = data.prediction_days || data.timeframe || (Array.isArray(days) ? days.length : null) || '';
-    const confidence = (data.confidence_level || '').toUpperCase();
-    const methodLabel = (method === 'hybrid')
-        ? 'Hybrid Smart Fallback'
-        : (data.method || 'Ensemble');
-    const badgeClass = (method === 'hybrid')
-        ? 'bg-info'
-        : 'bg-success';
-
-    const confidenceBadge = (c) => {
-        const map = { high: 'success', medium: 'warning', low: 'danger' };
-        return `<span class="badge bg-${map[(c || '').toLowerCase()] || 'secondary'}">${(c || '').toUpperCase()}</span>`;
-    };
-
-    let dayCards = '';
-    if (Array.isArray(days) && days.length > 0) {
-        dayCards = days.map(d => {
-            const dateLabel = d.date
-                ? new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-                : `Day ${d.day}`;
-            const precip = d.precipitation_chance != null ? d.precipitation_chance : 0;
-            const precipBar = `<div class="progress" style="height:6px;" title="${precip}% precipitation">
-                <div class="progress-bar bg-info" style="width:${precip}%"></div></div>`;
-            const conditionText = d.conditions || '';
-            const conditionIcon = (() => {
-                const t = conditionText.toLowerCase();
-                if (t.includes('snow')) return '🌨️';
-                if (t.includes('rain') || t.includes('shower')) return '🌧️';
-                if (t.includes('thunder') || t.includes('storm')) return '⛈️';
-                if (t.includes('fog') || t.includes('mist')) return '🌫️';
-                if (t.includes('overcast')) return '☁️';
-                if (t.includes('partly cloudy') || t.includes('partly')) return '⛅';
-                if (t.includes('cloudy')) return '🌥️';
-                if (t.includes('clear') || t.includes('sunny')) return '☀️';
-                return '🌤️';
-            })();
-            return `
-                <div class="card border-0 shadow-sm mb-3">
-                    <div class="card-body py-3">
-                        <div class="row align-items-center">
-                            <div class="col-2 text-center">
-                                <div style="font-size:2rem;">${conditionIcon}</div>
-                                <small class="text-muted fw-bold">${dateLabel}</small>
-                            </div>
-                            <div class="col-5">
-                                <div class="fw-semibold mb-1">${conditionText}</div>
-                                <small class="text-muted">🌧️ Rain chance: ${precip}%</small>
-                                <div class="mt-1">${precipBar}</div>
-                            </div>
-                            <div class="col-3">
-                                <div><span style="font-size:1.2rem;font-weight:600;">🌡️ ${d.temperature_c != null ? d.temperature_c + '°C' : '—'}</span></div>
-                                <small class="text-muted">💧 Humidity: ${d.humidity_percent != null ? d.humidity_percent + '%' : '—'}</small><br>
-                                <small class="text-muted">🌬️ Wind: ${d.wind_speed_kmh != null ? d.wind_speed_kmh + ' km/h' : '—'}</small>
-                            </div>
-                            <div class="col-2 text-center">
-                                ${confidenceBadge(d.confidence)}
-                                <div><small class="text-muted">confidence</small></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>`;
-        }).join('');
-    } else {
-        // Fallback: render prediction text with basic markdown formatting
-        const raw = (data && data.prediction) ? data.prediction : JSON.stringify(data, null, 2);
-        const formatted = raw
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-            .replace(/^• (.+)$/gm, '<li>$1</li>')
-            .replace(/(<li>.*<\/li>\n?)+/g, '<ul class="mb-2">$&</ul>')
-            .replace(/\n{2,}/g, '</p><p>')
-            .replace(/\n/g, '<br>');
-        dayCards = `
-            <div class="card border-0 shadow-sm mb-3">
-                <div class="card-body text-start"><p>${formatted}</p></div>
-            </div>`;
-    }
-
-    const analysisBlock = analysis
-        ? `<div class="alert alert-light border mt-3"><i class="fas fa-microscope me-2 text-info"></i><strong>Analysis:</strong> ${analysis}</div>`
-        : '';
-
-    el.innerHTML = `
-        <div class="alert alert-success">
-            <div class="d-flex justify-content-between align-items-center">
-                <div>
-                    <i class="fas fa-check-circle me-2"></i>
-                    <strong>Weather Forecast Generated</strong>
-                </div>
-                <div class="text-end">
-                    <span class="badge ${badgeClass}"><i class="fas fa-magic me-1"></i>${methodLabel}</span><br>
-                    <span class="badge bg-secondary mt-1"><i class="fas fa-map-marker-alt me-1"></i>${location}</span>
-                    <span class="badge bg-info mt-1"><i class="fas fa-calendar me-1"></i>${numDays} days</span>
-                    ${confidence ? `<span class="badge bg-secondary mt-1"><i class="fas fa-shield-alt me-1"></i>${confidence}</span>` : ''}
-                </div>
-            </div>
-        </div>
-        <div class="prediction-content">${dayCards}${analysisBlock}</div>
-    `;
 }
 
 // ---------------- Electricity rendering (summary cards) -----------------
@@ -679,41 +530,6 @@ function _initHourlyLoadChart(canvasId, series, avg) {
     });
 }
 
-async function handleWeatherForecastSubmit(event) {
-    event.preventDefault();
-
-    const location = document.getElementById('weather_location').value || 'Tokyo, Japan';
-    const days = parseInt(document.getElementById('weather_days').value || '3', 10);
-    const method = document.querySelector('input[name="weather_method"]:checked')?.value || 'langgraph';
-
-    const payload = {
-        location,
-        days,
-        prediction_days: days,
-        timeframe: days,
-    };
-
-    let endpoint = '/api/forecast/predict-langgraph';
-    if (method === 'hybrid') {
-        // Hybrid currently has no /api/forecast/* alias; keep weather path.
-        endpoint = '/api/weather/predict-hybrid';
-    } else if (method === 'ensemble') {
-        endpoint = '/api/forecast/predict-ensemble';
-    }
-
-    setLoading('weatherLoading', 'weatherSubmitBtn', true);
-
-    try {
-        const data = await callForecastApi(endpoint, payload);
-        renderWeatherForecast('weatherResults', data, method);
-    } catch (err) {
-        console.error('Weather forecast error:', err);
-        renderPlaceholderError('weatherResults', 'Weather forecast failed: ' + err.message);
-    } finally {
-        setLoading('weatherLoading', 'weatherSubmitBtn', false);
-    }
-}
-
 async function handleElectricityForecastSubmit(event) {
     event.preventDefault();
 
@@ -928,11 +744,6 @@ function _initComparisonChart(horizons) {
 // Attach listeners when the unified forecasts page is loaded
 
 document.addEventListener('DOMContentLoaded', () => {
-    const weatherForm = document.getElementById('weatherForecastForm');
-    if (weatherForm) {
-        weatherForm.addEventListener('submit', handleWeatherForecastSubmit);
-    }
-
     const electricityForm = document.getElementById('electricityForecastForm');
     if (electricityForm) {
         electricityForm.addEventListener('submit', handleElectricityForecastSubmit);
