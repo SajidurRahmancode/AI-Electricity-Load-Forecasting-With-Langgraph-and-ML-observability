@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict
 
 from flask import jsonify, session
 
@@ -32,7 +32,6 @@ def register_electricity_routes(
     get_trained_electricity_model: Callable[[], Any],
     persist_forecast_ledger_entry: Callable[..., Dict[str, Any] | None],
     record_electricity_prediction_observability: Callable[..., None],
-    get_websocket_service: Optional[Callable[[], Any]] = None,
 ):
     """Register electricity model routes on the shared API blueprint."""
 
@@ -139,19 +138,6 @@ def register_electricity_routes(
         elif user_provided_weather:
             weather_source = 'request'
 
-        websocket_service = None
-        workflow_id = None
-        if orchestrated and get_websocket_service is not None:
-            try:
-                websocket_service = get_websocket_service()
-                if websocket_service and hasattr(websocket_service, 'start_workflow'):
-                    workflow_id = websocket_service.start_workflow(
-                        workflow_type='electricity_forecast',
-                        params={'location': location, 'prediction_days': days},
-                    )
-            except Exception as ws_exc:
-                logger.warning('WebSocket workflow setup skipped: %s', ws_exc)
-
         try:
             common_kwargs = {
                 'location': location,
@@ -177,8 +163,6 @@ def register_electricity_routes(
 
                 result = em.predict_for_weather_orchestrated(
                     **common_kwargs,
-                    workflow_id=workflow_id,
-                    websocket_service=websocket_service,
                     observability_service=obs_service,
                 )
             else:
@@ -196,9 +180,6 @@ def register_electricity_routes(
                         result['method'] = 'electricity_model_primary_orchestrated'
                     default_method = 'electricity_model_primary_orchestrated'
 
-                    if workflow_id:
-                        result['workflow_id'] = workflow_id
-                        result['websocket_enabled'] = True
                 else:
                     if 'randomforest' in model_type:
                         result['method'] = 'electricity_model_rf_primary'
@@ -236,21 +217,11 @@ def register_electricity_routes(
                     result.get('error'),
                     orchestrated,
                 )
-                if orchestrated and websocket_service and workflow_id and hasattr(websocket_service, 'broadcast_error'):
-                    try:
-                        websocket_service.broadcast_error(workflow_id, str(result.get('error') or 'Prediction failed'))
-                    except Exception:
-                        pass
 
             return jsonify(result), 200 if result.get('success') else 500
 
         except Exception as e:
             logger.error('Electricity load prediction error: %s', e)
-            if orchestrated and websocket_service and workflow_id and hasattr(websocket_service, 'broadcast_error'):
-                try:
-                    websocket_service.broadcast_error(workflow_id, f'Server error: {str(e)}')
-                except Exception:
-                    pass
             return jsonify({'success': False, 'error': str(e)}), 500
 
     @api.route('/forecast/electricity', methods=['POST'])

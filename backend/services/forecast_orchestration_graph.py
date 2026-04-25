@@ -22,26 +22,6 @@ except Exception:
 
 logger = logging.getLogger(__name__)
 
-_NODE_TO_AGENT = {
-    "resolve_weather": "data_collection",
-    "route_model_path": "pattern_analysis",
-    "run_predictions": "meteorological",
-    "aggregate_results": "confidence_assessment",
-    "extract_metrics": "confidence_assessment",
-    "classify_degradation": "quality_control",
-    "build_response": "quality_control",
-}
-
-_NODE_PROGRESS = {
-    "resolve_weather": 0.15,
-    "route_model_path": 0.25,
-    "run_predictions": 0.55,
-    "aggregate_results": 0.70,
-    "extract_metrics": 0.80,
-    "classify_degradation": 0.90,
-    "build_response": 1.00,
-}
-
 
 class ForecastOrchestraState(TypedDict, total=False):
     # Inputs
@@ -51,7 +31,6 @@ class ForecastOrchestraState(TypedDict, total=False):
     forecast_humidity: float
     season: Optional[str]
     extra_kwargs: Dict[str, Any]
-    workflow_id: Optional[str]
 
     # Stage outputs
     jma_resolved: bool
@@ -88,11 +67,9 @@ class ForecastOrchestrationGraph:
         self,
         *,
         service,
-        websocket_service: Any = None,
         observability_service: Any = None,
     ) -> None:
         self._service = service
-        self._websocket_service = websocket_service
         self._observability_service = observability_service
         self._graph = self._create_graph() if StateGraph and END else None
 
@@ -105,7 +82,6 @@ class ForecastOrchestrationGraph:
         forecast_humidity: float,
         season: Optional[str],
         extra_kwargs: Optional[Dict[str, Any]] = None,
-        workflow_id: Optional[str] = None,
     ) -> ForecastOrchestraState:
         """Execute the orchestration graph and return final state."""
 
@@ -116,7 +92,6 @@ class ForecastOrchestrationGraph:
             "forecast_humidity": float(forecast_humidity),
             "season": season,
             "extra_kwargs": dict(extra_kwargs or {}),
-            "workflow_id": workflow_id,
             "jma_resolved": False,
             "jma_daily_features": [],
             "jma_source": "defaults",
@@ -261,8 +236,6 @@ class ForecastOrchestrationGraph:
     def _wrap_node(self, node_name: str, handler):
         def _runner(state: ForecastOrchestraState) -> ForecastOrchestraState:
             start = time.perf_counter()
-            self._broadcast_node(node_name, state, "running", f"Starting {node_name}")
-
             success = True
             error_message = None
             try:
@@ -295,10 +268,6 @@ class ForecastOrchestrationGraph:
                         )
                     except Exception:
                         pass
-
-                final_status = "completed" if success else "error"
-                message = f"Completed {node_name}" if success else f"Failed {node_name}: {error_message}"
-                self._broadcast_node(node_name, state, final_status, message)
 
             return state
 
@@ -375,7 +344,7 @@ class ForecastOrchestrationGraph:
             return state
 
     def _node_route_model_path(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        model_ready = bool(self._service._load())
+        model_ready = self._service.is_available()
         has_reliable_weather = state.get("jma_source") != "defaults"
 
         if model_ready and has_reliable_weather:
@@ -460,43 +429,8 @@ class ForecastOrchestrationGraph:
             "node_traces": state.get("node_traces", []),
         }
 
-        workflow_id = state.get("workflow_id")
-        if workflow_id:
-            response["workflow_id"] = workflow_id
-
         state["pipeline_response"] = response
         return state
-
-    # ------------------------------------------------------------------
-    # WebSocket utility
-    # ------------------------------------------------------------------
-
-    def _broadcast_node(
-        self,
-        node_name: str,
-        state: ForecastOrchestraState,
-        status: str,
-        message: str,
-    ) -> None:
-        if not self._websocket_service or not hasattr(self._websocket_service, "update_agent_status"):
-            return
-
-        workflow_id = state.get("workflow_id")
-        if not workflow_id:
-            return
-
-        agent_key = _NODE_TO_AGENT.get(node_name, "quality_control")
-        agent_id = f"{workflow_id}_{agent_key}"
-        try:
-            self._websocket_service.update_agent_status(
-                agent_id=agent_id,
-                status=status,
-                progress=_NODE_PROGRESS.get(node_name, 0.0),
-                message=message,
-                data={"node": node_name},
-            )
-        except Exception as exc:
-            logger.debug("WebSocket update skipped for %s: %s", node_name, exc)
 
 
 __all__ = ["ForecastOrchestrationGraph", "ForecastOrchestraState"]

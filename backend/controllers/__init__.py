@@ -7,22 +7,10 @@ from backend.controllers.electricity_controller import register_electricity_rout
 from backend.controllers.monitoring_controller import register_monitoring_routes
 from backend.controllers.forecast_controller import register_forecast_routes
 from backend.controllers.scraper_controller import register_scraper_routes
-from backend.services.replay_guard_service import (
-    validate_service_replay_guard,
-    record_service_principal_audit,
-    _SERVICE_REPLAY_CACHE,
-    _SERVICE_AUDIT_FALLBACK,
-)
-
-try:
-    from backend.services.websocket_service import websocket_service
-except Exception:
-    websocket_service = None
 
 _guards = get_production_guards()
 PRODUCTION_GUARDS = _guards['active']
 rate_limiter = _guards['rate_limiter']
-circuit_breakers = _guards['circuit_breakers']
 security_guard = _guards['security_guard']
 observability = _guards['observability']
 ValidationError = _guards['ValidationError']
@@ -51,11 +39,7 @@ def _record_electricity_prediction_observability(result, request_data, default_m
     )
 
 
-register_forecast_routes(
-    api,
-    validate_service_replay_guard=lambda actor, payload: validate_service_replay_guard(actor, payload),
-    record_service_principal_audit=lambda **kwargs: record_service_principal_audit(**kwargs),
-)
+register_forecast_routes(api)
 
 register_electricity_routes(
     api,
@@ -64,7 +48,6 @@ register_electricity_routes(
     get_trained_electricity_model=lambda: _get_trained_electricity_model(),
     persist_forecast_ledger_entry=lambda **kwargs: _persist_forecast_ledger_entry(**kwargs),
     record_electricity_prediction_observability=lambda **kwargs: _record_electricity_prediction_observability(**kwargs),
-    get_websocket_service=lambda: websocket_service,
 )
 
 register_scraper_routes(api)

@@ -1,16 +1,16 @@
-"""Bulk-import historical TEPCO hourly demand from zip archives.
+"""Bulk-import historical TEPCO hourly demand from CSV files.
 
-Reads all ``data/tepco_raw/*.zip`` files, parses the Shift-JIS daily CSVs
-inside, converts units (万kW → MW), enriches with real hourly weather from
+Reads all ``data/tepco_raw/*.csv`` files (Shift-JIS daily demand CSVs),
+converts units (万kW → MW), enriches with real hourly weather from
 Open-Meteo's Historical Weather API, and writes a training-ready CSV to
 ``data/real_training_data.csv`` that the retrain pipeline consumes via
 ``RETRAIN_REAL_DATA_PATH``.
 
 Usage::
 
-    python -m backend.import_tepco_historical
-    python -m backend.import_tepco_historical --no-weather       # skip API, use monthly averages
-    python -m backend.import_tepco_historical --weather-cache-only  # use cached weather, no API
+    python -m backend.ml.import_tepco_historical
+    python -m backend.ml.import_tepco_historical --no-weather       # skip API, use monthly averages
+    python -m backend.ml.import_tepco_historical --weather-cache-only  # use cached weather, no API
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ import logging
 import sys
 import time
 import urllib.request
-import zipfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -302,7 +301,7 @@ def import_tepco_historical(
     fetch_weather: bool = True,
     weather_cache_only: bool = False,
 ) -> Dict[str, Any]:
-    """Scan zip archives, parse all daily CSVs, write training CSV.
+    """Scan CSV files, parse all daily demand data, write training CSV.
 
     Args:
         fetch_weather: If True, fetch real hourly weather from Open-Meteo.
@@ -315,12 +314,12 @@ def import_tepco_historical(
         log.error("Input directory does not exist: %s", input_path)
         return {"success": False, "reason": f"directory_not_found: {input_path}"}
 
-    zip_files = sorted(input_path.glob("*.zip"))
-    if not zip_files:
-        log.error("No zip files found in %s", input_path)
-        return {"success": False, "reason": "no_zip_files"}
+    csv_files = sorted(input_path.glob("*.csv"))
+    if not csv_files:
+        log.error("No CSV files found in %s", input_path)
+        return {"success": False, "reason": "no_csv_files"}
 
-    log.info("Found %d zip files in %s", len(zip_files), input_path)
+    log.info("Found %d CSV files in %s", len(csv_files), input_path)
 
     weather_lookup: Optional[Dict[str, Dict[str, float]]] = None
     if fetch_weather or weather_cache_only:
@@ -333,28 +332,19 @@ def import_tepco_historical(
             log.warning("No weather data available — falling back to monthly averages")
 
     all_rows: List[Dict[str, Any]] = []
-    total_csvs = 0
     errors = 0
 
-    for zf_path in zip_files:
+    for csv_path in csv_files:
         try:
-            with zipfile.ZipFile(zf_path, "r") as zf:
-                csv_names = sorted(n for n in zf.namelist() if n.endswith(".csv"))
-                for csv_name in csv_names:
-                    total_csvs += 1
-                    try:
-                        raw = zf.read(csv_name)
-                        rows = _parse_daily_csv(raw, csv_name, weather_lookup)
-                        all_rows.extend(rows)
-                    except Exception as exc:
-                        log.warning("Failed to parse %s/%s: %s", zf_path.name, csv_name, exc)
-                        errors += 1
-        except zipfile.BadZipFile:
-            log.warning("Skipping corrupt zip: %s", zf_path.name)
+            raw = csv_path.read_bytes()
+            rows = _parse_daily_csv(raw, csv_path.name, weather_lookup)
+            all_rows.extend(rows)
+        except Exception as exc:
+            log.warning("Failed to parse %s: %s", csv_path.name, exc)
             errors += 1
 
     if not all_rows:
-        log.error("No data rows parsed from %d zips", len(zip_files))
+        log.error("No data rows parsed from %d CSV files", len(csv_files))
         return {"success": False, "reason": "no_data_parsed"}
 
     all_rows.sort(key=lambda r: r["Datetime"])
@@ -400,8 +390,7 @@ def import_tepco_historical(
     summary = {
         "success": True,
         "output_path": str(out),
-        "zip_count": len(zip_files),
-        "csv_count": total_csvs,
+        "csv_count": len(csv_files),
         "row_count": len(deduped),
         "duplicates_removed": dupes_removed,
         "date_range": date_range,
@@ -428,11 +417,11 @@ def main():
     )
 
     parser = argparse.ArgumentParser(
-        description="Bulk import historical TEPCO demand data from zip archives",
+        description="Bulk import historical TEPCO demand data from CSV files",
     )
     parser.add_argument(
         "--input", default=DEFAULT_INPUT_DIR,
-        help=f"Directory containing TEPCO zip files (default: {DEFAULT_INPUT_DIR})",
+        help=f"Directory containing TEPCO CSV files (default: {DEFAULT_INPUT_DIR})",
     )
     parser.add_argument(
         "--output", default=DEFAULT_OUTPUT_PATH,
@@ -457,7 +446,6 @@ def main():
 
     if result.get("success"):
         print(f"\nImport complete:")
-        print(f"  Zips processed:  {result['zip_count']}")
         print(f"  CSVs parsed:     {result['csv_count']}")
         print(f"  Rows written:    {result['row_count']}")
         print(f"  Duplicates:      {result['duplicates_removed']}")
