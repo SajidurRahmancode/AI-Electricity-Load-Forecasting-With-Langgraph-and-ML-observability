@@ -18,7 +18,7 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import routes as routes_module
+from backend import controllers as routes_module
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +79,7 @@ def test_scraper_latest_prefecture_success_and_not_found(client, monkeypatch):
     behaviour.
     """
 
-    from backend import jma_scraper_service as scraper_module
+    from backend.services import jma_scraper_service as scraper_module
 
     class _DummyScraper:
         def get_latest_for_prefecture(self, prefecture: str):
@@ -164,7 +164,7 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
     data = resp.get_json()
     assert isinstance(data, dict)
     assert data.get("success") is True
-    assert data.get("method") == "electricity_model_rf_primary"
+    assert data.get("method") == "electricity_model_rf_primary_orchestrated"
     assert data.get("predicted_avg_mw") == 1000.0
     assert data.get("predicted_peak_mw") == 1200.0
     assert data.get("predicted_low_mw") == 800.0

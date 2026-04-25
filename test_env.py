@@ -69,6 +69,7 @@ def test_jma_env_defaults_are_sane(clean_env):
 def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
     """Boot hooks should not run in debug reloader parent process."""
     import app as app_module
+    from backend import boot_hooks as hooks_module
 
     called = []
 
@@ -78,10 +79,10 @@ def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
 
     monkeypatch.setenv("RUN_BOOT_HOOKS", "true")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
-    monkeypatch.setattr(app_module, "initialize_database_and_tables", _record_db_init)
-    app_module._BOOT_HOOKS_COMPLETED = False
+    monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
+    hooks_module._BOOT_HOOKS_COMPLETED = False
 
-    ran = app_module.run_boot_hooks(app_module.app, debug_mode=True, source="test")
+    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=True, source="test")
 
     assert ran is False
     assert called == []
@@ -90,6 +91,7 @@ def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
 def test_run_boot_hooks_can_be_disabled(clean_env, monkeypatch):
     """RUN_BOOT_HOOKS=false should disable all runtime boot actions."""
     import app as app_module
+    from backend import boot_hooks as hooks_module
 
     called = []
 
@@ -98,10 +100,10 @@ def test_run_boot_hooks_can_be_disabled(clean_env, monkeypatch):
         return True
 
     monkeypatch.setenv("RUN_BOOT_HOOKS", "false")
-    monkeypatch.setattr(app_module, "initialize_database_and_tables", _record_db_init)
-    app_module._BOOT_HOOKS_COMPLETED = False
+    monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
+    hooks_module._BOOT_HOOKS_COMPLETED = False
 
-    ran = app_module.run_boot_hooks(app_module.app, debug_mode=False, source="test")
+    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=False, source="test")
 
     assert ran is False
     assert called == []

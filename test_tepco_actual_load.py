@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from backend.tepco_actual_load import (
+from backend.infrastructure.tepco_actual_load import (
     _generate_synthetic_hourly,
     _parse_tepco_csv,
     fetch_tepco_actual_demand,

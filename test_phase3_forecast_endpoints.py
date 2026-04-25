@@ -9,7 +9,7 @@ They run against the real Flask app but:
 - Use a test client with a fake authenticated session (user_id in session)
 - Bypass the DB readiness guard by forcing IS_DB_READY=True
 - Monkeypatch backend.routes to use lightweight stub services so tests do
-    not depend on LM Studio, LangGraph, or real weather backends.
+    not depend on Groq, LangGraph, or real weather backends.
 """
 
 import json
@@ -17,7 +17,7 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import routes as routes_module
+from backend import controllers as routes_module
 
 
 @pytest.fixture(scope="module")

@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from backend.feature_engineering import build_features
-from backend.model_registry import normalize_region_slug, resolve_quantile_pack_path, resolve_regional_model_path
+from backend.ml.feature_engineering import build_features
+from backend.ml.model_registry import normalize_region_slug, resolve_quantile_pack_path, resolve_regional_model_path
 
 
 def test_region_slug_normalization():

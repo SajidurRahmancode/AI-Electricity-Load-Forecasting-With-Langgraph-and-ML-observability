@@ -5,7 +5,7 @@ behave as expected and that selected /api/weather/* endpoints continue
 working as thin aliases during the transition period.
 
 All external AI and heavy services are stubbed so tests run quickly
-under the flasking_py311 environment without LM Studio or Groq.
+under the flasking_py311 environment without Groq or Gemini.
 """
 
 import json
@@ -13,7 +13,7 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import routes as routes_module
+from backend import controllers as routes_module
 
 
 @pytest.fixture(scope="module")

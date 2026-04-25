@@ -12,7 +12,7 @@ monkey.patch_all()
 
 import logging
 import os
-from backend.logging_config import configure_logging
+from backend.infrastructure.logging_config import configure_logging
 
 configure_logging()
 logger = logging.getLogger('wsgi')
@@ -20,7 +20,8 @@ logger = logging.getLogger('wsgi')
 logger.info("🚀 WSGI entry point starting (Python %s)", os.sys.version)
 
 try:
-    from app import app, socketio, run_boot_hooks
+    from app import app, socketio
+    from backend.infrastructure.boot_hooks import run_boot_hooks
     logger.info("✅ App and SocketIO imported successfully")
     run_boot_hooks(app, debug_mode=False, source='wsgi')
 except Exception as e:

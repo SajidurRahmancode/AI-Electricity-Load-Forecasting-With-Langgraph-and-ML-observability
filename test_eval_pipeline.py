@@ -34,12 +34,12 @@ def _module_available(name: str) -> bool:
 
 class TestAuthGuard:
     def test_module_imports(self):
-        from backend.auth_guard import require_auth, get_session_user_id
+        from backend.infrastructure.auth_guard import require_auth, get_session_user_id
         assert callable(require_auth)
         assert callable(get_session_user_id)
 
     def test_require_auth_is_decorator(self):
-        from backend.auth_guard import require_auth
+        from backend.infrastructure.auth_guard import require_auth
         # Decorating a dummy function should return a callable
         def dummy():
             return "ok"
@@ -47,7 +47,7 @@ class TestAuthGuard:
         assert callable(wrapped)
 
     def test_decorator_preserves_name(self):
-        from backend.auth_guard import require_auth
+        from backend.infrastructure.auth_guard import require_auth
         def my_view():
             return "ok"
         wrapped = require_auth(my_view)
@@ -60,7 +60,7 @@ class TestAuthGuard:
 
 class TestRateLimiter:
     def setup_method(self):
-        from backend.rate_limiter import TokenBucketRateLimiter
+        from backend.infrastructure.rate_limiter import TokenBucketRateLimiter
         self.rl = TokenBucketRateLimiter()
 
     def test_anonymous_first_request_allowed(self):
@@ -113,12 +113,12 @@ class TestRateLimiter:
 
 class TestCircuitBreaker:
     def setup_method(self):
-        from backend.circuit_breaker import CircuitBreaker, BreakerConfig
+        from backend.infrastructure.circuit_breaker import CircuitBreaker, BreakerConfig
         self.cfg = BreakerConfig(failure_threshold=3, success_threshold=2, timeout_seconds=5)
         self.cb = CircuitBreaker("test_breaker", self.cfg)
 
     def test_initial_state_closed(self):
-        from backend.circuit_breaker import CircuitState
+        from backend.infrastructure.circuit_breaker import CircuitState
         assert self.cb.state == CircuitState.CLOSED
 
     def test_successful_call_passes_through(self):
@@ -127,7 +127,7 @@ class TestCircuitBreaker:
         assert used_fallback is False
 
     def test_failures_open_circuit(self):
-        from backend.circuit_breaker import CircuitState
+        from backend.infrastructure.circuit_breaker import CircuitState
         def fail():
             raise Exception("service down")
         for _ in range(3):
@@ -150,7 +150,7 @@ class TestCircuitBreaker:
         assert result == "fallback_value"
 
     def test_open_circuit_no_fallback_returns_none(self):
-        from backend.circuit_breaker import CircuitBreakerOpenError
+        from backend.infrastructure.circuit_breaker import CircuitBreakerOpenError
         def fail():
             raise Exception("service down")
         for _ in range(3):
@@ -167,21 +167,14 @@ class TestCircuitBreaker:
         self.cb.record_failure("test_reason")
         assert self.cb.get_status()["failure_count"] == initial + 1
 
-    def test_timeout_string_treated_as_failure(self):
-        """LM Studio returns a warning string on timeout — must be counted as failure."""
-        LM_TIMEOUT = "⚠️ Prediction generation timed out"
-        initial = self.cb.get_status()["failure_count"]
-        self.cb.call(lambda: f"{LM_TIMEOUT} after 30 seconds.")
-        assert self.cb.get_status()["failure_count"] == initial + 1
-
     def test_ai_circuit_breakers_singleton(self):
-        from backend.circuit_breaker import circuit_breakers
-        assert hasattr(circuit_breakers, "lm_studio")
+        from backend.infrastructure.circuit_breaker import circuit_breakers
+        assert hasattr(circuit_breakers, "groq")
         assert hasattr(circuit_breakers, "langgraph")
         assert hasattr(circuit_breakers, "ensemble")
 
     def test_reset_restores_closed_state(self):
-        from backend.circuit_breaker import CircuitState
+        from backend.infrastructure.circuit_breaker import CircuitState
         def fail():
             raise Exception("down")
         for _ in range(3):
@@ -200,7 +193,7 @@ class TestCircuitBreaker:
 
 class TestPromptSecurity:
     def setup_method(self):
-        from backend.prompt_security import PromptSecurityGuard
+        from backend.infrastructure.prompt_security import PromptSecurityGuard
         self.guard = PromptSecurityGuard()
 
     # --- validate_location ---
@@ -254,52 +247,52 @@ class TestPromptSecurity:
 
 class TestValidators:
     def test_module_imports(self):
-        from backend.validators import WeatherPredictionRequest, PYDANTIC_AVAILABLE
+        from backend.infrastructure.validators import WeatherPredictionRequest, PYDANTIC_AVAILABLE
         assert callable(WeatherPredictionRequest)
 
     def test_valid_request_accepted(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         req = WeatherPredictionRequest(location="Tokyo", days=7, method="ensemble")
         assert req.location == "Tokyo"
         assert req.days == 7
 
     def test_empty_location_rejected(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         with pytest.raises((ValidationError, ValueError)):
             WeatherPredictionRequest(location="", days=7, method="ensemble")
 
     def test_too_short_location_rejected(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         with pytest.raises((ValidationError, ValueError)):
             WeatherPredictionRequest(location="A", days=7, method="ensemble")
 
     def test_days_below_minimum_rejected(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         with pytest.raises((ValidationError, ValueError)):
             WeatherPredictionRequest(location="Tokyo", days=0, method="ensemble")
 
     def test_days_above_maximum_rejected(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         with pytest.raises((ValidationError, ValueError)):
             WeatherPredictionRequest(location="Tokyo", days=15, method="ensemble")
 
     def test_days_boundary_min_allowed(self):
-        from backend.validators import WeatherPredictionRequest
+        from backend.infrastructure.validators import WeatherPredictionRequest
         req = WeatherPredictionRequest(location="Tokyo", days=1, method="ensemble")
         assert req.days == 1
 
     def test_days_boundary_max_allowed(self):
-        from backend.validators import WeatherPredictionRequest
+        from backend.infrastructure.validators import WeatherPredictionRequest
         req = WeatherPredictionRequest(location="Tokyo", days=14, method="ensemble")
         assert req.days == 14
 
     def test_invalid_method_rejected(self):
-        from backend.validators import WeatherPredictionRequest, ValidationError
+        from backend.infrastructure.validators import WeatherPredictionRequest, ValidationError
         with pytest.raises((ValidationError, ValueError)):
             WeatherPredictionRequest(location="Tokyo", days=7, method="invalid_method_xyz")
 
     def test_default_method_exists(self):
-        from backend.validators import WeatherPredictionRequest
+        from backend.infrastructure.validators import WeatherPredictionRequest
         req = WeatherPredictionRequest(location="London", days=5)
         assert req.method is not None
 
@@ -311,7 +304,7 @@ class TestValidators:
 
 class TestMLObservability:
     def setup_method(self):
-        from backend.ml_observability import MLObservabilityService
+        from backend.infrastructure.ml_observability import MLObservabilityService
         self.obs = MLObservabilityService()
 
     def test_start_trace_returns_trace_object(self):
@@ -333,7 +326,7 @@ class TestMLObservability:
         self.obs.end_trace(trace, success=True, result=result)
 
     def test_end_trace_failure(self):
-        trace = self.obs.start_trace("Berlin", 2, "lm_studio")
+        trace = self.obs.start_trace("Berlin", 2, "groq")
         trace.errors.append("connection refused")  # populate error before closing
         self.obs.end_trace(trace, success=False)    # end_trace has no 'error' kwarg
 
@@ -363,7 +356,7 @@ class TestMLObservability:
         assert after == before + 3
 
     def test_module_singleton(self):
-        from backend.ml_observability import observability
+        from backend.infrastructure.ml_observability import observability
         assert observability is not None
 
 
@@ -374,7 +367,7 @@ class TestMLObservability:
 
 VALID_CONFIDENCE_LEVELS = {"Low", "Medium", "High", "Very High"}
 VALID_METHODS = {
-    "ensemble", "lm_studio", "langgraph",
+    "ensemble", "groq", "groq_cloud", "langgraph",
     "historical", "hybrid", "local", "unknown",
 }
 
@@ -523,7 +516,7 @@ class TestIntegrationMonitoringEndpoints:
             assert isinstance(data, dict)
 
     def test_circuit_breaker_reset_endpoint(self, auth_client):
-        resp = auth_client.post("/api/monitoring/circuit-breakers/lm_studio/reset")
+        resp = auth_client.post("/api/monitoring/circuit-breakers/groq/reset")
         assert resp.status_code in (200, 401, 403, 404, 503)
 
     def test_rate_limiter_reset_endpoint(self, auth_client):
@@ -559,7 +552,7 @@ class TestRateLimiterIntegration:
     """Verify the rate limiter doesn't bleed state between unit test calls."""
 
     def test_isolated_users_independent_buckets(self):
-        from backend.rate_limiter import TokenBucketRateLimiter
+        from backend.infrastructure.rate_limiter import TokenBucketRateLimiter
         rl = TokenBucketRateLimiter()
         allowed_a, _ = rl.check("user_a_iso", "authenticated")
         allowed_b, _ = rl.check("user_b_iso", "authenticated")
@@ -567,7 +560,7 @@ class TestRateLimiterIntegration:
         assert allowed_b is True
 
     def test_retry_after_header_on_rejection(self):
-        from backend.rate_limiter import TokenBucketRateLimiter
+        from backend.infrastructure.rate_limiter import TokenBucketRateLimiter
         rl = TokenBucketRateLimiter()
         uid = "retry_header_user"
         # Exhaust the anonymous limit

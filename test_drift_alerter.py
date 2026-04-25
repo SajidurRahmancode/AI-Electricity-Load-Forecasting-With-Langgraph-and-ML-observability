@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from backend.drift_alerter import DriftAlerter
+from backend.infrastructure.drift_alerter import DriftAlerter
 
 
 @pytest.fixture

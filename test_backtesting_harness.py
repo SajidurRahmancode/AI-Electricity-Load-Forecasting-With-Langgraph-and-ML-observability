@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
-from backend.baseline_models import evaluate_baselines
+from backend.ml.baseline_models import evaluate_baselines
 
 
 class _MeanRegressor:

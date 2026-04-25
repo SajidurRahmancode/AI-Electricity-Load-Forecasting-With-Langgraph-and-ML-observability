@@ -6,7 +6,7 @@ import joblib
 import numpy as np
 import pytest
 
-from backend.electricity_model_service import ElectricityModelService
+from backend.services.electricity_model_service import ElectricityModelService
 
 
 @pytest.fixture(autouse=True)

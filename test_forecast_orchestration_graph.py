@@ -5,8 +5,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from backend.electricity_model_service import ElectricityModelService
-from backend.forecast_orchestration_graph import ForecastOrchestrationGraph
+from backend.services.electricity_model_service import ElectricityModelService
+from backend.services.forecast_orchestration_graph import ForecastOrchestrationGraph
 
 
 class ConstantPipeline:

@@ -2,7 +2,7 @@
 
 These tests exercise a few lightweight behaviours of LoadForecastService
 (using the existing WeatherPredictionService implementation under the
-hood) without requiring external APIs or LM Studio.
+hood) without requiring external APIs or Groq Cloud.
 """
 
 import pytest
@@ -56,7 +56,7 @@ def service(monkeypatch):
         lc_mod.ChatGoogleGenerativeAI = _DummyChatGoogleGenerativeAI
         sys.modules["langchain_google_genai"] = lc_mod
 
-    from backend.weather_service import LoadForecastService as Service
+    from backend.services.load_forecast_service import LoadForecastService as Service
 
     return Service()
 

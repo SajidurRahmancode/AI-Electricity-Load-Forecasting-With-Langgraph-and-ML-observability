@@ -10,8 +10,8 @@ import joblib
 import numpy as np
 import pytest
 
-from backend.electricity_model_service import ElectricityModelService
-from backend.forecast_pipeline import ForecastPipeline
+from backend.services.electricity_model_service import ElectricityModelService
+from backend.services.forecast_pipeline import ForecastPipeline
 
 
 # ---------------------------------------------------------------------------

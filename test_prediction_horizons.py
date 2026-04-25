@@ -17,7 +17,7 @@ import joblib
 import numpy as np
 import pytest
 
-from backend.electricity_model_service import ElectricityModelService
+from backend.services.electricity_model_service import ElectricityModelService
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +513,7 @@ class TestResolveHorizonModelPath:
     """Unit tests for the horizon resolution function in model_registry."""
 
     def test_short_bucket(self, tmp_path):
-        from backend.model_registry import resolve_horizon_model_path
+        from backend.ml.model_registry import resolve_horizon_model_path
 
         default = str(tmp_path / "model.pkl")
         short = tmp_path / "model_short.pkl"
@@ -523,7 +523,7 @@ class TestResolveHorizonModelPath:
         assert resolve_horizon_model_path(default, 12) == str(short)
 
     def test_medium_bucket(self, tmp_path):
-        from backend.model_registry import resolve_horizon_model_path
+        from backend.ml.model_registry import resolve_horizon_model_path
 
         default = str(tmp_path / "model.pkl")
         medium = tmp_path / "model_medium.pkl"
@@ -533,7 +533,7 @@ class TestResolveHorizonModelPath:
         assert resolve_horizon_model_path(default, 48) == str(medium)
 
     def test_long_bucket(self, tmp_path):
-        from backend.model_registry import resolve_horizon_model_path
+        from backend.ml.model_registry import resolve_horizon_model_path
 
         default = str(tmp_path / "model.pkl")
         long_p = tmp_path / "model_long.pkl"
@@ -543,7 +543,7 @@ class TestResolveHorizonModelPath:
         assert resolve_horizon_model_path(default, 168) == str(long_p)
 
     def test_fallback_to_default(self, tmp_path):
-        from backend.model_registry import resolve_horizon_model_path
+        from backend.ml.model_registry import resolve_horizon_model_path
 
         default = str(tmp_path / "model.pkl")
         # No horizon-specific files exist
@@ -559,7 +559,7 @@ class TestForwardForecastFeatures:
     """Verify FORWARD_FORECAST_FEATURES constant is well-formed."""
 
     def test_contains_expected_tiers(self):
-        from backend.feature_engineering import (
+        from backend.ml.feature_engineering import (
             FORWARD_FORECAST_FEATURES,
             TIER_A_FEATURES,
             TIER_B_FEATURES,
@@ -572,7 +572,7 @@ class TestForwardForecastFeatures:
         assert set(FORWARD_FORECAST_FEATURES) == set(TIER_A_FEATURES + TIER_B_FEATURES)
 
     def test_excludes_belnder_and_bidding(self):
-        from backend.feature_engineering import FORWARD_FORECAST_FEATURES
+        from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES
 
         assert "BELNDER_Forecast_Volume" not in FORWARD_FORECAST_FEATURES
         assert "Bidding_Volume" not in FORWARD_FORECAST_FEATURES

@@ -6,19 +6,19 @@
 3. [Real-Time Implementation](#real-time-implementation)
 4. [WebSocket Integration](#websocket-integration)
 5. [Multi-Model Integration](#multi-model-integration)
-6. [LM Studio Integration](#lm-studio-integration)
+6. [Groq Cloud Integration](#lm-studio-integration)
 7. [Code Analysis](#code-analysis)
 8. [API Integration](#api-integration)
 9. [Performance Considerations](#performance-considerations)
 
 ## Overview
 
-The Real-Time LangGraph Multi-Agent Weather Prediction System is a sophisticated implementation that combines the power of LangGraph's orchestration capabilities with real-time WebSocket communication, multi-model AI integration, and local LM Studio deployment. This system provides live monitoring and interaction with a 5-agent weather prediction workflow.
+The Real-Time LangGraph Multi-Agent Weather Prediction System is a sophisticated implementation that combines the power of LangGraph's orchestration capabilities with real-time WebSocket communication, multi-model AI integration, and local Groq Cloud deployment. This system provides live monitoring and interaction with a 5-agent weather prediction workflow.
 
 ### Key Features
 - **Real-time WebSocket Communication**: Live updates from 5 specialized AI agents
 - **Multi-Agent Orchestration**: LangGraph coordinates data collection, pattern analysis, meteorological modeling, confidence assessment, and quality control
-- **Multi-Model Support**: Integration with LM Studio (local Qwen3), Groq Cloud fallback, Gemini API, and LangChain
+- **Multi-Model Support**: Integration with Groq Cloud (local Qwen3), Groq Cloud fallback, Gemini API, and LangChain
 - **Live Dashboard**: Interactive web interface for monitoring agent progress
 - **Background Processing**: Non-blocking execution with threaded workflows
 
@@ -40,7 +40,7 @@ The Real-Time LangGraph Multi-Agent Weather Prediction System is a sophisticated
                             ┌───────▼───────┐       │
                             │ Multi-Model   │       │
                             │ Integration   │       │
-                            │ - LM Studio   │       │
+                            │ - Groq Cloud   │       │
                             │ - Gemini API  │       │
                             │ - LangChain   │       │
                             └───────────────┘       │
@@ -208,18 +208,18 @@ socket.on('prediction_completed', function(data) {
 
 The system implements a sophisticated multi-model architecture with intelligent fallbacks:
 
-#### Primary: LM Studio Integration
+#### Primary: Groq Cloud Integration
 ```python
-class LMStudioService:
+class GroqFallbackService:
     def __init__(self, base_url: str = "http://127.0.0.1:1234"):
-        """Initialize LM Studio service for local LLM inference (Qwen3-14B)"""
+        """Initialize Groq Cloud service for local LLM inference (Qwen3-14B)"""
         self.base_url = base_url
         self.client = None
         self.available = False
         self.model_name = None
         
     async def generate_response(self, prompt: str, context: dict = None) -> str:
-        """Generate response using local LM Studio model"""
+        """Generate response using local Groq Cloud model"""
         try:
             response = await self.client.chat.completions.create(
                 model=self.model_name,
@@ -232,7 +232,7 @@ class LMStudioService:
             )
             return response.choices[0].message.content
         except Exception as e:
-            self.logger.error(f"LM Studio generation failed: {e}")
+            self.logger.error(f"Groq Cloud generation failed: {e}")
             raise
 ```
 
@@ -269,15 +269,15 @@ The system automatically selects the best available model:
 async def _generate_response_with_fallback(self, prompt: str, agent_type: str) -> str:
     """Generate response with intelligent model fallback"""
     
-    # Try LM Studio (local, fast, private)
-    if self.lm_studio_service and self.lm_studio_service.available:
+    # Try Groq Cloud (local, fast, private)
+    if self.groq_service and self.groq_service.available:
         try:
-            response = await self.lm_studio_service.generate_response(prompt)
+            response = await self.groq_service.generate_response(prompt)
             self._broadcast_agent_update(agent_type, "completed", 1.0, 
-                                       f"Generated response using LM Studio ({self.lm_studio_service.model_name})")
+                                       f"Generated response using Groq Cloud ({self.groq_service.model_name})")
             return response
         except Exception as e:
-            self.logger.warning(f"LM Studio failed, trying Gemini: {e}")
+            self.logger.warning(f"Groq Cloud failed, trying Gemini: {e}")
     
     # Fallback to Gemini API (cloud, reliable)
     if self.langchain_service and self.langchain_service.available:
@@ -293,11 +293,11 @@ async def _generate_response_with_fallback(self, prompt: str, agent_type: str) -
     return self._generate_statistical_prediction_for_agent(agent_type)
 ```
 
-## LM Studio Integration
+## Groq Cloud Integration
 
 ### Local LLM Deployment
 
-LM Studio provides local inference capabilities, offering several advantages:
+Groq Cloud provides local inference capabilities, offering several advantages:
 
 #### Benefits of Local Processing
 - **Privacy**: Data never leaves the local environment
@@ -308,15 +308,15 @@ LM Studio provides local inference capabilities, offering several advantages:
 #### Integration Implementation
 
 ```python
-class LMStudioService:
+class GroqFallbackService:
     def __init__(self, base_url: str = "http://127.0.0.1:1234"):
-        """Initialize connection to local LM Studio server"""
+        """Initialize connection to local Groq Cloud server"""
         self.base_url = base_url
         self.headers = {"Content-Type": "application/json"}
         self.session = requests.Session()
         
     def check_availability(self) -> bool:
-        """Check if LM Studio is running and model is loaded"""
+        """Check if Groq Cloud is running and model is loaded"""
         try:
             response = self.session.get(f"{self.base_url}/v1/models", timeout=5)
             if response.status_code == 200:
@@ -326,7 +326,7 @@ class LMStudioService:
                     self.available = True
                     return True
         except Exception as e:
-            self.logger.warning(f"LM Studio not available: {e}")
+            self.logger.warning(f"Groq Cloud not available: {e}")
         return False
 ```
 
@@ -379,24 +379,24 @@ def _get_agent_prompt(self, agent_type: str, data: dict) -> str:
     return prompts.get(agent_type, "Analyze the weather data provided.")
 ```
 
-### LM Studio Real-Time Communication
+### Groq Cloud Real-Time Communication
 
-The integration includes real-time status updates during LM Studio processing:
+The integration includes real-time status updates during Groq Cloud processing:
 
 ```python
-async def _process_with_lm_studio(self, agent_type: str, prompt: str) -> str:
-    """Process agent request with LM Studio and real-time updates"""
+async def _process_with_groq(self, agent_type: str, prompt: str) -> str:
+    """Process agent request with Groq Cloud and real-time updates"""
     
-    # Update agent status: starting LM Studio request
+    # Update agent status: starting Groq Cloud request
     self._broadcast_agent_update(agent_type, "processing", 0.3, 
-                               f"Sending request to LM Studio ({self.lm_studio_service.model_name})")
+                               f"Sending request to Groq Cloud ({self.groq_service.model_name})")
     
-    # Make request to LM Studio
-    response = await self.lm_studio_service.generate_response(prompt)
+    # Make request to Groq Cloud
+    response = await self.groq_service.generate_response(prompt)
     
     # Update agent status: processing complete
     self._broadcast_agent_update(agent_type, "completed", 1.0, 
-                               f"Response received from LM Studio ({len(response)} characters)")
+                               f"Response received from Groq Cloud ({len(response)} characters)")
     
     return response
 ```
@@ -411,17 +411,17 @@ The real-time system follows a specific initialization order to ensure proper in
 # 1. Base services initialization
 weather_service = WeatherPredictionService()
 
-# 2. LM Studio service initialization
-lm_studio_service = LMStudioService()
-lm_studio_service.check_availability()
+# 2. Groq Cloud service initialization
+groq_service = GroqFallbackService()
+groq_service.check_availability()
 
-# 3. LangChain integration (with LM Studio wrapper)
-langchain_service = LangChainRAGService(lm_studio_service=lm_studio_service)
+# 3. LangChain integration (with Groq Cloud wrapper)
+langchain_service = LangChainRAGService(groq_service=groq_service)
 
 # 4. LangGraph multi-agent service (with WebSocket support)
 langgraph_service = LangGraphWeatherService(
     weather_service=weather_service,
-    lm_studio_service=lm_studio_service,
+    groq_service=groq_service,
     langchain_service=langchain_service,
     websocket_service=websocket_service  # Real-time integration
 )
@@ -708,7 +708,7 @@ class PerformanceMonitor:
             'active_workflows': 0,
             'total_predictions': 0,
             'average_prediction_time': 0,
-            'lm_studio_requests': 0,
+            'groq_requests': 0,
             'api_requests': 0,
             'websocket_connections': 0
         }
@@ -734,4 +734,4 @@ The Real-Time LangGraph Multi-Agent Weather Prediction System represents a sophi
 - **Comprehensive Monitoring**: Full visibility into agent execution and system performance
 - **Flexible Integration**: Easy integration with new models and external APIs
 
-The combination of WebSocket real-time updates, LangGraph orchestration, local LM Studio deployment, and comprehensive error handling creates a production-ready system capable of delivering sophisticated weather predictions with full transparency and real-time monitoring capabilities.
+The combination of WebSocket real-time updates, LangGraph orchestration, local Groq Cloud deployment, and comprehensive error handling creates a production-ready system capable of delivering sophisticated weather predictions with full transparency and real-time monitoring capabilities.
