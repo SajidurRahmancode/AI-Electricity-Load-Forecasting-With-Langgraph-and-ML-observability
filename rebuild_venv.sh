@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-ENV_NAME="${1:-flasking_py311}"
+ENV_NAME="${1:-.venv}"
 PYTHON_BIN="${PYTHON_BIN:-python3.11}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

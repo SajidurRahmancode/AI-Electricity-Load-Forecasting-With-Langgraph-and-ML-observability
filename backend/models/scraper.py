@@ -1,8 +1,12 @@
+"""JMA weather scrape log persistence model."""
+
 from datetime import datetime
 from backend.models import db
 
 
 class JMAScraperLog(db.Model):
+    """One row per prefecture scrape; stores the full forecast JSON payload."""
+
     __tablename__ = 'jma_scraper_log'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -15,6 +19,7 @@ class JMAScraperLog(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
+        """Serialise for API responses (excludes the large forecast_json blob)."""
         return {
             'id': self.id,
             'prefecture': self.prefecture,

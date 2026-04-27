@@ -45,9 +45,7 @@ def _make_service(tmp_path, pipeline=None, region="tokyo", metrics=None):
     """Create an ElectricityModelService with a real artifact on disk."""
     model_path = tmp_path / "electricity_load_model.pkl"
     _write_model_artifact(model_path, pipeline=pipeline, region=region, metrics=metrics)
-    svc = ElectricityModelService()
-    svc.PKL_PATH = str(model_path)
-    return svc
+    return ElectricityModelService(pkl_path=str(model_path))
 
 
 def _make_pipeline(tmp_path, days=1, **extra):
@@ -240,7 +238,7 @@ class TestExtractModelMetrics:
         pipe = ForecastPipeline(svc, "Tokyo", days=1, forecast_temp=20.0, forecast_humidity=65.0, season="Spring")
 
         # Ensure artifact is loaded
-        svc._load()
+        svc._loader.load()
         pipe._extract_model_metrics()
 
         assert pipe._conf_level == "High"
@@ -250,7 +248,7 @@ class TestExtractModelMetrics:
     def test_medium_confidence_r2_between_080_090(self, tmp_path):
         svc = _make_service(tmp_path, metrics={"R2": 0.85, "MAE": 20.0, "MAPE_%": 8.0})
         pipe = ForecastPipeline(svc, "Tokyo", days=1, forecast_temp=20.0, forecast_humidity=65.0, season="Spring")
-        svc._load()
+        svc._loader.load()
         pipe._extract_model_metrics()
 
         assert pipe._conf_level == "Medium"
@@ -258,7 +256,7 @@ class TestExtractModelMetrics:
     def test_low_confidence_r2_below_080(self, tmp_path):
         svc = _make_service(tmp_path, metrics={"R2": 0.60, "MAE": 50.0, "MAPE_%": 20.0})
         pipe = ForecastPipeline(svc, "Tokyo", days=1, forecast_temp=20.0, forecast_humidity=65.0, season="Spring")
-        svc._load()
+        svc._loader.load()
         pipe._extract_model_metrics()
 
         assert pipe._conf_level == "Low"

@@ -52,39 +52,39 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 
 ---
 
-## Phase 2 — Backend Services (DONE — 15/16, langgraph_service deferred)
+## Phase 2 — Backend Services (15 written; 6 services since deleted)
 
-| File | Lines | Wiki Note Status |
-|------|:---:|-----------------|
-| `electricity_model_service.py` | 778 | **Written** |
-| `ml_observability.py` | 1093 | **Written** |
-| `weather_service.py` | 989 | **Written** |
-| `groq_fallback_service.py` | 100 | **Written** |
-| `ensemble_service.py` | 618 | **Written** |
-| `forecast_orchestration_graph.py` | 502 | **Written** |
-| `jma_scraper_service.py` | 471 | **Written** |
-| `jma_weather_features.py` | 422 | **Written** |
-| `forecast_pipeline.py` | 406 | **Written** |
-| `websocket_service.py` | 389 | **Written** |
-| `tepco_actual_load.py` | 293 | **Written** |
-| `drift_alerter.py` | 168 | **Written** |
-| `baseline_models.py` | 106 | **Written** |
-| `diurnal_profile.py` | 100 | **Written** |
-| `primary_electricity_service.py` | 49 | **Written** |
-| `langgraph_service.py` | 1119 | **Deferred to end** |
+| File | Location | Wiki Note Status |
+|------|----------|-----------------|
+| `electricity_model_service.py` | `backend/services/` | **Written** |
+| `ml_observability.py` | `backend/infrastructure/` | **Written** |
+| `forecast_orchestration_graph.py` | `backend/services/` | **Written** |
+| `jma_scraper_service.py` | `backend/services/` | **Written** |
+| `jma_weather_features.py` | `backend/infrastructure/` | **Written** |
+| `forecast_pipeline.py` | `backend/services/` | **Written** |
+| `tepco_actual_load.py` | `backend/infrastructure/` | **Written** |
+| `drift_alerter.py` | `backend/infrastructure/` | **Written** |
+| `baseline_models.py` | `backend/ml/` | **Written** |
+| `diurnal_profile.py` | `backend/ml/` | **Written** |
+| `primary_electricity_service.py` | `backend/services/` | **Written** |
+| ~~`weather_service.py`~~ | Deleted | Written (now historical) |
+| ~~`groq_fallback_service.py`~~ | Deleted | Written (now historical) |
+| ~~`ensemble_service.py`~~ | Deleted | Written (now historical) |
+| ~~`websocket_service.py`~~ | Deleted | Written (now historical) |
+| ~~`langgraph_service.py`~~ | Deleted | Deferred (service was removed) |
 
 ---
 
-## Phase 3 — Security & Infrastructure (DONE — 6/6)
+## Phase 3 — Security & Infrastructure (6 written; 2 since deleted/replaced)
 
-| File | Lines | Wiki Note Status |
-|------|:---:|-----------------|
-| `auth.py` | 530 | **Written** |
-| `auth_guard.py` | 187 | **Written** |
-| `prompt_security.py` | 77 | **Written** |
-| `rate_limiter.py` | 170 | **Written** |
-| `circuit_breaker.py` | 307 | **Written** |
-| `route_helpers/` (package) | 53 | **Written** |
+| File | Location | Wiki Note Status |
+|------|----------|-----------------|
+| `auth.py` → `auth_controller.py` | `backend/controllers/` | **Written** |
+| `auth_guard.py` | `backend/infrastructure/` | **Written** |
+| `prompt_security.py` | `backend/infrastructure/` | **Written** |
+| `rate_limiter.py` | `backend/infrastructure/` | **Written** |
+| ~~`circuit_breaker.py`~~ | Deleted | Written (now historical) |
+| ~~`route_helpers/`~~ | Replaced by `backend/helpers/` | Written (now historical) |
 
 ---
 
@@ -104,17 +104,19 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 
 ---
 
-## Phase 5 — Backend Routes (DONE — 7/7)
+## Phase 5 — Controllers (formerly Backend Routes) (7 written; 1 deleted)
 
-| File | Lines | Wiki Note Status |
-|------|:---:|-----------------|
-| `routes.py` | 595 | **Written** |
-| `routes_weather.py` | 743 | **Written** |
-| `routes_forecast.py` | 592 | **Written** |
-| `routes_electricity.py` | 306 | **Written** |
-| `routes_auth_user.py` | 218 | **Written** |
-| `routes_monitoring.py` | 168 | **Written** |
-| `routes_scraper.py` | 124 | **Written** |
+| Old File | New Location | Wiki Note Status |
+|----------|-------------|-----------------|
+| `routes.py` → `controllers/__init__.py` | `backend/controllers/` | **Written** |
+| ~~`routes_weather.py`~~ | Deleted (no weather controller) | Written (now historical) |
+| `routes_forecast.py` → `forecast_controller.py` | `backend/controllers/` | **Written** |
+| `routes_electricity.py` → `electricity_controller.py` | `backend/controllers/` | **Written** |
+| `routes_auth_user.py` → `user_controller.py` | `backend/controllers/` | **Written** |
+| `routes_monitoring.py` → `monitoring_controller.py` | `backend/controllers/` | **Written** |
+| `routes_scraper.py` → `scraper_controller.py` | `backend/controllers/` | **Written** |
+| `auth.py` → `auth_controller.py` | `backend/controllers/` | **Written** (Phase 3) |
+| NEW: `auth_api_controller.py` | `backend/controllers/` | Pending |
 
 ---
 
@@ -139,10 +141,10 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 
 ## Overall Progress
 
-- **Written**: 48 / ~95 notes (**51%**)
-- **Phase 2 Backend Services**: 15/16 done (langgraph_service deferred)
-- **Phase 3 Security & Infrastructure**: 6/6 done
+- **Written**: 48 notes (some now document deleted services — still useful for historical defense context)
+- **Phase 2 Backend Services**: 15 written (5 services deleted post-MVC, langgraph_service deleted before writing)
+- **Phase 3 Security & Infrastructure**: 6 written (circuit_breaker and route_helpers since deleted)
 - **Phase 4 Data & ML Pipeline**: 9/9 done
-- **Phase 5 Backend Routes**: 7/7 done
+- **Phase 5 Controllers**: 7 written (weather controller deleted; auth_api_controller pending)
 - **Next action**: Phase 6 — App Entry & Config (10 notes)
-- **Deferred**: `langgraph_service.py` wiki note (last) as its too big make separate phased plan on this to complete it when others are done.
+- **Note**: Several files documented in Phases 2-3-5 were subsequently removed during the post-MVC service pruning. Their wiki notes remain useful for demonstrating design rationale during defense.

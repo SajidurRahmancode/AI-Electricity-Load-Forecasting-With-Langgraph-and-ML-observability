@@ -17,11 +17,9 @@ from __future__ import annotations
 
 import argparse
 import csv
-import io
 import json
 import logging
 import sys
-import time
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
@@ -40,6 +38,7 @@ _DOW_NAMES = [
 from backend.ml.electricity_feature_rows import SEASON_FOR_MONTH as _SEASON_FOR_MONTH
 
 # Tokyo monthly climatological averages (JMA 1991-2020 normals).
+# Used as fallback weather values when Open-Meteo data is unavailable.
 _TOKYO_MONTHLY_WEATHER: Dict[int, Dict[str, float]] = {
     1:  {"temp": 5.2,  "humidity": 52, "solar": 3.2, "wind": 3.4, "rain": 1.7, "cloud": 3.8},
     2:  {"temp": 5.7,  "humidity": 53, "solar": 3.5, "wind": 3.5, "rain": 1.8, "cloud": 4.2},
@@ -55,7 +54,8 @@ _TOKYO_MONTHLY_WEATHER: Dict[int, Dict[str, float]] = {
     12: {"temp": 7.6,  "humidity": 56, "solar": 3.0, "wind": 3.2, "rain": 1.8, "cloud": 3.8},
 }
 
-# Major Japanese public holiday dates (approximate, no external deps).
+# Approximate Japanese public holiday (month, day) ranges — no external deps.
+# Each entry is ((start_month, start_day), (end_month, end_day)).
 _HOLIDAY_WINDOWS = [
     ((1, 1), (1, 3)),     # New Year
     ((2, 11), (2, 11)),   # National Foundation Day
@@ -76,6 +76,7 @@ _HOLIDAY_WINDOWS = [
 
 
 def _is_holiday(d: date) -> int:
+    """Return 1 if *d* falls within any ``_HOLIDAY_WINDOWS`` range, else 0."""
     for (sm, sd), (em, ed) in _HOLIDAY_WINDOWS:
         try:
             start = date(d.year, sm, sd)
@@ -105,7 +106,19 @@ _YEARLY_CHUNKS = [
 
 
 def _fetch_open_meteo_chunk(start: str, end: str, cache_dir: Path) -> Optional[dict]:
-    """Fetch one date range from Open-Meteo, with file caching."""
+    """Fetch one date range from the Open-Meteo Historical Weather API.
+
+    Results are cached as JSON files in *cache_dir* so repeated runs
+    skip the network call.
+
+    Args:
+        start: ISO date string (``"YYYY-MM-DD"``).
+        end: ISO date string (``"YYYY-MM-DD"``).
+        cache_dir: Directory to read/write cache files.
+
+    Returns:
+        Parsed API response dict with ``hourly`` key, or ``None`` on failure.
+    """
     cache_file = cache_dir / f"weather_{start}_{end}.json"
     if cache_file.exists():
         log.info("  Cache hit: %s", cache_file.name)
@@ -135,7 +148,17 @@ def _fetch_open_meteo_chunk(start: str, end: str, cache_dir: Path) -> Optional[d
 def _build_weather_lookup(cache_dir: Path, fetch: bool = True) -> Dict[str, Dict[str, float]]:
     """Build datetime→weather dict from Open-Meteo data.
 
-    Returns a dict keyed by "YYYY-MM-DD HH:00:00" with converted weather values.
+    Iterates over yearly chunks, fetches or reads cached data, and converts
+    units (shortwave W/m² → daily kWh/m², wind km/h → m/s, cloud % → 0-10).
+
+    Args:
+        cache_dir: Directory for per-chunk JSON cache files.
+        fetch: If ``True``, call the API for missing chunks.  If ``False``,
+            only read already-cached files.
+
+    Returns:
+        Dict keyed by ``"YYYY-MM-DD HH:00:00"`` with sub-dicts containing
+        ``temp``, ``humidity``, ``wind``, ``rain``, ``cloud``, ``solar``.
     """
     cache_path = Path(cache_dir)
     lookup: Dict[str, Dict[str, float]] = {}
@@ -200,7 +223,20 @@ def _parse_daily_csv(
     filename: str,
     weather_lookup: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse a single TEPCO daily CSV from raw bytes."""
+    """Parse a single TEPCO daily demand CSV from raw bytes.
+
+    Handles Shift-JIS/CP932/UTF-8 encoding detection.  Converts demand
+    units from 万kW (×10 000 kW) to MW (×10) and enriches each row with
+    real or fallback weather values, day-of-week, holiday, and season.
+
+    Args:
+        raw_bytes: Raw file content.
+        filename: Original filename (for logging).
+        weather_lookup: Optional datetime→weather dict from Open-Meteo.
+
+    Returns:
+        List of row dicts ready for CSV writing.
+    """
     for encoding in ("shift_jis", "cp932", "utf-8"):
         try:
             text = raw_bytes.decode(encoding)
@@ -411,6 +447,7 @@ def import_tepco_historical(
 
 
 def main():
+    """CLI entry point: parse args and run the TEPCO historical import pipeline."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

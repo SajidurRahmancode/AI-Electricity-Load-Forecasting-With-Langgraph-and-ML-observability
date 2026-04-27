@@ -1,13 +1,18 @@
-"""Auth/session and user route registrations."""
+"""Auth/session and user CRUD route registrations (JWT-protected).
+
+Provides a JSON login endpoint that sets the Flask session, plus full CRUD on
+the User model.  All mutating endpoints require JWT authentication; read and
+update operations enforce owner-or-admin access, while listing and deletion are
+admin-only.
+"""
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import datetime
 
 from flask import jsonify, request, session
-from flask_jwt_extended import jwt_required, get_jwt_identity, create_access_token
+from flask_jwt_extended import jwt_required, get_jwt_identity
 
 from backend.infrastructure.auth_guard import require_auth
 from backend.extensions import csrf
@@ -23,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_user_by_id(user_id: int):
+    """Load User by primary key with a legacy-query fallback for older Flask-SQLAlchemy."""
     try:
         return db.session.get(User, user_id)
     except Exception as exc:
@@ -39,6 +45,7 @@ def _get_user_by_id(user_id: int):
 
 
 def _get_jwt_user():
+    """Extract the JWT identity and return the corresponding User, or None."""
     user_id = coerce_user_id(get_jwt_identity())
     if user_id is None:
         return None
@@ -46,12 +53,24 @@ def _get_jwt_user():
 
 
 def register_auth_user_routes(api):
-    """Register auth/session and user endpoints on the API blueprint."""
+    """Register auth/session and user CRUD endpoints on the API blueprint.
+
+    Args:
+        api: Flask Blueprint (``/api`` prefix) to attach routes to.
+    """
 
     @api.route('/auth/login-json', methods=['POST'])
     @csrf.exempt
     def api_session_login():
-        """JSON login helper that sets the Flask session."""
+        """``POST /api/auth/login-json`` — JSON login that sets the Flask session.
+
+        Unlike ``auth_api_controller.api_login`` (which returns a JWT), this
+        endpoint stores ``user_id`` in the server-side session so the caller
+        can subsequently use session-authenticated HTML routes.  CSRF-exempt.
+
+        Request JSON: ``{username|email, password}``.
+        Returns 200 with ``{user}`` on success, 400/401 on failure.
+        """
         data = request.get_json(silent=True) or {}
         username_or_email = str(data.get('username') or data.get('email') or '').strip()
         password = data.get('password') or ''
@@ -59,6 +78,7 @@ def register_auth_user_routes(api):
         if not username_or_email or not password:
             return jsonify({'message': 'Username/email and password are required'}), 400
 
+        # Lookup by username OR email — same dual-field pattern as auth_controller
         user = User.query.filter(
             (User.username == username_or_email) | (User.email == username_or_email)
         ).first()
@@ -69,67 +89,20 @@ def register_auth_user_routes(api):
         if not user.is_active:
             return jsonify({'message': 'Account is deactivated'}), 401
 
+        # Store in server-side session so subsequent HTML routes see the user
         session['user_id'] = user.id
         logger.info('JSON login success user_id=%s email=%s', user.id, user.email)
 
         return jsonify({'message': 'Login successful', 'user': user.to_dict_safe()}), 200
 
-    @api.route('/auth/service-token', methods=['POST'])
-    @csrf.exempt
-    @require_auth
-    def api_issue_service_token():
-        """Issue scoped JWT service token for machine-to-machine ingestion clients."""
-        actor_id = coerce_user_id(session.get('user_id'))
-        actor = _get_user_by_id(actor_id) if actor_id is not None else None
-        admin_check = require_admin(actor)
-        if admin_check is not None:
-            return admin_check
-
-        data = request.get_json(silent=True) or {}
-        service_name = str(data.get('service_name') or '').strip()
-        if not service_name:
-            return jsonify({'error': 'service_name is required'}), 400
-
-        raw_scopes = data.get('scopes', ['actual-load:ingest'])
-        if isinstance(raw_scopes, str):
-            scopes = [s.strip() for s in raw_scopes.split() if s.strip()]
-        elif isinstance(raw_scopes, list):
-            scopes = [str(s).strip() for s in raw_scopes if str(s).strip()]
-        else:
-            scopes = []
-
-        if not scopes:
-            return jsonify({'error': 'At least one scope is required'}), 400
-
-        try:
-            expires_minutes = int(data.get('expires_minutes', 30))
-        except (TypeError, ValueError):
-            expires_minutes = 30
-        expires_minutes = max(5, min(expires_minutes, 24 * 60))
-
-        token = create_access_token(
-            identity=f'service:{service_name}',
-            expires_delta=timedelta(minutes=expires_minutes),
-            additional_claims={
-                'token_type': 'service',
-                'service_name': service_name,
-                'scopes': scopes,
-                'issued_by_user_id': actor.id if actor else None,
-            },
-        )
-
-        return jsonify({
-            'success': True,
-            'service_name': service_name,
-            'scopes': scopes,
-            'expires_minutes': expires_minutes,
-            'access_token': token,
-        }), 200
-
     @api.route('/users', methods=['GET'])
     @jwt_required()
     def get_users():
-        """Get all users (protected route)."""
+        """``GET /api/users`` — list all users (JWT-protected, admin-only).
+
+        Returns 200 with a JSON array of user dicts.
+        Returns 403 if the caller is not an admin (checked via ADMIN_EMAILS).
+        """
         logger.debug("get_users called")
         actor = _get_jwt_user()
         admin_check = require_admin(actor)
@@ -142,7 +115,11 @@ def register_auth_user_routes(api):
     @api.route('/users/<int:user_id>', methods=['GET'])
     @jwt_required()
     def get_user(user_id):
-        """Get a specific user."""
+        """``GET /api/users/<id>`` — fetch a single user (JWT, owner-or-admin).
+
+        The caller must be the user themselves or an admin.
+        Returns 200 with the user dict, or 403/404.
+        """
         actor = _get_jwt_user()
         ownership_check = ensure_owner_or_admin(actor, user_id)
         if ownership_check is not None:
@@ -154,7 +131,13 @@ def register_auth_user_routes(api):
     @api.route('/users/<int:user_id>', methods=['PUT'])
     @jwt_required()
     def update_user(user_id):
-        """Update a user."""
+        """``PUT /api/users/<id>`` — update user fields (JWT, owner-or-admin).
+
+        Accepts partial JSON body with ``username``, ``email``, and/or
+        ``is_active``.  Username/email uniqueness is validated before commit.
+        Only admins can toggle ``is_active``; non-admins receive a 403.
+        Returns 200 with the updated user dict, or 400/403/404/500.
+        """
         logger.info("update_user called for user_id=%s", user_id)
         actor = _get_jwt_user()
         ownership_check = ensure_owner_or_admin(actor, user_id)
@@ -164,6 +147,7 @@ def register_auth_user_routes(api):
         user = User.query.get_or_404(user_id)
         data = request.get_json(silent=True) or {}
 
+        # Validate uniqueness only when the value actually changes
         if 'username' in data:
             existing_user = User.query.filter_by(username=data['username']).first()
             if existing_user and existing_user.id != user_id:
@@ -176,6 +160,7 @@ def register_auth_user_routes(api):
                 return jsonify({'message': 'Email already exists'}), 400
             user.email = data['email']
 
+        # is_active toggle is admin-only — prevents users from deactivating themselves
         if 'is_active' in data:
             if not is_admin_user(actor):
                 return jsonify({'message': 'Only admins can change account active status'}), 403
@@ -193,7 +178,11 @@ def register_auth_user_routes(api):
     @api.route('/users/<int:user_id>', methods=['DELETE'])
     @jwt_required()
     def delete_user(user_id):
-        """Delete a user and all associated images."""
+        """``DELETE /api/users/<id>`` — permanently remove a user (JWT, owner-or-admin).
+
+        Deletes the User row from the database.  On DB error the transaction is
+        rolled back and a 500 is returned.  Returns 200 with a success message.
+        """
         logger.info("delete_user called for user_id=%s", user_id)
         actor = _get_jwt_user()
         ownership_check = ensure_owner_or_admin(actor, user_id)
@@ -214,5 +203,8 @@ def register_auth_user_routes(api):
 
     @api.route('/health', methods=['GET'])
     def health_check():
-        """Health check endpoint (public)."""
+        """``GET /api/health`` — lightweight health check (public, no auth).
+
+        Returns 200 ``{status: 'healthy'}`` if the Flask API process is alive.
+        """
         return jsonify({'status': 'healthy', 'message': 'Flask API is running'})

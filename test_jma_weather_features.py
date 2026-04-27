@@ -175,13 +175,13 @@ class TestFindDayRecord:
 
 class TestHourlyTempInterpolation:
     def test_min_around_5am_max_around_2pm(self):
-        from backend.services.electricity_model_service import ElectricityModelService
+        from backend.ml.electricity_feature_rows import interpolate_hourly_temp
 
         temp_min = 15.0
         temp_max = 30.0
 
-        t5 = ElectricityModelService._interpolate_hourly_temp(5, temp_min, temp_max)
-        t14 = ElectricityModelService._interpolate_hourly_temp(14, temp_min, temp_max)
+        t5 = interpolate_hourly_temp(5, temp_min, temp_max)
+        t14 = interpolate_hourly_temp(14, temp_min, temp_max)
 
         # 5am should be close to min, 2pm close to max
         assert t5 < t14
@@ -189,11 +189,11 @@ class TestHourlyTempInterpolation:
         assert abs(t14 - temp_max) < 3.0
 
     def test_stays_within_range(self):
-        from backend.services.electricity_model_service import ElectricityModelService
+        from backend.ml.electricity_feature_rows import interpolate_hourly_temp
 
         temp_min = 10.0
         temp_max = 35.0
 
         for hour in range(24):
-            t = ElectricityModelService._interpolate_hourly_temp(hour, temp_min, temp_max)
+            t = interpolate_hourly_temp(hour, temp_min, temp_max)
             assert temp_min - 0.1 <= t <= temp_max + 0.1

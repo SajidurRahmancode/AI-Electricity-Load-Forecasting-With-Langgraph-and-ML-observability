@@ -2,16 +2,15 @@
 Automated Evaluation Pipeline — Production AI/ML Components
 ============================================================
 Covers:
-  1. Unit: auth_guard, rate_limiter, circuit_breaker,
+  1. Unit: auth_guard, rate_limiter,
            prompt_security, validators, ml_observability
   2. Integration: Flask test-client JSON-endpoint structural checks
 
 Run with:
-    .\\flasking_py311\\Scripts\\python.exe -m pytest test_eval_pipeline.py -v
+    .\\.venv\\Scripts\\python.exe -m pytest test_eval_pipeline.py -v
 """
 
 import time
-import json
 import pytest
 import importlib
 
@@ -108,87 +107,7 @@ class TestRateLimiter:
 
 
 # ─────────────────────────────────────────────────────────────
-# 3. CIRCUIT BREAKER — unit
-# ─────────────────────────────────────────────────────────────
-
-class TestCircuitBreaker:
-    def setup_method(self):
-        from backend.infrastructure.circuit_breaker import CircuitBreaker, BreakerConfig
-        self.cfg = BreakerConfig(failure_threshold=3, success_threshold=2, timeout_seconds=5)
-        self.cb = CircuitBreaker("test_breaker", self.cfg)
-
-    def test_initial_state_closed(self):
-        from backend.infrastructure.circuit_breaker import CircuitState
-        assert self.cb.state == CircuitState.CLOSED
-
-    def test_successful_call_passes_through(self):
-        result, used_fallback = self.cb.call(lambda: "hello")
-        assert result == "hello"
-        assert used_fallback is False
-
-    def test_failures_open_circuit(self):
-        from backend.infrastructure.circuit_breaker import CircuitState
-        def fail():
-            raise Exception("service down")
-        for _ in range(3):
-            try:
-                self.cb.call(fail)
-            except Exception:
-                pass
-        assert self.cb.state == CircuitState.OPEN
-
-    def test_open_circuit_returns_fallback(self):
-        def fail():
-            raise Exception("service down")
-        for _ in range(3):
-            try:
-                self.cb.call(fail)
-            except Exception:
-                pass
-        result, used_fallback = self.cb.call(lambda: "ok", fallback=lambda: "fallback_value")
-        assert used_fallback is True
-        assert result == "fallback_value"
-
-    def test_open_circuit_no_fallback_returns_none(self):
-        from backend.infrastructure.circuit_breaker import CircuitBreakerOpenError
-        def fail():
-            raise Exception("service down")
-        for _ in range(3):
-            try:
-                self.cb.call(fail)
-            except Exception:
-                pass
-        # When OPEN with no fallback, a CircuitBreakerOpenError is raised
-        with pytest.raises(CircuitBreakerOpenError):
-            self.cb.call(lambda: "ok")
-
-    def test_record_failure_increments_count(self):
-        initial = self.cb.get_status()["failure_count"]
-        self.cb.record_failure("test_reason")
-        assert self.cb.get_status()["failure_count"] == initial + 1
-
-    def test_ai_circuit_breakers_singleton(self):
-        from backend.infrastructure.circuit_breaker import circuit_breakers
-        assert hasattr(circuit_breakers, "groq")
-        assert hasattr(circuit_breakers, "langgraph")
-        assert hasattr(circuit_breakers, "ensemble")
-
-    def test_reset_restores_closed_state(self):
-        from backend.infrastructure.circuit_breaker import CircuitState
-        def fail():
-            raise Exception("down")
-        for _ in range(3):
-            try:
-                self.cb.call(fail)
-            except Exception:
-                pass
-        self.cb.reset()
-        assert self.cb.state == CircuitState.CLOSED
-        assert self.cb.get_status()["failure_count"] == 0
-
-
-# ─────────────────────────────────────────────────────────────
-# 4. PROMPT SECURITY — unit
+# 3. PROMPT SECURITY — unit
 # ─────────────────────────────────────────────────────────────
 
 class TestPromptSecurity:
@@ -380,7 +299,7 @@ def flask_app():
         import sys, os
         sys.path.insert(0, os.path.dirname(__file__))
         from app import create_app
-        application, _socketio = create_app()
+        application = create_app()
         application.config["TESTING"] = True
         application.config["WTF_CSRF_ENABLED"] = False
         # Use a simple in-memory SQLite for testing so MySQL isn't required
@@ -430,8 +349,8 @@ def _assert_response_shape(data: dict):
 
 
 class TestIntegrationEnsembleEndpoint:
-    ENDPOINT = "/api/weather/predict-ensemble"
-    PAYLOAD = {"location": "Tokyo", "days": 7, "method": "ensemble"}
+    ENDPOINT = "/api/forecast/electricity"
+    PAYLOAD = {"location": "Tokyo", "days": 7}
 
     def test_unauthenticated_returns_401(self, client):
         """Any AI prediction endpoint must reject anonymous requests."""
@@ -515,10 +434,6 @@ class TestIntegrationMonitoringEndpoints:
             assert data is not None
             assert isinstance(data, dict)
 
-    def test_circuit_breaker_reset_endpoint(self, auth_client):
-        resp = auth_client.post("/api/monitoring/circuit-breakers/groq/reset")
-        assert resp.status_code in (200, 401, 403, 404, 503)
-
     def test_rate_limiter_reset_endpoint(self, auth_client):
         resp = auth_client.post("/api/monitoring/rate-limiter/reset/1")
         assert resp.status_code in (200, 401, 403, 404, 503)
@@ -528,11 +443,9 @@ class TestIntegrationAuthProtectedRoutes:
     """All AI routes must return 401 when no session is set."""
 
     PREDICTION_ROUTES = [
-        ("/api/weather/predict", {"location": "Tokyo", "days": 7}),
-        ("/api/weather/predict-local", {"location": "Tokyo", "days": 7}),
-        ("/api/weather/predict-hybrid", {"location": "Tokyo", "days": 7}),
-        ("/api/weather/predict-langgraph", {"location": "Tokyo", "days": 7}),
-        ("/api/weather/predict-ensemble", {"location": "Tokyo", "days": 7}),
+        ("/api/forecast/electricity", {"location": "Tokyo", "days": 7}),
+        ("/api/forecast/electricity-orchestrated", {"location": "Tokyo", "days": 7}),
+        ("/api/electricity/predict", {"location": "Tokyo", "days": 7}),
     ]
 
     @pytest.mark.parametrize("endpoint, payload", PREDICTION_ROUTES)

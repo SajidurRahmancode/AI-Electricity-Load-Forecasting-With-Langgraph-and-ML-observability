@@ -47,7 +47,7 @@ def test_predict_returns_degraded_success_when_model_missing(tmp_path):
     assert out["predicted_load_mw"] is not None
 
 
-def test_predict_marks_degraded_when_quantile_pack_missing(tmp_path):
+def test_predict_succeeds_with_mape_band_fallback(tmp_path):
     model_path = tmp_path / "electricity_load_model.pkl"
 
     artifact = {
@@ -60,8 +60,7 @@ def test_predict_marks_degraded_when_quantile_pack_missing(tmp_path):
     }
     joblib.dump(artifact, model_path)
 
-    svc = ElectricityModelService()
-    svc.PKL_PATH = str(model_path)
+    svc = ElectricityModelService(pkl_path=str(model_path))
 
     out = svc.predict(
         location="Tokyo",
@@ -71,8 +70,6 @@ def test_predict_marks_degraded_when_quantile_pack_missing(tmp_path):
 
     assert out["success"] is True
     assert out["predicted_load_mw"] == 1200.0
-    assert out["degraded_mode"] is True
-    assert "quantile_pack_unavailable" in out["degraded_reasons"]
     assert out["uncertainty_band"]["method"] == "mape_band_fallback"
 
 

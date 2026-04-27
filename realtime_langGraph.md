@@ -1,4 +1,6 @@
-# Real-Time LangGraph Multi-Agent Weather Prediction System
+> **ARCHIVED (2026-04-26)**: The WebSocket-based real-time agent monitoring described in this document was removed during the backend reorganization. The `websocket_service.py`, `langgraph_service.py`, and related services no longer exist. Real-time progress is now conveyed through the `orchestration_trace` object in HTTP responses. See [LangGraph_overview.md](LangGraph_overview.md) for current architecture.
+
+# Real-Time LangGraph Multi-Agent Weather Prediction System (ARCHIVED)
 
 ## Table of Contents
 1. [Overview](#overview)

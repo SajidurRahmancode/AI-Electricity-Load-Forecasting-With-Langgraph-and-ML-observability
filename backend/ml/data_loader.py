@@ -27,6 +27,7 @@ class DataSourceMetadata:
     column_count: int
 
     def to_dict(self) -> dict:
+        """Serialize metadata to a plain dict for artifact storage."""
         return {
             "source_type": self.source_type,
             "source_path": self.source_path,
@@ -41,7 +42,19 @@ def _pick_data_path(
     fallback_csv_path: str,
     allow_synthetic_fallback: bool,
 ) -> tuple[Path, str, bool]:
-    """Resolve the path to load based on real-first policy."""
+    """Resolve the path to load based on real-first policy.
+
+    Args:
+        real_data_path: Optional path to real training data.
+        fallback_csv_path: Path to synthetic fallback CSV.
+        allow_synthetic_fallback: Whether to permit synthetic data.
+
+    Returns:
+        Tuple of (resolved Path, source_type str, used_fallback bool).
+
+    Raises:
+        FileNotFoundError: If no usable data file can be located.
+    """
     log.debug("_pick_data_path: real=%s fallback=%s allow_fallback=%s", real_data_path, fallback_csv_path, allow_synthetic_fallback)
 
     if real_data_path:
@@ -73,7 +86,16 @@ def load_training_dataframe(
     real_data_path: Optional[str] = None,
     allow_synthetic_fallback: bool = True,
 ) -> tuple[pd.DataFrame, DataSourceMetadata]:
-    """Load training data and return it with source metadata."""
+    """Load training data and return it with source metadata.
+
+    Args:
+        fallback_csv_path: Path to synthetic/fallback CSV.
+        real_data_path: Optional path to real TEPCO training data.
+        allow_synthetic_fallback: Allow loading synthetic data when real is missing.
+
+    Returns:
+        Tuple of (loaded DataFrame, ``DataSourceMetadata`` describing the source).
+    """
 
     selected_path, source_type, used_fallback = _pick_data_path(
         real_data_path=real_data_path,

@@ -7,6 +7,7 @@ from datetime import date
 from backend.infrastructure.holiday_calendar import is_major_public_holiday_window
 
 
+# City-specific notable dates as (month, day) tuples that drive load spikes
 _LOCATION_EVENT_DATES = {
     "tokyo": {
         (1, 1),   # New Year
@@ -22,7 +23,18 @@ _LOCATION_EVENT_DATES = {
 
 
 def is_major_event(day: date, location: str | None = None) -> bool:
-    """Return True for coarse major-event dates and national holiday windows."""
+    """Return True for coarse major-event dates and national holiday windows.
+
+    Combines national public-holiday windows (from ``holiday_calendar``) with
+    city-specific event dates defined in ``_LOCATION_EVENT_DATES``.
+
+    Args:
+        day: Date to check.
+        location: Optional city name (e.g. ``"Tokyo"``). Case-insensitive.
+
+    Returns:
+        ``True`` if *day* falls in a holiday window or city event date.
+    """
 
     if is_major_public_holiday_window(day):
         return True
