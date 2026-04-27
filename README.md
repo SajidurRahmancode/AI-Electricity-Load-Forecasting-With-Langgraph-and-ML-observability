@@ -1,6 +1,6 @@
 # ⚡ AI-Powered Electricity Load Forecasting App
 
-A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph 5-agent multi-agent system, Groq Cloud LLM, circuit breakers, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
+A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph-orchestrated ML forecast pipeline, Groq Cloud LLM, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
 
 ![Forecast Dashboard](Weather.png)
 
@@ -43,16 +43,15 @@ This application combines traditional web development with modern AI technologie
 - **🧠 Groq Cloud LLM**: Chain-of-thought JSON forecasting via Groq Cloud (Llama-3.3-70B) — 3–14 day structured day cards, all AI-generated
 
 - **�🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
-- **🛡️ Circuit Breakers**: Fault isolation for Groq, LangGraph, and Ensemble services
 - **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, fallback tracking
-- **⚡ Real-time Predictions**: WebSocket agent monitoring + multi-layer fallbacks ensuring reliability
+- **⚡ Reliable Predictions**: Multi-layer fallbacks ensuring reliability
 - **🎯 Structured Day Cards**: Server-side JSON parsing renders emoji day cards for every forecast length
 
 ## 🌟 Key Features
 
 ### Forecasting Capabilities
 - **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
-- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), per-node WebSocket broadcasting, and ML observability trace events. Bridges the LLM weather analysis and numerical ML inference under one orchestration layer
+- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), and ML observability trace events. Bridges the LLM weather analysis and numerical ML inference under one orchestration layer
 - **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
 - **🗂️ Token Budget Management**: Token limits scale with forecast day count to prevent generation truncation
 - **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
@@ -65,9 +64,7 @@ flowchart LR
     B -->|Denied| X1[401 / 403]
     B -->|OK| C{Rate Limiter}
     C -->|Over limit| X2[429 Too Many Requests]
-    C -->|OK| D{Circuit Breaker}
-    D -->|Open| X3[Degraded Fallback]
-    D -->|Closed| E[LangGraph Orchestration]
+    C -->|OK| E[LangGraph Orchestration]
 
     subgraph E[LangGraph 7-Node StateGraph]
         direction TB
@@ -88,7 +85,6 @@ flowchart LR
 - **🔐 `@require_auth` Decorator**: Single decorator replaces 21 copy-pasted session checks
 - **⏱️ Token Bucket Rate Limiter**: Anonymous 10 req/hr, authenticated 60 req/hr, RFC-compliant headers
 - **🛡️ Prompt Injection Protection**: 18 block patterns, location sanitization
-- **🔌 Circuit Breakers**: 3 named breakers (Groq, LangGraph, Ensemble) — open circuits return immediately instead of blocking
 - **🔑 Password Hash Fix**: `String(256)` column prevents scrypt hash truncation that silently broke all logins
 - **🛡️ CSRF**: Correct instance exemption applied to all API blueprints
 
@@ -96,15 +92,14 @@ flowchart LR
 - **📈 ML Observability**: Per-request JSONL tracing with `trace_id`, latency, method, fallback flags
 - **📊 Live Metrics Endpoint**: Rolling p50/p95/p99 latency + success rate at `GET /api/monitoring/dashboard`
 - **📋 Forecast Health Dashboard**: Business metrics (MAPE, RMSE, bias, high-load miss rate) with configurable alert thresholds, historical snapshots, and recency filtering (`max_age_hours`)
-- **🌐 WebSocket Agent Monitor**: Real-time LangGraph agent progress streamed to frontend via Flask-SocketIO
 - **🗂️ Pydantic v2 Schemas**: Typed request/response validation
 - **🌏 JMA Weather Pipeline**: Just-in-time Japan Meteorological Agency scraping with per-day feature extraction (temp interpolation, cloud cover, rain, solar, humidity estimation)
 
 ### User Experience
 - **🃏 Structured Day Cards**: Every forecast (3–14 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
 - **Modern UI**: Bootstrap 5 responsive design with agent insight panels
-- **Method Selection**: Interactive dropdown covering all 9 prediction endpoints
-- **Real-time Feedback**: WebSocket-powered agent status updates during LangGraph predictions
+- **Method Selection**: Interactive dropdown for forecast configuration
+- **Pipeline Trace Visualization**: Per-node timing bars, success/fail indicators, route decision and JMA source badges
 - **Detailed Results**: Per-day confidence levels, precipitation bars, analysis blocks
 
 ## 📋 Prerequisites
@@ -128,36 +123,27 @@ flowchart LR
 3. **Enhanced predictions** will use Gemini for advanced reasoning
 
 ### Database Setup (Local XAMPP MySQL)
-**Automatic Setup** (Recommended):
 ```bash
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Run automatic database setup
-python setup_database.py
+# Start the app — tables are created automatically on first run
+python app.py
 ```
 
 **Manual Setup** (Alternative):
 1. Open phpMyAdmin (click "Admin" button next to MySQL in XAMPP)
 2. Create database `electricity_load_db`
-3. Tables will be created automatically on first run
-
-The setup script will:
-- Create the database `electricity_load_db` automatically
-- Initialize all required tables
-- Test MySQL connection
-- Load historical weather-driver data used by load forecasting
-- Provide troubleshooting tips if issues occur
+3. Start the app — tables will be created automatically
 
 ## 🏗️ Architecture & Project Structure
 
-Three separate DB initialization scripts exist: `setup_database.py` (Main CLI interface), `init_database.py` (Runtime schema fallback), `create_db.py` (Raw creation script). Run `setup_database.py` for all standard project setups.
+Database tables are created automatically on first run via `init_database.py` (runtime schema fallback).
 
 ```
 📁 AI-Powered-Electricity-Load-Forecasting/
-├── 🐍 app.py                          # Main Flask application
+├── 🐍 app.py                          # Main Flask application (factory pattern)
 ├── ⚙️ .env                           # Configuration (create from template)
-├── 🗃️ setup_database.py              # Automated MySQL setup
 ├── 📋 requirements.txt                # Python dependencies
 ├── 📊 data/                          # Weather datasets & ML models (Japan Scope)
 │   ├── real_training_data.csv         # 35K-row real TEPCO demand + Open-Meteo weather
@@ -167,48 +153,51 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 │   └── AI_METHODOLOGY.docx            # Detailed LangGraph technical deep-dive
 ├── 🧪 experiments/                   # Notebooks and research scripts
 ├── 📜 logs/                          # JSONL traces and app logs
-├── 🔧 backend/                       # Backend services (Modular AI architecture)
-│   ├── 🌐 routes.py                  # Route coordinator & shared helpers
-│   ├── 🌐 routes_forecast.py         # Forecast ingestion & health endpoints
-│   ├── 🌐 routes_weather.py          # Weather prediction endpoints
-│   ├── 🌐 routes_electricity.py      # Electricity load model endpoints
-│   ├── 🌐 routes_auth_user.py        # Auth/session & user management endpoints
-│   ├── 🌐 routes_monitoring.py       # Monitoring & audit endpoints
-│   ├── 🌐 routes_scraper.py          # JMA scraper endpoints
-│   ├── 🔐 auth.py                    # Authentication system
-│   ├── 🛡️ auth_guard.py             # @require_auth decorator
-│   ├── ⏱️ rate_limiter.py           # Token bucket rate limiter
-│   ├── 🔒 prompt_security.py        # Input validation (delegates to validators.py)
-│   ├── 🔌 circuit_breaker.py        # 3-service circuit breakers
-│   ├── 📈 ml_observability.py       # JSONL tracing + p99 metrics
-│   ├── 🗂️ models.py                 # Database models
-│   ├── 🌤️ weather_service.py         # Forecast orchestration service (load + weather context)
-│   ├── 🕸️ langgraph_service.py      # LangGraph 5-agent pipeline
-│   ├── ☁️  groq_fallback_service.py    # Cloud LLM (Groq)
-│   ├── ⚡ electricity_model_service.py # GradientBoosting load forecasting (real TEPCO data, self-bootstrap lag strategy)
-│   ├── 🔗 forecast_pipeline.py       # Staged ForecastPipeline extracted from predict_for_weather()
-│   ├── 🕸️ forecast_orchestration_graph.py # LangGraph orchestration wrapper for ML forecast pipeline
-│   ├── 🌏 jma_weather_features.py    # JMA weather scraper → model feature pipeline
-│   ├── 🚨 drift_alerter.py           # Drift detection alerting state machine
-│   ├── 📡 tepco_actual_load.py       # TEPCO actual-load fetch & synthetic fallback
-│   ├── 🎭 ensemble_service.py        # Weighted weather/load voting
-│   ├── 📋 model_registry.py          # Regional model path resolution & slug normalization
-│   └── 🔌 websocket_service.py       # Progress streaming for agents
+├── 🔧 backend/                       # Backend (MVC architecture)
+│   ├── controllers/                   # ── CONTROLLER LAYER ──
+│   │   ├── __init__.py                # Blueprint registration hub + DI wiring
+│   │   ├── auth_controller.py         # Template-rendering auth routes
+│   │   ├── auth_api_controller.py     # JWT auth API
+│   │   ├── electricity_controller.py  # Electricity load model endpoints
+│   │   ├── forecast_controller.py     # Forecast ingestion & health endpoints
+│   │   ├── monitoring_controller.py   # Monitoring & audit endpoints
+│   │   ├── scraper_controller.py      # JMA scraper endpoints
+│   │   └── user_controller.py         # Auth/session & user management API
+│   ├── models/                        # ── MODEL LAYER ──
+│   │   ├── __init__.py                # Re-exports db + all model classes
+│   │   ├── user.py, forecast.py, observability.py, scraper.py, actual_load.py
+│   ├── services/                      # ── SERVICE LAYER ──
+│   │   ├── electricity_model_service.py # GradientBoosting load forecasting
+│   │   ├── forecast_orchestration_graph.py # LangGraph orchestration wrapper
+│   │   ├── forecast_pipeline.py       # Staged ForecastPipeline
+│   │   ├── jma_scraper_service.py     # JMA weather scraper
+│   │   └── primary_electricity_service.py # Primary model resolution
+│   ├── ml/                            # ── ML / DATA PIPELINE LAYER ──
+│   │   ├── artifact_loader.py, baseline_models.py, build_real_training_data.py
+│   │   ├── data_loader.py, data_quality_gates.py, diurnal_profile.py
+│   │   ├── drift_detection.py, electricity_feature_rows.py, event_detector.py
+│   │   ├── feature_engineering.py, import_tepco_historical.py
+│   │   ├── lag_hydration.py, model_registry.py, training_utils.py
+│   ├── infrastructure/                # ── CROSS-CUTTING CONCERNS ──
+│   │   ├── auth_guard.py              # @require_auth decorator
+│   │   ├── rate_limiter.py            # Token bucket rate limiter
+│   │   ├── prompt_security.py         # Input validation + validators.py
+│   │   ├── ml_observability.py        # JSONL tracing + p99 metrics
+│   │   ├── drift_alerter.py           # Drift detection alerting state machine
+│   │   ├── tepco_actual_load.py       # TEPCO actual-load fetch & synthetic fallback
+│   │   ├── jma_weather_features.py    # JMA weather scraper → model feature pipeline
+│   │   ├── boot_hooks.py, schedulers.py, holiday_calendar.py, logging_config.py
+│   │   └── observability_drift.py, observability_retrain.py
+│   ├── helpers/                       # ── SHARED HELPERS ──
+│   │   ├── auth_helpers.py, electricity_helpers.py
+│   │   ├── forecast_helpers.py, utils.py
+│   └── views/                         # ── VIEW LAYER ──
+│       └── forms.py                   # WTForms
 ├── 💻 frontend/                      # Jinja2/Bootstrap frontend
 ├── 🛠️ scripts/
 │   └── check_migrations.sh           # Alembic migration drift check (CI / pre-commit)
 ├── ⚙️ .pre-commit-config.yaml        # Pre-commit hooks (Alembic drift check)
-├── 🧪 test_eval_pipeline.py          # 64-test security/ML suite
-├── 🧪 test_forecast_orchestration_graph.py # 4-test LangGraph orchestration graph (contract, retry, routing, service entrypoint)
-├── 🧪 test_forecast_orchestration_routes.py # 3-test orchestrated endpoint routing & env flag integration
-├── 🧪 test_forecast_pipeline.py      # 31-test ForecastPipeline stage-level unit tests
-├── 🧪 test_prediction_horizons.py    # 20-test 24h/48h/72h prediction integration tests
-├── 🧪 test_forecast_health_endpoints.py # 10-test forecast health & actual-load ingestion
-├── 🧪 test_jma_weather_features.py   # 23-test JMA weather feature pipeline
-├── 🧪 test_drift_alerter.py          # 18-test drift alerting state machine
-├── 🧪 test_tepco_actual_load.py      # 14-test TEPCO fetch & synthetic fallback
-├── 🧪 test_electricity_model.py       # 26-test production model artifact & prediction validation
-├── 🧪 test_frontend_smoke.py         # 12-test frontend Chart.js & template hygiene
+├── 🧪 test_*.py                      # 28 test files (pytest)
 └── 🐚 start_app.ps1                  # One-click startup script (Windows)
 ```
 
@@ -236,7 +225,6 @@ Three separate DB initialization scripts exist: `setup_database.py` (Main CLI in
 - **🎯 JavaScript ES6+**: Interactive functionality
 
 ### Infrastructure
-- **⚡ Flask-SocketIO**: WebSocket support for real-time agent monitoring
 - **🔌 Pydantic v2**: Typed request/response schema validation
 - **🏠 XAMPP**: Local MySQL development
 - **🔧 Python-dotenv**: Environment configuration
@@ -251,8 +239,8 @@ git clone <repository-url>
 cd Flask-Weather-Prediction-App
 
 # Create virtual environment (optional but recommended)
-python -m venv flasking
-source flasking/bin/activate  # On Windows: flasking\Scripts\activate
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
 # Install all dependencies
 pip install -r requirements.txt
@@ -260,14 +248,9 @@ pip install -r requirements.txt
 
 ### 2️⃣ Database Initialization
 ```bash
-# Automatic setup (recommended)
-python setup_database.py
-
-# This will:
-# ✅ Create MySQL database 'electricity_load_db'
-# ✅ Initialize user, weather, and electricity load tables
-# ✅ Load 274+ historical weather records
-# ✅ Test all connections
+# Start XAMPP MySQL, then create the database manually in phpMyAdmin:
+#   CREATE DATABASE electricity_load_db;
+# Tables are auto-created on first app start via init_database.py
 ```
 
 ### 3️⃣ Configuration (Optional)
@@ -307,7 +290,7 @@ python app.py
 # Server will be available at:
 # 🌐 http://localhost:5000
 # 🔑 Auth: http://localhost:5000/auth/login
-# 🌤️ Weather: http://localhost:5000/auth/weather
+# ⚡ Forecasts: http://localhost:5000/auth/forecasts
 ```
 
 ### Render Config Note (Deferred Local-Dev Debt)
@@ -315,13 +298,10 @@ python app.py
 - `render.yaml` is retained as a legacy/optional cloud helper and may show editor schema warnings depending on VS Code YAML schemas.
 - These warnings are currently non-blocking for local development and are tracked as deferred cleanup work rather than an immediate implementation blocker.
 
-### 5️⃣ Access Weather Dashboard
+### 5️⃣ Access Forecast Dashboard
 1. **Register/Login** at `http://localhost:5000/auth/signup`
-2. **Navigate to Weather Dashboard** (automatically available after login)
-3. **Select Prediction Method**:
-   - **LangGraph Multi-Agent**: Ultimate AI with specialized agents
-   - **Local LLM Only**: Privacy-focused predictions
-   - **Statistical Analysis**: Mathematical baseline
+2. **Navigate to Forecast Dashboard** at `http://localhost:5000/auth/forecasts`
+3. All forecasts use the **LangGraph orchestration graph** by default with per-node pipeline trace visualization
 
 ## 🌤️ Weather Prediction Methods
 
@@ -330,7 +310,6 @@ python app.py
 - **Qwen3-14B CoT**: Structured JSON output with exactly N day objects, rendered as emoji day cards
 - **Scaled Resources**: Token budget and HTTP timeout scale with day count (3d=600 tok/90s → 14d=1300 tok/225s)
 - **Token Budget Scaling**: Token limits scale with forecast day count to prevent truncation
-- **WebSocket Monitoring**: Real-time agent progress streamed to the dashboard
 - **Robust Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical JSON (always returns structured cards)
 
 **Best for**: All forecast lengths (3–14 days), maximum AI quality
@@ -339,7 +318,6 @@ python app.py
 - **Complete Privacy**: All processing happens locally, no data leaves the machine
 - **No API Limits**: Unlimited predictions without quotas
 - **Qwen3 Optimised**: `/no_think` suppression, `strip_thinking()` post-processing
-- **Circuit Breaker**: Open circuit returns immediately on repeated failures
 
 **Best for**: Privacy-conscious users
 
@@ -376,7 +354,6 @@ python app.py
 - **CORS Configuration**: Controlled cross-origin access
 
 ### Fault Isolation
-- **Circuit Breakers** (`backend/circuit_breaker.py`): 3 named breakers — `groq`, `langgraph`, `ensemble`. Trips after repeated failures, returns immediately while open, self-resets after cooldown
 - **Multi-Layer Fallbacks**: Every prediction path degrades gracefully through Groq Cloud → Gemini → Statistical — AI failure never surfaces as a 500 error to the user
 
 ## 📊 API Endpoints
@@ -390,29 +367,22 @@ python app.py
 | POST | `/auth/signup` | Process registration |
 | GET | `/auth/logout` | Logout user |
 | GET | `/auth/dashboard` | User dashboard |
-| GET | `/auth/weather` | Weather prediction interface |
-
-### Weather Prediction API (legacy-compatible)
-
-These endpoints are kept for backward compatibility and mirror the newer `/api/forecast/*` routes. New clients should prefer the forecast endpoints documented below.
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/weather/predict` | Standard AI prediction |
-| POST | `/api/weather/predict-local` | Local LLM prediction |
-| POST | `/api/weather/predict-hybrid` | Hybrid smart fallback |
-| POST | `/api/weather/predict-langgraph` | **🆕 LangGraph 5-agent pipeline (3–14 day cards)** |
-| POST | `/api/weather/predict-ensemble` | **🆕 Ensemble of all methods** |
+| GET | `/auth/forecasts` | Forecast dashboard interface |
 
 ### Forecast / Electricity Load API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | POST | `/api/forecast/electricity` | Electricity load forecast from weather + calendar features (uses LangGraph orchestration by default) |
-| POST | `/api/forecast/electricity-orchestrated` | **🆕 LangGraph-orchestrated electricity forecast** — always uses the 7-node orchestration graph with tracing |
-| POST | `/api/forecast/predict-langgraph` | LangGraph multi-agent forecast (load-focused alias) |
-| POST | `/api/forecast/predict-ensemble` | Ensemble forecast alias (bridged from weather endpoints) |
+| POST | `/api/forecast/electricity-orchestrated` | LangGraph-orchestrated electricity forecast — always uses the 7-node orchestration graph with tracing |
 | POST | `/api/forecast/actual-load` | Deterministic forecast feedback ingestion (`forecast_id` or composite key) |
 | GET | `/api/forecast/health` | Forecast quality metrics, alert flags, and historical snapshots |
+| GET | `/api/forecast/alert-config` | Drift alerting configuration and recent alert history |
+
+### Electricity Model API
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/electricity/predict` | Direct electricity model prediction |
+| GET | `/api/electricity/model-status` | Electricity model availability and metadata |
 
 All prediction endpoints accept:
 { "location": "Tokyo", "timeframe": 7 }
@@ -439,26 +409,20 @@ Replay and rate-limit behavior:
 - Missing scope: `403`
 - Service ingestion rate limit exceeded: `429`
 
-Admin monitoring:
-- `GET /api/monitoring/service-principal-audit`
-- Query params: `service_name`, `status_code`, `limit`
-- Response includes principal-level outcomes (`ingestion_success`, replay/rate/validation failures)
-
-### Data & Analysis API
+### Monitoring & Analysis API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/weather/data-summary` | Weather data overview |
-| GET | `/api/weather/recent-data` | Recent weather observations |
 | GET | `/api/monitoring/dashboard` | **Live p50/p95/p99 latency + success metrics** |
+| GET | `/api/electricity/model-status` | Electricity model availability |
+| GET | `/health` | Application health check |
 
-### Service Status API
+### JMA Scraper API
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/weather/groq-status` | Groq Cloud availability |
-| GET | `/api/weather/langgraph-status` | LangGraph pipeline status |
-| GET | `/api/forecast/electricity/status` | Electricity model status |
-| GET | `/api/monitoring/circuit-breakers` | Circuit breaker states |
-| GET | `/health` | Application health check |
+| GET | `/api/scraper/status` | Scraper job status |
+| POST | `/api/scraper/run-now` | Trigger manual scraper run |
+| GET | `/api/scraper/latest/<prefecture>` | Latest scraped data for a prefecture |
+| GET | `/api/scraper/prefectures` | List of available prefectures |
 
 ### Groq Cloud Setup
 ```bash
@@ -485,7 +449,7 @@ Admin monitoring:
 # ❌ XAMPP not running: Start MySQL service in XAMPP Control Panel
 # ❌ Port 3306 busy: Check if another MySQL service is running
 # ❌ Access denied: Verify credentials in .env file
-# ❌ Database doesn't exist: Run python setup_database.py
+# ❌ Database doesn't exist: Create it in phpMyAdmin, then restart the app
 
 # Test connection manually
 python -c "
@@ -514,8 +478,8 @@ except Exception as e:
 # Reset everything (nuclear option)
 # 1. Stop Flask application
 # 2. Drop electricity_load_db database in phpMyAdmin
-# 3. Run: python setup_database.py
-# 4. Run: python app.py
+# 3. Recreate the database in phpMyAdmin
+# 4. Run: python app.py (tables auto-created on start)
 
 # Reinstall dependencies
 pip install -r requirements.txt --force-reinstall --no-cache-dir
@@ -528,28 +492,17 @@ pip install -r requirements.txt --force-reinstall --no-cache-dir
 
 ### Running Tests
 ```bash
-# Full evaluation pipeline (64 tests)
-python test_eval_pipeline.py      # auth, rate limiter, circuit breaker,
-                                  # prompt security, validators, observability
+# Full evaluation pipeline
+python test_eval_pipeline.py      # auth, rate limiter, prompt security,
+                                  # validators, observability
 
-# Electricity model, pipeline, orchestration & observability tests (178 tests)
-python -m pytest test_forecast_pipeline.py \
-                 test_forecast_orchestration_graph.py \
-                 test_forecast_orchestration_routes.py \
-                 test_prediction_horizons.py \
-                 test_jma_weather_features.py \
-                 test_forecast_health_endpoints.py \
-                 test_electricity_fallback_contract.py \
-                 test_electricity_service_routing.py \
-                 test_drift_alerter.py \
-                 test_tepco_actual_load.py \
-                 test_electricity_model.py \
-                 test_frontend_smoke.py -v
+# All pytest test files (28 test files)
+python -m pytest --ignore=e2e_live_test.py -v
 
-# Manual API testing (all day counts — requires login cookie)
-curl -X POST http://localhost:5000/api/forecast/predict-langgraph \
+# Manual API testing (requires login cookie)
+curl -X POST http://localhost:5000/api/forecast/electricity \
   -H "Content-Type: application/json" \
-  -d '{"location": "Tokyo", "timeframe": 7}' \
+  -d '{"location": "Tokyo", "days": 7}' \
   -b cookies.txt
 ```
 
@@ -567,11 +520,10 @@ python app.py  # Will show detailed debug information
 ### Adding New Features
 ```bash
 # Backend development
-# 1. Add routes in the relevant backend/routes_*.py module
-#    (routes_forecast.py, routes_weather.py, routes_electricity.py, etc.)
-# 2. Register new route modules in backend/routes.py if adding a new domain
-# 3. Add services in backend/weather_service.py or a new service file
-# 4. Update models in backend/models.py if needed
+# 1. Add routes in the relevant backend/controllers/*_controller.py module
+# 2. Register new controllers in backend/controllers/__init__.py if adding a new domain
+# 3. Add services in backend/services/ or a new service file
+# 4. Update models in backend/models/ if needed
 
 # Frontend development
 # 1. Update templates in frontend/templates/
@@ -584,9 +536,7 @@ python app.py  # Will show detailed debug information
 ### ✅ Completed (Feb–Apr 2026)
 - **✅ LangGraph 5-Agent Pipeline**: Full multi-agent weather prediction
 - **✅ Extended Forecasts**: 3–14 day structured day cards, all Qwen3-powered
-- **✅ Ensemble Methods**: Ensemble service combining multiple AI approaches
 - **✅ Rate Limiting + Prompt Security**: Token bucket + 18-pattern injection protection
-- **✅ Circuit Breakers**: Fault isolation for all AI services
 - **✅ ML Observability**: JSONL tracing + rolling p50/p95/p99 metrics
 - **✅ JMA Weather Integration**: Live JMA scraping → model features (temp, humidity, cloud, rain, solar) with per-day interpolation
 - **✅ Self-Bootstrap Lag Strategy**: Forward forecasts use earlier predictions as surrogate lag values for temporal coherence
@@ -600,8 +550,9 @@ python app.py  # Will show detailed debug information
 - **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
 - **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
 - **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
-- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, per-node WebSocket broadcasting, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`. Enabled by default for all electricity forecasts
+- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`. Enabled by default for all electricity forecasts
 - **✅ LangGraph-Only Electricity Forecasting**: All electricity forecasts run through the LangGraph 7-node orchestration graph by default, with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
+- **✅ MVC Refactoring**: Backend restructured from flat directory into clean Model-View-Controller pattern (controllers, models, services, ml, infrastructure, helpers, views)
 - **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
 - **✅ Real TEPCO Data Training**: Production model retrained on 35,496 rows of real TEPCO hourly demand (2023-04 → 2025-04) joined with Open-Meteo weather. GradientBoosting achieves R²=0.99, MAPE=1.53% — replacing the earlier synthetic-data RandomForest (R²=0.92, MAPE=2.77%). Forward-features mode selects 21 predictive features; top drivers are demand lags (Lag_1H=49.8%, Lag_12H=37.9%)
 - **✅ ETL-Before-Retrain**: Drift-triggered retrains now call `build_real_training_csv()` to rebuild `real_training_data.csv` from the latest scraped TEPCO actuals + JMA weather in the database before training. Graceful fallback — if the DB has insufficient data (< 168 rows), retraining proceeds with the existing CSV on disk

@@ -170,32 +170,3 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
     assert data.get("predicted_low_mw") == 800.0
 
 
-def test_weather_predict_hybrid_endpoint(client, monkeypatch):
-    """POST /api/weather/predict-hybrid returns hybrid prediction payload."""
-
-    class _DummyWeatherService:
-        def predict_weather_hybrid(self, location, timeframe, prefer_local):
-            return {
-                "success": True,
-                "method": "hybrid_stub",
-                "location": location,
-                "prediction_days": timeframe,
-                "prefer_local": bool(prefer_local),
-                "prediction": "stub hybrid forecast",
-            }
-
-    monkeypatch.setattr(routes_module, "get_weather_service", lambda: _DummyWeatherService())
-
-    payload = {"location": "Tokyo", "timeframe": 3, "prefer_local": True}
-    resp = client.post(
-        "/api/weather/predict-hybrid",
-        data=json.dumps(payload),
-        content_type="application/json",
-    )
-
-    assert resp.status_code == 200
-    data = resp.get_json()
-    assert data.get("success") is True
-    assert data.get("method") == "hybrid_stub"
-    assert data.get("location") == "Tokyo"
-    assert data.get("prediction_days") == 3

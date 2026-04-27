@@ -1,4 +1,10 @@
-"""JSON API endpoints for authentication (signup, login, profile, users)."""
+"""JSON API endpoints for authentication (signup, login, profile, users).
+
+These endpoints mirror the session-based HTML auth routes in
+``auth_controller`` but return JSON and authenticate via JWT (Bearer token)
+instead of Flask sessions.  All POST endpoints are CSRF-exempt because they
+are consumed by non-browser clients (cURL, frontend JS, mobile apps).
+"""
 
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
@@ -14,7 +20,16 @@ logger = logging.getLogger(__name__)
 @auth_api_bp.route('/api/signup', methods=['POST'])
 @csrf.exempt
 def api_signup():
-    """Register a new user (API)"""
+    """``POST /auth/api/signup`` — register a new user and return a JWT.
+
+    Request JSON body:
+        ``username`` (str, ≥3 chars), ``email`` (str, valid format),
+        ``password`` (str, ≥6 chars with letter + digit).
+
+    Returns 201 with ``{access_token, user}`` on success.
+    Returns 400 for validation failures or duplicate username/email.
+    Returns 500 on unexpected DB errors (transaction is rolled back).
+    """
     logger.debug("API signup request from %s", request.remote_addr)
     data = request.get_json()
 
@@ -46,12 +61,13 @@ def api_signup():
 
     try:
         new_user = User(username=username, email=email)
-        new_user.set_password(password)
+        new_user.set_password(password)  # bcrypt hash
 
         db.session.add(new_user)
         db.session.commit()
 
         logger.info("API signup success user_id=%s email=%s", new_user.id, new_user.email)
+        # Issue a JWT immediately so the client can make authenticated calls
         access_token = create_access_token(identity=str(new_user.id))
 
         return jsonify({
@@ -69,7 +85,15 @@ def api_signup():
 @auth_api_bp.route('/api/login', methods=['POST'])
 @csrf.exempt
 def api_login():
-    """Authenticate user and return JWT token (API)"""
+    """``POST /auth/api/login`` — authenticate and return a JWT.
+
+    Request JSON body:
+        ``username`` (str — accepts username or email), ``password`` (str).
+
+    Returns 200 with ``{access_token, user}`` on success.
+    Returns 400 if required fields are missing.
+    Returns 401 for invalid credentials or deactivated account.
+    """
     logger.debug("API login request from %s", request.remote_addr)
     data = request.get_json()
 
@@ -82,6 +106,7 @@ def api_login():
     if not username_or_email or not password:
         return jsonify({'message': 'Username/email and password are required'}), 400
 
+    # Lookup by username OR email — same pattern as the session-based login
     user = User.query.filter(
         (User.username == username_or_email) |
         (User.email == username_or_email)
@@ -108,7 +133,11 @@ def api_login():
 @auth_api_bp.route('/api/profile', methods=['GET'])
 @jwt_required()
 def api_get_profile():
-    """Get current user profile (API)"""
+    """``GET /auth/api/profile`` — return the authenticated user's profile (JWT-protected).
+
+    Reads the user ID from the JWT ``sub`` claim and returns the full User
+    dict.  Returns 404 if the token references a deleted user.
+    """
     current_user_id = int(get_jwt_identity())
     user = db.session.get(User, current_user_id)
 
@@ -121,6 +150,11 @@ def api_get_profile():
 @auth_api_bp.route('/api/users', methods=['GET'])
 @jwt_required()
 def api_get_all_users():
-    """Get all users (admin functionality) (API)"""
+    """``GET /auth/api/users`` — list all users (JWT-protected, no admin gate).
+
+    Returns 200 with a JSON array of user dicts.  Currently any authenticated
+    user can call this; admin gating is enforced on the ``/api/users`` route
+    in ``user_controller`` instead.
+    """
     users = User.query.all()
     return jsonify([user.to_dict() for user in users]), 200

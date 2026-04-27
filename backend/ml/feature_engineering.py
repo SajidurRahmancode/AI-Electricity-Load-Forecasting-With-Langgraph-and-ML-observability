@@ -39,6 +39,7 @@ TIER_B_FEATURES = [
     "Real_Used_Volume_RollingMean_24H",
 ]
 
+# Union of Tier A + B — the feature set used when training with --forward-features
 FORWARD_FORECAST_FEATURES = TIER_A_FEATURES + TIER_B_FEATURES
 
 # Columns that are constants or fully NaN — always dropped
@@ -58,7 +59,20 @@ DROP_COLS = [
 
 
 def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFrame:
-    """Extract and enrich predictive features from raw half-hourly rows."""
+    """Extract and enrich predictive features from raw half-hourly rows.
+
+    Adds cyclical time encodings, weather lags/rolling stats, load lags,
+    calendar flags (school break, major event), and drops constant columns.
+
+    Args:
+        df: Raw DataFrame with at minimum ``Datetime``, ``Day_of_Week``,
+            ``Gen_Capacity(MW)``, ``Planned_Outage(MW)``, weather forecast
+            columns, and ``Real_Used_Volume`` (target).
+        keep_datetime: If ``True``, retain the ``Datetime`` column in output.
+
+    Returns:
+        Feature-enriched DataFrame sorted by datetime, ready for model training.
+    """
     log.debug("build_features called: rows=%d cols=%d keep_datetime=%s", len(df), len(df.columns), keep_datetime)
 
     df = df.copy()

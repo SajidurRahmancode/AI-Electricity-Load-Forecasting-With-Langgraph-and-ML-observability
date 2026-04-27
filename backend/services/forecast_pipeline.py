@@ -24,10 +24,12 @@ log = logging.getLogger(__name__)
 
 from backend.ml.electricity_feature_rows import DEFAULTS as _ALL_DEFAULTS
 
+# Fallback values injected when a slot prediction fails
 _DEFAULTS = {
     "belnder_forecast": _ALL_DEFAULTS["belnder_forecast"],
 }
 
+# Degraded reasons that indicate model failure (not just data-quality notes)
 _HARD_DEGRADED = {
     "model_artifact_unavailable",
     "missing_required_features",
@@ -57,6 +59,7 @@ class ForecastPipeline:
         season: Optional[str] = None,
         **extra: Any,
     ) -> None:
+        """Initialize pipeline inputs; accumulators are populated by stage methods."""
         self._service = service
         self._location = location
         self._days = days
@@ -286,7 +289,7 @@ class ForecastPipeline:
     def _extract_model_metrics(self) -> None:
         """Read test metrics from the model artifact and set confidence level."""
         log.debug("Stage 4: extracting model metrics")
-        art = self._service._loader._artifact
+        art = self._service._loader.artifact
         m = art.get("test_metrics", {}) if art else {}
 
         self._r2 = m.get("R2") if isinstance(m, dict) else None
@@ -347,7 +350,7 @@ class ForecastPipeline:
 
     def _build_response(self) -> dict:
         """Assemble the final success response dict."""
-        art = self._service._loader._artifact
+        art = self._service._loader.artifact
 
         exemplar = self._slot_details[0] if self._slot_details else {}
         model_type = (

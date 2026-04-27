@@ -12,11 +12,11 @@
 ## Commands Executed
 1. Baseline snapshot:
 ```powershell
-Z:/flasking_py311/Scripts/python.exe -c "import joblib, json; a=joblib.load('Z:/data/electricity_model_rf.pkl'); ..."
+Z:/.venv/Scripts/python.exe -c "import joblib, json; a=joblib.load('Z:/data/electricity_model_rf.pkl'); ..."
 ```
 2. Full retrain + MAE gate + walk-forward:
 ```powershell
-Z:/flasking_py311/Scripts/python.exe Z:/train_electricity_model.py --compare --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE
+Z:/.venv/Scripts/python.exe Z:/train_electricity_model.py --compare --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE
 ```
 3. Side-by-side endpoint evaluation:
 - endpoint: `/api/weather/predict-electricity-compare`
@@ -65,7 +65,7 @@ Notes:
 
 ### Additional Command Executed
 ```powershell
-Z:/flasking_py311/Scripts/python.exe Z:/train_electricity_model.py --compare --focus-mae --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE
+Z:/.venv/Scripts/python.exe Z:/train_electricity_model.py --compare --focus-mae --out Z:/data/electricity_load_model_v2.pkl --promotion-metric MAE
 ```
 
 ### Focused Candidate Summary (from run logs)

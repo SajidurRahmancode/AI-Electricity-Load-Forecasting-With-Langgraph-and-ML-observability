@@ -20,7 +20,7 @@ data/
 │   └── electricity_model_rf_quantiles.pkl
 ├── jma_raw/                              # Cached JMA weather HTML pages
 ├── open_meteo_cache/                     # Open-Meteo historical weather cache
-└── tepco_raw/                            # Raw TEPCO demand CSV archives
+└── tepco_raw/                            # Raw TEPCO daily demand CSVs (YYYYMMDD_power_usage.csv)
 ```
 
 ## Model Artifact Files

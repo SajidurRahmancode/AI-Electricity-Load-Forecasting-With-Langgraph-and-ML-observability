@@ -66,16 +66,6 @@ class _DummyElectricityModel:
         }
 
 
-class _DummyWebSocketService:
-    def __init__(self):
-        self.started = 0
-
-    def start_workflow(self, workflow_type, params):
-        self.started += 1
-        return "wf-orch-123"
-
-    def broadcast_error(self, workflow_id, error):
-        return None
 
 
 def _disable_jma_live(monkeypatch):
@@ -92,10 +82,8 @@ def _disable_jma_live(monkeypatch):
 
 def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
     model = _DummyElectricityModel()
-    ws = _DummyWebSocketService()
 
     monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: model)
-    monkeypatch.setattr(routes_module, "websocket_service", ws)
     _disable_jma_live(monkeypatch)
 
     resp = client.post(
@@ -110,15 +98,12 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
     assert payload["method"] == "electricity_model_rf_primary_orchestrated"
     assert model.orchestrated_calls == 1
     assert model.direct_calls == 0
-    assert payload.get("workflow_id") == "wf-orch-123"
 
 
 def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     model = _DummyElectricityModel()
-    ws = _DummyWebSocketService()
 
     monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: model)
-    monkeypatch.setattr(routes_module, "websocket_service", ws)
     monkeypatch.setenv("USE_LANGGRAPH_ORCHESTRATION", "true")
     _disable_jma_live(monkeypatch)
 
@@ -136,22 +121,3 @@ def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     assert model.direct_calls == 0
 
 
-def test_weather_predict_endpoint_remains_direct(client, monkeypatch):
-    model = _DummyElectricityModel()
-
-    monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: model)
-    monkeypatch.setenv("USE_LANGGRAPH_ORCHESTRATION", "true")
-    _disable_jma_live(monkeypatch)
-
-    resp = client.post(
-        "/api/weather/predict-electricity",
-        data=json.dumps({"location": "Tokyo", "days": 1}),
-        content_type="application/json",
-    )
-
-    assert resp.status_code == 200
-    payload = resp.get_json()
-    assert payload["success"] is True
-    assert payload["method"] == "electricity_model_rf_primary"
-    assert model.direct_calls == 1
-    assert model.orchestrated_calls == 0

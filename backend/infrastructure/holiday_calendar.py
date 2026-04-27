@@ -6,11 +6,16 @@ from datetime import date
 
 
 def _is_date_in_ranges(day: date, ranges: list[tuple[date, date]]) -> bool:
+    """Check whether *day* falls within any (start, end) date range."""
     return any(start <= day <= end for start, end in ranges)
 
 
 def is_school_break(day: date) -> bool:
-    """Return True when date is likely within major Japanese school breaks."""
+    """Return True when *day* falls in a major Japanese school break.
+
+    Windows: Summer (Jul 20 – Aug 31), Winter (Dec 24 – Jan 7),
+    Spring (Mar 20 – Apr 7).
+    """
 
     year = day.year
     ranges = [
@@ -22,7 +27,11 @@ def is_school_break(day: date) -> bool:
 
 
 def is_major_public_holiday_window(day: date) -> bool:
-    """Approximate high-impact public holiday windows without external deps."""
+    """Return True when *day* is inside a high-impact public holiday window.
+
+    Windows: New Year (Jan 1–3), Golden Week (Apr 29 – May 5),
+    Obon (Aug 13–16), Year-end (Dec 29–31).
+    """
 
     year = day.year
     ranges = [

@@ -1,8 +1,12 @@
+"""WTForms form classes for authentication and user-management HTML pages."""
+
 from flask_wtf import FlaskForm
 from wtforms import StringField, PasswordField, EmailField, BooleanField, SubmitField
 from wtforms.validators import DataRequired, Length, Email, EqualTo, ValidationError, Optional
 
 class LoginForm(FlaskForm):
+    """Login form: username/email, password, and remember-me checkbox."""
+
     username_or_email = StringField(
         'Username or Email', 
         validators=[DataRequired(), Length(min=3, max=80)],
@@ -17,8 +21,10 @@ class LoginForm(FlaskForm):
     submit = SubmitField('Sign In')
 
 class SignupForm(FlaskForm):
+    """Registration form with terms-of-service agreement."""
+
     username = StringField(
-        'Username', 
+        'Username',
         validators=[DataRequired(), Length(min=3, max=20)],
         render_kw={'placeholder': 'Choose a unique username'}
     )
@@ -44,8 +50,10 @@ class SignupForm(FlaskForm):
     submit = SubmitField('Create Account')
 
 class ProfileForm(FlaskForm):
+    """Profile-edit form with optional password change."""
+
     username = StringField(
-        'Username', 
+        'Username',
         validators=[DataRequired(), Length(min=3, max=20)],
         render_kw={'placeholder': 'Your username'}
     )
@@ -72,12 +80,15 @@ class ProfileForm(FlaskForm):
     submit = SubmitField('Update Profile')
 
     def validate_new_password(self, new_password):
+        """Require current password when setting a new one."""
         if new_password.data and not self.current_password.data:
             raise ValidationError('Current password is required to set a new password.')
 
 class AddUserForm(FlaskForm):
+    """Admin form for creating a new user."""
+
     username = StringField(
-        'Username', 
+        'Username',
         validators=[DataRequired(), Length(min=3, max=20)],
         render_kw={'placeholder': 'Enter username'}
     )
@@ -94,8 +105,10 @@ class AddUserForm(FlaskForm):
     submit = SubmitField('Add User')
 
 class EditUserForm(FlaskForm):
+    """Admin form for editing an existing user."""
+
     username = StringField(
-        'Username', 
+        'Username',
         validators=[DataRequired(), Length(min=3, max=20)],
         render_kw={'placeholder': 'Enter username'}
     )

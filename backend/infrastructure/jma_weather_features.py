@@ -28,7 +28,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _match_prefecture(location: str) -> Optional[str]:
-    """Best-effort mapping from a free-text location to a PREFECTURE_CONFIGS key."""
+    """Map free-text *location* to a PREFECTURE_CONFIGS key.
+
+    Tries exact match (case-insensitive), then substring containment
+    in both directions.  Returns None when no match is found.
+    """
     from backend.services.jma_scraper_service import PREFECTURE_CONFIGS
 
     raw = (location or "").strip()
@@ -57,7 +61,16 @@ def _match_prefecture(location: str) -> Optional[str]:
 # These heuristics approximate feature values the trained model expects.
 
 def _weather_code_to_features(code: Optional[int]) -> Dict[str, float]:
-    """Derive cloud cover, solar irradiance, and rainfall from a JMA weather code."""
+    """Derive cloud cover, solar irradiance, and rainfall from a JMA weather code.
+
+    Args:
+        code: JMA integer code — 100-series sunny, 200-series cloudy,
+              300-series rain.
+
+    Returns:
+        Dict with keys ``forecast_cloud``, ``forecast_solar``,
+        ``forecast_rain`` (empty dict if *code* is None).
+    """
     if code is None:
         return {}
 
@@ -117,7 +130,12 @@ def _weather_code_to_features(code: Optional[int]) -> Dict[str, float]:
 
 
 def _estimate_humidity_from_weather(code: Optional[int], temp: Optional[float]) -> float:
-    """Rough humidity estimate when JMA doesn't provide one directly."""
+    """Estimate relative humidity (%) from weather code and temperature.
+
+    JMA forecasts omit humidity; this heuristic starts from a
+    code-based baseline (55–82 %) and adjusts downward for high
+    temperatures.  Result is clamped to [30, 95].
+    """
     base = 65.0
     if code is not None:
         if 300 <= code < 400:
@@ -137,7 +155,12 @@ def _estimate_humidity_from_weather(code: Optional[int], temp: Optional[float]) 
 # ---------------------------------------------------------------------------
 
 def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
-    """Convert a single JMA day-level forecast dict to model feature kwargs."""
+    """Convert a single JMA day-level forecast dict to model feature kwargs.
+
+    Derives ``forecast_temp`` (midpoint of min/max), ``forecast_humidity``,
+    and weather-code features (cloud, solar, rain).  Precipitation
+    probability scales the rain estimate when available.
+    """
     features: Dict[str, float] = {}
 
     temp_min = _safe_float(day_record.get("temp_min"))
@@ -189,7 +212,11 @@ def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
 # ---------------------------------------------------------------------------
 
 def _query_latest_scrape(prefecture: str, max_age: timedelta) -> Optional[Dict[str, Any]]:
-    """Read the freshest JMAScraperLog row for a prefecture within max_age."""
+    """Read the freshest JMAScraperLog row for *prefecture* within *max_age*.
+
+    Returns the parsed ``forecast_json`` dict, or None if no fresh row
+    exists or the app context is unavailable.
+    """
     if not has_app_context():
         return None
 
@@ -215,7 +242,13 @@ def _query_latest_scrape(prefecture: str, max_age: timedelta) -> Optional[Dict[s
 
 
 def _live_scrape_and_persist(prefecture: str) -> Optional[Dict[str, Any]]:
-    """Scrape JMA live for one prefecture and persist to DB."""
+    """Scrape JMA live for *prefecture* and persist the result to DB.
+
+    Called as the fallback when ``_query_latest_scrape`` finds no
+    fresh cached row.  DB persistence is best-effort — a failed
+    commit is rolled back silently so the scrape result can still
+    be returned.
+    """
     try:
         from backend.services.jma_scraper_service import get_jma_scraper, PREFECTURE_CONFIGS
 
@@ -265,7 +298,11 @@ def _live_scrape_and_persist(prefecture: str) -> Optional[Dict[str, Any]]:
 
 
 def _find_day_record(forecasts: List[Dict], target_date: datetime) -> Optional[Dict]:
-    """Find the forecast record closest to target_date."""
+    """Find the forecast record matching *target_date* (YYYY-MM-DD).
+
+    Falls back to the first record in *forecasts* (usually today)
+    when no exact date match exists.
+    """
     if not forecasts:
         return None
 
@@ -413,6 +450,7 @@ def resolve_jma_daily_forecasts(
 # ---------------------------------------------------------------------------
 
 def _safe_float(val: Any) -> Optional[float]:
+    """Coerce *val* to float, returning None for None/empty/NaN/Inf."""
     if val is None or val == "":
         return None
     try:

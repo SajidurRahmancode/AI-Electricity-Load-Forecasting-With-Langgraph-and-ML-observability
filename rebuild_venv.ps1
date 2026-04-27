@@ -1,5 +1,5 @@
 param(
-    [string]$EnvName = "flasking_py311",
+    [string]$EnvName = ".venv",
     [string]$PythonTag = "-3.11",
     [string]$PreferredDrive = "Z:"
 )

@@ -11,8 +11,8 @@ Tests:
     5. Metrics thresholds (R² > 0.77, MAPE < 20%)
 
 Usage:
-    .\\flasking_py311\\Scripts\\python.exe -m pytest test_electricity_model.py -v
-    .\\flasking_py311\\Scripts\\python.exe scripts\\electricity_model_demo.py
+    .\\.venv\\Scripts\\python.exe -m pytest test_electricity_model.py -v
+    .\\.venv\\Scripts\\python.exe scripts\\electricity_model_demo.py
 """
 
 import logging

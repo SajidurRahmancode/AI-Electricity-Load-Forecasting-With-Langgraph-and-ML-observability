@@ -12,7 +12,7 @@ import pandas as pd
 from backend.infrastructure.holiday_calendar import is_school_break
 from backend.ml.event_detector import is_major_event
 
-# ─── Defaults (from observed data statistics) ────────────────────────────────
+# ─── Defaults (training-data medians used when caller omits a value) ─────────
 
 DEFAULTS = {
     "gen_capacity_mw":    200.0,
@@ -31,11 +31,13 @@ DEFAULTS = {
     "forecast_cloud":     3.3,
 }
 
+# Lowercase day-of-week string → integer (Monday=0 … Sunday=6)
 DOW_MAP = {
     "monday": 0, "tuesday": 1, "wednesday": 2,
     "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
 }
 
+# Calendar month (1–12) → season label used as a categorical feature
 SEASON_FOR_MONTH = {
     1: "Winter", 2: "Winter", 3: "Spring",
     4: "Spring", 5: "Spring", 6: "Summer",
@@ -50,9 +52,21 @@ def build_feature_row(
 ) -> Tuple[pd.DataFrame, List[str]]:
     """Construct a single-row DataFrame with all required model features.
 
-    ``load_lag_values`` must be pre-resolved by the caller (e.g. via
-    ``ElectricityModelService._resolve_load_lag_values``).
-    Returns ``(dataframe, lag_degraded_reasons)``.
+    Args:
+        load_lag_values: Dict mapping lag feature names (e.g.
+            ``Real_Used_Volume_Lag_1H``) to floats. Must be pre-resolved
+            by the caller via ``lag_hydration.resolve_load_lag_values``.
+        **kwargs: Prediction context — accepted keys include
+            ``datetime_str``, ``location``, ``day_of_week``, ``season``,
+            ``is_weekend``, ``is_holiday``, ``forecast_temp``,
+            ``forecast_humidity``, ``forecast_solar``, ``forecast_wind``,
+            ``forecast_rain``, ``forecast_cloud``, ``belnder_forecast``,
+            ``gen_capacity_mw``, ``planned_outage_mw``, and weather-lag
+            overrides. Missing keys fall back to ``DEFAULTS``.
+
+    Returns:
+        Tuple of (single-row DataFrame aligned to model feature_names,
+        list of degraded-reason strings propagated from lag resolution).
     """
     dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
     dt = pd.to_datetime(dt_str)
@@ -156,7 +170,19 @@ def build_feature_row(
 
 
 def heuristic_fallback_estimate(**kwargs: Any) -> Tuple[float, float, float]:
-    """Deterministic emergency estimate when trained artifacts are unavailable."""
+    """Deterministic emergency estimate when trained artifacts are unavailable.
+
+    Uses ``belnder_forecast`` as base load and applies diurnal, temperature,
+    humidity, weekend, and holiday multipliers.
+
+    Args:
+        **kwargs: Same keys as ``build_feature_row`` — at minimum
+            ``belnder_forecast``, ``forecast_temp``, ``forecast_humidity``,
+            ``is_holiday``, ``day_of_week``, ``datetime_str``.
+
+    Returns:
+        Tuple of (point_prediction_mw, lower_bound_mw, upper_bound_mw).
+    """
     dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
     dt = pd.to_datetime(dt_str)
 
@@ -187,9 +213,17 @@ def heuristic_fallback_estimate(**kwargs: Any) -> Tuple[float, float, float]:
 
 
 def interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> float:
-    """Interpolate temperature for a given hour between daily min and max.
+    """Interpolate temperature (°C) for a given hour between daily min and max.
 
-    Uses a sinusoidal approximation: minimum around 5 AM, maximum around 2 PM.
+    Uses a sinusoidal approximation: minimum around 05:00, maximum around 14:00.
+
+    Args:
+        hour: Hour of day (0–23).
+        temp_min: Daily minimum temperature in °C.
+        temp_max: Daily maximum temperature in °C.
+
+    Returns:
+        Estimated temperature in °C at the given hour.
     """
     phase = 2 * np.pi * ((hour - 5) % 24) / 24.0
     mid = (temp_min + temp_max) / 2.0

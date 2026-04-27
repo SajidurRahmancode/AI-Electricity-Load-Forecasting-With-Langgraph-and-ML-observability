@@ -28,6 +28,7 @@ def as_float(value: Any) -> Optional[float]:
 
 
 def as_int(value: Any) -> Optional[int]:
+    """Coerce *value* to int, returning None on failure."""
     try:
         if value is None:
             return None
@@ -37,6 +38,7 @@ def as_int(value: Any) -> Optional[int]:
 
 
 def as_iso_datetime(value: Any) -> Optional[datetime]:
+    """Parse an ISO-8601 string to a naive datetime, or None on failure."""
     if value is None:
         return None
     text = str(value).strip()
@@ -49,10 +51,12 @@ def as_iso_datetime(value: Any) -> Optional[datetime]:
 
 
 def is_truthy_env(name: str, default: str = 'false') -> bool:
+    """Return True when env var *name* is one of 1/true/yes/on (case-insensitive)."""
     return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
 
 
 def hash_payload(payload: Any) -> str:
+    """Return the SHA-256 hex digest of *payload* serialised as sorted JSON."""
     try:
         serialized = json.dumps(payload, sort_keys=True, default=str)
     except Exception:

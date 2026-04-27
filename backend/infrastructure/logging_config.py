@@ -47,7 +47,10 @@ def _daily_log_namer(default_name: str) -> str:
 
 
 def _daily_log_rotator(source: str, dest: str) -> None:
-    """Rotate by renaming source → dest produced by namer."""
+    """Rotate by renaming *source* → *dest* (path produced by ``_daily_log_namer``).
+
+    Removes *dest* first if it already exists to prevent OS rename errors.
+    """
     if os.path.exists(source):
         if os.path.exists(dest):
             os.remove(dest)

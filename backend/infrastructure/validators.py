@@ -15,16 +15,37 @@ import re
 import logging
 from typing import List, Optional
 
-from pydantic import ValidationError          # re-export for callers
+from pydantic import BaseModel, Field, ValidationError   # re-export for callers
 
 logger = logging.getLogger(__name__)
 
 PYDANTIC_AVAILABLE = True
 
 
+class WeatherPredictionRequest(BaseModel):
+    """Pydantic schema for incoming weather/electricity prediction API requests."""
+
+    location: str = Field(..., min_length=2, max_length=120)
+    days: int = Field(default=7, ge=1, le=14)
+    method: str = Field(default="ensemble")
+
+    from pydantic import field_validator
+
+    @field_validator("method")
+    @classmethod
+    def _valid_method(cls, v: str) -> str:
+        """Restrict method to ``ensemble``, ``ml_only``, or ``heuristic``."""
+        allowed = {"ensemble", "ml_only", "heuristic"}
+        if v not in allowed:
+            raise ValueError(f"method must be one of {allowed}")
+        return v
+
+
 # ---------------------------------------------------------------------------
 # Prompt-injection detection (moved from prompt_security.py)
 # ---------------------------------------------------------------------------
+# Compiled regex patterns matching known injection, jailbreak, system-prompt
+# extraction, role-override, and HTML/JS injection attempts.
 _INJECTION_PATTERNS = [
     # Direct injection
     r"ignore\s+(?:(?:previous|above|all)\s+){1,3}(instructions?|prompts?|rules?)",
@@ -57,7 +78,15 @@ _COMPILED_INJECTION = [re.compile(p, re.IGNORECASE | re.DOTALL) for p in _INJECT
 
 
 def check_prompt_injection(text: str) -> List[str]:
-    """Return a list of matched threat pattern snippets, or [] if clean."""
+    """Scan *text* against all compiled injection-detection regexes.
+
+    Args:
+        text: User-supplied string to validate.
+
+    Returns:
+        List of matched pattern snippets (truncated to 60 chars each),
+        or an empty list if no threats were detected.
+    """
     threats = [p.pattern[:60] for p in _COMPILED_INJECTION if p.search(text)]
     if threats:
         logger.warning("Prompt injection detected: %d patterns matched in input len=%d", len(threats), len(text))

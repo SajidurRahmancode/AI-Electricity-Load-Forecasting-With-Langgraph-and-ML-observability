@@ -45,7 +45,7 @@ PREFECTURE_CONFIGS = {
 JMA_FORECAST_URL = "https://www.jma.go.jp/bosai/forecast/data/forecast/{area_code}.json"
 JMA_OVERVIEW_URL = "https://www.jma.go.jp/bosai/forecast/data/overview_forecast/{area_code}.json"
 
-# Weather code → human-readable interpretation
+# JMA integer weather code → English label for logging and display
 WEATHER_CODE_MAP = {
     100: "Sunny", 101: "Sunny, partly cloudy", 102: "Sunny, occasional rain",
     110: "Sunny then cloudy", 111: "Sunny, later cloudy",
@@ -71,6 +71,7 @@ class JMAScraperService:
     """
 
     def __init__(self):
+        """Set up HTTP session, output directory, and load configured prefectures."""
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": "Mozilla/5.0 (compatible; ElectricityForecastBot/1.0)",
@@ -464,7 +465,7 @@ _jma_scraper_instance: Optional[JMAScraperService] = None
 
 
 def get_jma_scraper() -> JMAScraperService:
-    """Lazy singleton accessor."""
+    """Return the module-level JMAScraperService singleton, creating it on first call."""
     global _jma_scraper_instance
     if _jma_scraper_instance is None:
         _jma_scraper_instance = JMAScraperService()

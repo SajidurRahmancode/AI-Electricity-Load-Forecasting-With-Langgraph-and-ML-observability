@@ -1,4 +1,11 @@
-"""Scraper route registrations extracted from routes.py."""
+"""JMA weather scraper route registrations.
+
+Exposes endpoints for checking scraper status, triggering manual scrapes,
+retrieving latest forecast data per prefecture, and listing configured
+prefectures.  All endpoints are session-or-JWT authenticated via
+``@require_auth``.  The actual scraping logic lives in
+``backend.services.jma_scraper_service``.
+"""
 
 from __future__ import annotations
 
@@ -26,10 +33,21 @@ def _get_jma_scraper():
 
 
 def register_scraper_routes(api):
+    """Register JMA scraper endpoints on the API blueprint.
+
+    Args:
+        api: Flask Blueprint (``/api`` prefix) to attach routes to.
+    """
+
     @api.route('/scraper/status', methods=['GET'])
     @require_auth
     def scraper_status():
-        """GET /api/scraper/status"""
+        """``GET /api/scraper/status`` — return JMA scraper health and cache age.
+
+        Returns 200 with scraper status dict (last run time, cache stats, etc.)
+        or 503 if the scraper service failed to initialise.
+        Auth: session or JWT.
+        """
         try:
             scraper = _get_jma_scraper()
             if scraper is None:
@@ -50,7 +68,13 @@ def register_scraper_routes(api):
     @csrf.exempt
     @require_auth
     def scraper_run_now():
-        """POST /api/scraper/run-now"""
+        """``POST /api/scraper/run-now`` — trigger an immediate JMA weather scrape.
+
+        Request JSON (optional): ``{prefectures: ["Tokyo", "Osaka", ...]}``.
+        If omitted, scrapes all configured prefectures.  Returns 200 with a
+        result dict containing per-prefecture success/failure counts.
+        Auth: session or JWT.  CSRF-exempt.
+        """
         try:
             scraper = _get_jma_scraper()
             if scraper is None:
@@ -75,7 +99,13 @@ def register_scraper_routes(api):
     @api.route('/scraper/latest/<prefecture>', methods=['GET'])
     @require_auth
     def scraper_get_latest(prefecture: str):
-        """GET /api/scraper/latest/<prefecture>"""
+        """``GET /api/scraper/latest/<prefecture>`` — fetch latest forecast for one prefecture.
+
+        Path param ``prefecture`` is title-cased before lookup (e.g. "tokyo" → "Tokyo").
+        Returns 200 with forecast data and day count, or 404 if no data exists
+        for the requested prefecture (includes the list of available prefectures
+        in the error payload).  Auth: session or JWT.
+        """
         try:
             scraper = _get_jma_scraper()
             if scraper is None:
@@ -107,7 +137,13 @@ def register_scraper_routes(api):
     @api.route('/scraper/prefectures', methods=['GET'])
     @require_auth
     def scraper_list_prefectures():
-        """GET /api/scraper/prefectures"""
+        """``GET /api/scraper/prefectures`` — list configured and available prefectures.
+
+        Returns 200 with ``{configured: [...], available: [...]}``.
+        ``configured`` = prefectures the running scraper instance tracks.
+        ``available`` = all prefectures defined in ``PREFECTURE_CONFIGS``.
+        Auth: session or JWT.
+        """
         try:
             from backend.services.jma_scraper_service import PREFECTURE_CONFIGS
 

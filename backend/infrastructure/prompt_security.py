@@ -22,6 +22,8 @@ MAX_LOCATION_LEN = 100
 
 @dataclass
 class ValidationResult:
+    """Result container for input security checks."""
+
     is_safe: bool
     sanitized_input: str
     threats_detected: List[str] = field(default_factory=list)
@@ -30,9 +32,19 @@ class ValidationResult:
 
 
 class PromptSecurityGuard:
-    """Validates user-supplied text for injection threats."""
+    """Validates user-supplied text for injection threats and sanitizes input."""
 
     def validate_location(self, location: str) -> ValidationResult:
+        """Validate and sanitize a user-supplied location string.
+
+        Checks: type, length (≤ 100 chars), prompt-injection patterns, and
+        strips non-alphanumeric characters.  Returns a ``ValidationResult``
+        with ``is_safe=True`` and ``sanitized_input`` on success, or
+        ``is_safe=False`` with a ``rejection_reason`` on failure.
+
+        Args:
+            location: Raw location string from the API request.
+        """
         logger.debug("Validating location input: %r", location[:50] if isinstance(location, str) else type(location))
         if not isinstance(location, str):
             return ValidationResult(

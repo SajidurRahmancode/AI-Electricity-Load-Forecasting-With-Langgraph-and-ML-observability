@@ -32,10 +32,13 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class TierConfig:
+    """Per-tier rate limit configuration (immutable)."""
+
     requests_per_hour: int
     burst_limit: int        # max concurrent requests per user
 
 
+# Default tier configs: anonymous is tightly constrained, authenticated is relaxed
 TIER_CONFIGS: Dict[str, TierConfig] = {
     "anonymous":     TierConfig(requests_per_hour=10,  burst_limit=1),
     "authenticated": TierConfig(requests_per_hour=60,  burst_limit=5),
@@ -52,6 +55,7 @@ class TokenBucketRateLimiter:
     """
 
     def __init__(self) -> None:
+        """Initialize per-user sliding windows, active-request counters, and stats."""
         self._lock = threading.Lock()
         # user_id → deque of timestamps within the last hour
         self._hour_windows: Dict[str, Deque[float]] = defaultdict(deque)
@@ -146,6 +150,7 @@ class TokenBucketRateLimiter:
                 self._active[user_id] -= 1
 
     def get_stats(self) -> Dict:
+        """Return aggregate rate-limiter statistics (total checks, rejections, active users)."""
         with self._lock:
             return {
                 "total_checks":    self._total_checks,

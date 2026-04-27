@@ -1,3 +1,5 @@
+"""Flask application factory, global error handlers, and request lifecycle hooks."""
+
 import os
 import logging
 import secrets
@@ -18,7 +20,7 @@ from backend.controllers.auth_controller import auth_bp
 from backend.controllers.auth_api_controller import auth_api_bp
 from backend.extensions import csrf
 from backend.helpers.utils import is_truthy_env as _is_truthy_env
-from backend.infrastructure.boot_hooks import run_boot_hooks, should_run_boot_hooks, initialize_database_and_tables
+from backend.infrastructure.boot_hooks import run_boot_hooks
 
 # Global flags for database readiness and last initialization error
 IS_DB_READY = False
@@ -31,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 def _request_prefers_json() -> bool:
+    """Return True for /api/ paths, JSON bodies, or an ``application/json`` Accept header."""
     accept = (request.headers.get('Accept') or '').lower()
     return (
         request.path.startswith('/api/')
@@ -40,12 +43,14 @@ def _request_prefers_json() -> bool:
 
 
 def _error_details_enabled() -> bool:
+    """Check ERROR_INCLUDE_DETAILS env vars to decide if tracebacks are shown."""
     if _is_truthy_env('ERROR_INCLUDE_DETAILS', 'false'):
         return True
     return _is_truthy_env('ERROR_INCLUDE_DETAILS_IN_DEV', 'false') and os.getenv('APP_ENV', os.getenv('FLASK_ENV', 'development')).strip().lower() == 'development'
 
 
 def _format_html_error_response(status_code: int, title: str, message: str, trace_id: str, details: str | None = None):
+    """Render a minimal HTML error page with status, message, and optional traceback."""
     detail_block = f"<pre style='white-space:pre-wrap'>{details}</pre>" if details else ''
     html = (
         '<!doctype html>'
@@ -61,7 +66,7 @@ def _format_html_error_response(status_code: int, title: str, message: str, trac
 
 
 def create_app():
-    """Application factory pattern"""
+    """Application factory: configure DB, JWT, CSRF, blueprints, and error handlers."""
     app = Flask(__name__,
                 template_folder='frontend/templates',
                 static_folder='frontend/static')
@@ -136,6 +141,7 @@ def create_app():
     # Context processors
     @app.context_processor
     def inject_current_user():
+        """Template context: load User from session for all templates."""
         from flask import session
         from backend.models import User
         current_user = None
@@ -148,6 +154,7 @@ def create_app():
     
     @app.context_processor
     def inject_csrf_token():
+        """Template context: expose ``generate_csrf`` for form tokens."""
         from flask_wtf.csrf import generate_csrf
         return dict(csrf_token=generate_csrf)
 
@@ -159,6 +166,7 @@ def create_app():
     # Root redirection
     @app.route('/')
     def index():
+        """Redirect root to dashboard (if logged in) or login page."""
         from flask import session, redirect, url_for
         if 'user_id' in session:
             return redirect(url_for('auth.dashboard'))
@@ -167,6 +175,7 @@ def create_app():
     # Serve favicon to prevent 404→500 cascade
     @app.route('/favicon.ico')
     def favicon():
+        """Serve favicon.ico or return 204 to prevent 404-cascade in browsers."""
         favicon_path = os.path.join(app.static_folder, 'favicon.ico')
         if os.path.exists(favicon_path):
             return app.send_static_file('favicon.ico')
@@ -178,6 +187,7 @@ def create_app():
 
     @app.errorhandler(CSRFError)
     def handle_csrf_error(e):
+        """Flash a session-expired message and redirect back on CSRF failure."""
         from flask import flash, redirect, url_for
         logger.warning("CSRF validation failed path=%s ip=%s: %s", request.path, request.remote_addr, e.description)
         flash('Your session expired. Please try again.', 'error')
@@ -185,6 +195,7 @@ def create_app():
 
     @app.errorhandler(Exception)
     def handle_exception(e):
+        """Global 500 handler with JSON/HTML content negotiation and trace_id."""
         from werkzeug.exceptions import HTTPException
         include_details = _error_details_enabled()
         wants_json = _request_prefers_json()
@@ -245,12 +256,14 @@ def create_app():
 
     @app.before_request
     def _log_request_start():
+        """Stamp request start time for latency logging in ``_log_request_end``."""
         request._start_time = time.time()
         if not request.path.startswith('/static'):
             logger.debug(">>> %s %s from %s", request.method, request.path, request.remote_addr)
 
     @app.after_request
     def _log_request_end(response):
+        """Log method, path, status code, and elapsed ms for non-static requests."""
         if not request.path.startswith('/static'):
             elapsed = (time.time() - getattr(request, '_start_time', time.time())) * 1000
             logger.info(
@@ -261,6 +274,7 @@ def create_app():
 
     @app.before_request
     def check_db_ready():
+        """Return 503 for API/POST requests when the database is not initialised."""
         # Allow health checks and static files without DB
         if request.path.startswith('/static') or request.path == '/health':
             return

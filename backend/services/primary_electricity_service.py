@@ -15,6 +15,7 @@ from backend.services.electricity_model_service import ElectricityModelService
 
 log = logging.getLogger(__name__)
 
+# Ordered candidate paths for the trained pkl artifact (first match wins)
 _PKL_CANDIDATES = [
     "data/electricity_model_rf.pkl",
     "data/electricity_load_model_rf.pkl",
@@ -23,11 +24,16 @@ _PKL_CANDIDATES = [
 
 
 class PrimaryElectricityModelService(ElectricityModelService):
-    """Lazy-loading wrapper that tries several candidate pkl paths."""
+    """ElectricityModelService subclass that searches multiple candidate pkl paths.
+
+    Iterates ``_PKL_CANDIDATES`` at init and uses the first path that
+    exists on disk, falling back to the default ``PKL_PATH``.
+    """
 
     PKL_PATH = "data/electricity_model_rf.pkl"
 
     def __init__(self, pkl_path=None):
+        """Search _PKL_CANDIDATES for the first existing artifact, then init parent."""
         resolved = pkl_path or self.PKL_PATH
         for candidate in _PKL_CANDIDATES:
             if Path(candidate).exists():

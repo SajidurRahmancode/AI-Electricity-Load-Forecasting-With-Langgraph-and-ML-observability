@@ -1,8 +1,6 @@
 # Virtual Environments
 flasking/
-flasking_py311/
-flasking_py311_rebuild_backup_*/
-flasking_py311_broken_*/
+.venv/
 venv/
 env/
 .venv/

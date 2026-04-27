@@ -38,6 +38,7 @@ class ElectricityModelService:
     PKL_PATH = "data/electricity_model_rf.pkl"
 
     def __init__(self, pkl_path: Optional[str] = None):
+        """Initialize with an optional *pkl_path* override; delegates loading to ModelArtifactLoader."""
         if pkl_path:
             self.PKL_PATH = pkl_path
         self._loader = ModelArtifactLoader(pkl_path=self.PKL_PATH)
@@ -56,6 +57,7 @@ class ElectricityModelService:
         return _build_feature_row(load_lag_values, _lag_reasons=lag_reasons, **kwargs)
 
     def _heuristic_fallback_estimate(self, **kwargs) -> tuple[float, float, float]:
+        """Delegate to the deterministic heuristic; returns (pred, lower, upper) in MW."""
         return _heuristic_fallback_estimate(**kwargs)
 
     def _build_degraded_response(self, reason: str, model_path: str, **kwargs) -> dict:
@@ -93,22 +95,27 @@ class ElectricityModelService:
     # ── Public API ────────────────────────────────────────────────────────
 
     def is_available(self) -> bool:
+        """Return True when the model artifact has been loaded successfully."""
         return self._loader.is_available()
 
     def predict(self, **kwargs) -> dict:
-        """Predict electricity load for one half-hour slot."""
+        """Predict electricity load for one half-hour slot.
+
+        Returns a dict with ``success``, ``predicted_load_mw``,
+        ``confidence_band``, ``degraded_mode``, and model metrics.
+        Falls back to a heuristic estimate when the artifact is
+        unavailable or features are missing.
+        """
         log.log(5, "⚡ predict() called location=%s datetime=%s", kwargs.get("location"), kwargs.get("datetime_str"))
-        model_path = self._loader.resolve_model_path(
-            kwargs.get("location"),
-            horizon_hours=kwargs.pop("horizon_hours", None),
-        )
-        art = self._loader.load_artifact_for_path(model_path)
-        if art is None:
+        kwargs.pop("horizon_hours", None)
+        model_path = self._loader.pkl_path
+        if not self._loader.load():
             return self._build_degraded_response(
                 reason="model_artifact_unavailable",
                 model_path=model_path,
                 **kwargs,
             )
+        art = self._loader.artifact
 
         try:
             df, row_degraded_reasons = self._build_row(**kwargs)
@@ -138,36 +145,12 @@ class ElectricityModelService:
 
             degraded_reasons = list(row_degraded_reasons)
 
-            q_pack = self._loader.load_quantile_pack(model_path)
-            if q_pack and isinstance(q_pack, dict):
-                q_pipes = q_pack.get("pipelines", {})
-                try:
-                    p10 = float(q_pipes["p10"].predict(df[feature_names])[0])
-                    p50 = float(q_pipes["p50"].predict(df[feature_names])[0])
-                    p90 = float(q_pipes["p90"].predict(df[feature_names])[0])
-                    p10, p50, p90 = sorted([p10, p50, p90])
-                    uncertainty_band = {
-                        "p10": round(p10, 2),
-                        "p50": round(p50, 2),
-                        "p90": round(p90, 2),
-                        "method": "quantile_regression",
-                    }
-                except Exception:
-                    degraded_reasons.append("quantile_pack_prediction_failed")
-                    uncertainty_band = {
-                        "p10": round(lower, 2),
-                        "p50": round(pred, 2),
-                        "p90": round(upper, 2),
-                        "method": "mape_band_fallback",
-                    }
-            else:
-                degraded_reasons.append("quantile_pack_unavailable")
-                uncertainty_band = {
-                    "p10": round(lower, 2),
-                    "p50": round(pred, 2),
-                    "p90": round(upper, 2),
-                    "method": "mape_band_fallback",
-                }
+            uncertainty_band = {
+                "p10": round(lower, 2),
+                "p50": round(pred, 2),
+                "p90": round(upper, 2),
+                "method": "mape_band_fallback",
+            }
 
             r2 = m.get("R2") if isinstance(m, dict) else None
             mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None

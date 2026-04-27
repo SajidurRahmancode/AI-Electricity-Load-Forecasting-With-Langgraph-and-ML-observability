@@ -5,10 +5,6 @@ Writes structured JSONL traces to logs/ml_predictions.jsonl.
 Maintains a rolling 1 000-entry in-memory metrics window for the
 monitoring dashboard.
 
-Drift monitoring and retrain policy are delegated to:
-- ``observability_drift.DriftMonitor``
-- ``observability_retrain.RetrainPolicy``
-
 Usage:
     from backend.infrastructure.ml_observability import observability
 
@@ -22,6 +18,7 @@ Usage:
         raise
 """
 
+import collections
 import os
 import json
 import time
@@ -76,6 +73,7 @@ class PredictionTrace:
     agent_traces: List[Dict] = field(default_factory=list)
 
     def finish(self) -> None:
+        """Stamp ``end_time`` and compute ``duration_ms`` from ``start_time``."""
         self.end_time   = time.time()
         self.duration_ms = round((self.end_time - self.start_time) * 1000, 2)
 
@@ -87,6 +85,15 @@ class PredictionTrace:
         model:      str = "",
         output_len: int = 0,
     ) -> None:
+        """Record a sub-agent (LangGraph node) execution within this trace.
+
+        Args:
+            name: Agent/node identifier (e.g. ``"resolve_weather"``).
+            duration_ms: Wall-clock time for the agent step.
+            success: Whether the agent completed without error.
+            model: Model or pipeline name used by the agent.
+            output_len: Character length of the agent's output.
+        """
         self.agent_traces.append({
             "agent":       name,
             "duration_ms": round(duration_ms, 2),
@@ -97,6 +104,7 @@ class PredictionTrace:
         })
 
     def to_summary(self) -> Dict:
+        """Return a lightweight summary dict for dashboard display and JSONL logging."""
         return {
             "trace_id":      self.trace_id,
             "location":      self.location,
@@ -125,6 +133,12 @@ class MLObservabilityService:
     WINDOW_SIZE = 1000
 
     def __init__(self, log_file: str = LOG_FILE) -> None:
+        """Initialize the observability service.
+
+        Args:
+            log_file: Path to the JSONL trace log file.  The parent directory
+                is created automatically if it does not exist.
+        """
         self._log_file = log_file
         self._lock     = threading.Lock()
 
@@ -132,34 +146,7 @@ class MLObservabilityService:
         self._active: Dict[str, PredictionTrace] = {}
 
         # Rolling metrics window
-        self._window: List[Dict] = []
-
-        # Drift and retraining policy state (shared with sub-modules)
-        self._drift_windows_by_region: Dict[str, List[Dict]] = {}
-        self._reference_profiles_by_region: Dict[str, Dict] = {}
-        self._drift_state_by_region: Dict[str, Dict] = {}
-        self._retrain_events: List[Dict] = []
-
-        self._drift_window_size = int(os.getenv("DRIFT_WINDOW_SIZE", "500"))
-        self._drift_reference_min = int(os.getenv("DRIFT_REFERENCE_MIN", "120"))
-        self._feature_drift_threshold = float(os.getenv("FEATURE_DRIFT_THRESHOLD", "0.35"))
-        self._prediction_drift_threshold = float(os.getenv("PREDICTION_DRIFT_THRESHOLD", "0.30"))
-        self._error_drift_threshold = float(os.getenv("ERROR_DRIFT_THRESHOLD", "0.40"))
-        self._required_consecutive_breaches = int(os.getenv("RETRAIN_CONSECUTIVE_BREACHES", "2"))
-        self._retrain_cooldown_seconds = int(os.getenv("RETRAIN_COOLDOWN_SECONDS", "21600"))
-        self._last_retrain_check: Optional[Dict] = None
-        self._last_hydration_meta: Dict[str, Any] = {
-            "hydrated": False,
-            "hydrated_at": None,
-            "records_loaded": 0,
-        }
-
-        # Compose sub-modules
-        from backend.infrastructure.observability_drift import DriftMonitor
-        from backend.infrastructure.observability_retrain import RetrainPolicy
-
-        self._drift = DriftMonitor(self)
-        self._retrain = RetrainPolicy(self)
+        self._window: collections.deque = collections.deque(maxlen=self.WINDOW_SIZE)
 
         # Ensure log directory exists
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -176,6 +163,16 @@ class MLObservabilityService:
         days:     int,
         method:   str,
     ) -> PredictionTrace:
+        """Create and register a new in-flight prediction trace.
+
+        Args:
+            location: Target region for the forecast.
+            days: Forecast horizon in days.
+            method: Prediction method label (e.g. ``"ensemble"``).
+
+        Returns:
+            A new ``PredictionTrace`` instance tracked in ``_active``.
+        """
         trace_id = hashlib.md5(
             f"{location}{days}{method}{time.time()}".encode()
         ).hexdigest()[:12]
@@ -199,6 +196,16 @@ class MLObservabilityService:
         success: bool = True,
         result:  Optional[Dict] = None,
     ) -> PredictionTrace:
+        """Finalize a trace: compute duration, write JSONL log, update rolling window.
+
+        Args:
+            trace: The ``PredictionTrace`` returned by ``start_trace``.
+            success: Whether the prediction completed without error.
+            result: Optional prediction result dict used to extract confidence.
+
+        Returns:
+            The finalized trace (same object, mutated in place).
+        """
         trace.finish()
 
         if result:
@@ -226,8 +233,6 @@ class MLObservabilityService:
                 "method":      trace.method,
                 "ts":          datetime.now().isoformat(),
             })
-            if len(self._window) > self.WINDOW_SIZE:
-                self._window = self._window[-self.WINDOW_SIZE:]
 
             self._active.pop(trace.trace_id, None)
 
@@ -246,6 +251,13 @@ class MLObservabilityService:
     # ------------------------------------------------------------------
 
     def get_dashboard_metrics(self) -> Dict:
+        """Compute aggregate metrics from the rolling in-memory window.
+
+        Returns:
+            Dict with ``summary`` (total, success rate, active traces),
+            ``latency`` (avg, p50, p95, p99), ``quality`` (avg confidence,
+            high-confidence rate), and ``methods`` (per-method counts).
+        """
         with self._lock:
             window = list(self._window)
             active_count = len(self._active)
@@ -256,7 +268,6 @@ class MLObservabilityService:
                 "latency":  {},
                 "quality":  {},
                 "methods":  {},
-                "drift_retraining": self.get_retrain_status(),
                 "window_size": 0,
                 "generated_at": datetime.now().isoformat(),
             }
@@ -264,7 +275,7 @@ class MLObservabilityService:
         total     = len(window)
         successes = [m for m in window if m["success"]]
 
-        durations    = [m["duration_ms"] for m in window if m["duration_ms"]]
+        durations    = sorted(m["duration_ms"] for m in window if m["duration_ms"])
         confidences  = [m["confidence"]  for m in window if m["confidence"] > 0]
 
         def pct(n: int) -> float:
@@ -274,7 +285,7 @@ class MLObservabilityService:
             if not data:
                 return 0.0
             idx = int(len(data) * p / 100)
-            return round(sorted(data)[min(idx, len(data) - 1)], 1)
+            return round(data[min(idx, len(data) - 1)], 1)
 
         method_counts: Dict[str, int] = {}
         for m in window:
@@ -303,45 +314,16 @@ class MLObservabilityService:
                 ) if confidences else 0,
             },
             "methods":     method_counts,
-            "drift_retraining": self.get_retrain_status(),
             "window_size": total,
             "generated_at": datetime.now().isoformat(),
         }
-
-    # ------------------------------------------------------------------
-    # Delegated: Drift monitoring
-    # ------------------------------------------------------------------
-
-    def record_load_prediction(self, **kwargs) -> None:
-        return self._drift.record_load_prediction(**kwargs)
-
-    def record_actual_load_observation(self, **kwargs) -> Dict[str, Any]:
-        return self._drift.record_actual_load_observation(**kwargs)
-
-    def compute_forecast_health_metrics(self, **kwargs) -> Dict[str, Any]:
-        return self._drift.compute_forecast_health_metrics(**kwargs)
-
-    # ------------------------------------------------------------------
-    # Delegated: Retrain policy
-    # ------------------------------------------------------------------
-
-    def evaluate_retrain_need(self, region: str = "all") -> Dict:
-        return self._retrain.evaluate_retrain_need(region=region)
-
-    def register_retrain_result(self, **kwargs) -> None:
-        return self._retrain.register_retrain_result(**kwargs)
-
-    def get_retrain_status(self) -> Dict:
-        return self._retrain.get_retrain_status()
-
-    def hydrate_state_from_db(self, **kwargs) -> Dict[str, Any]:
-        return self._retrain.hydrate_state_from_db(**kwargs)
 
     # ------------------------------------------------------------------
     # Internal
     # ------------------------------------------------------------------
 
     def _write_log(self, entry: Dict) -> None:
+        """Append a single JSON line to the trace log file."""
         try:
             with open(self._log_file, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, default=str) + "\n")

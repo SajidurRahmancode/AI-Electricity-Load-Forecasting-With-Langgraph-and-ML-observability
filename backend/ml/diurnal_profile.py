@@ -31,7 +31,15 @@ _cached_path: Optional[str] = None
 
 
 def load_diurnal_profile(profile_path: Optional[str] = None) -> Optional[dict]:
-    """Load diurnal profile JSON from disk (cached after first load)."""
+    """Load diurnal profile JSON from disk (cached after first load).
+
+    Args:
+        profile_path: Path to JSON file. Defaults to ``data/diurnal_profile.json``.
+
+    Returns:
+        Parsed profile dict with ``base_profile`` and ``seasonal_profiles``
+        keys, or ``None`` if the file is missing or unparseable.
+    """
     global _cached_profile, _cached_path
 
     if profile_path is None:
