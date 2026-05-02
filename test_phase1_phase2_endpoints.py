@@ -152,6 +152,22 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
                 "model_info": {"model_type": "RandomForest"},
             }
 
+        def predict_for_weather_orchestrated(self, **kwargs):
+            days = kwargs.get("days", 7)
+            location = kwargs.get("location", "Tokyo")
+            return {
+                "success": True,
+                "method": "electricity_model_pkl",
+                "location": location,
+                "prediction_days": days,
+                "predicted_avg_mw": 1000.0,
+                "predicted_peak_mw": 1200.0,
+                "predicted_low_mw": 800.0,
+                "confidence_level": "High",
+                "prediction": "stub forecast",
+                "model_info": {"model_type": "RandomForest"},
+            }
+
     monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: _DummyElectricityModel())
 
     resp = client.post(

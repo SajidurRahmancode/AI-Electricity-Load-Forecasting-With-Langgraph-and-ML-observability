@@ -23,6 +23,7 @@ from backend.helpers.auth_helpers import (
     require_admin,
     is_admin_user,
 )
+from backend.helpers.utils import handle_api_errors
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ def register_auth_user_routes(api):
 
     @api.route('/users/<int:user_id>', methods=['PUT'])
     @jwt_required()
+    @handle_api_errors(logger)
     def update_user(user_id):
         """``PUT /api/users/<id>`` — update user fields (JWT, owner-or-admin).
 
@@ -166,17 +168,13 @@ def register_auth_user_routes(api):
                 return jsonify({'message': 'Only admins can change account active status'}), 403
             user.is_active = bool(data['is_active'])
 
-        try:
-            db.session.commit()
-            logger.info("User updated successfully: user_id=%s", user_id)
-            return jsonify({'message': 'User updated successfully', 'user': user.to_dict()})
-        except Exception as exc:
-            db.session.rollback()
-            logger.error("Error updating user_id=%s: %s", user_id, exc, exc_info=True)
-            return jsonify({'message': 'Error updating user'}), 500
+        db.session.commit()
+        logger.info("User updated successfully: user_id=%s", user_id)
+        return jsonify({'message': 'User updated successfully', 'user': user.to_dict()})
 
     @api.route('/users/<int:user_id>', methods=['DELETE'])
     @jwt_required()
+    @handle_api_errors(logger)
     def delete_user(user_id):
         """``DELETE /api/users/<id>`` — permanently remove a user (JWT, owner-or-admin).
 
@@ -191,15 +189,10 @@ def register_auth_user_routes(api):
 
         user = User.query.get_or_404(user_id)
 
-        try:
-            db.session.delete(user)
-            db.session.commit()
-            logger.info("User deleted: user_id=%s", user_id)
-            return jsonify({'message': 'User deleted successfully'})
-        except Exception as exc:
-            db.session.rollback()
-            logger.error("Error deleting user_id=%s: %s", user_id, exc, exc_info=True)
-            return jsonify({'message': 'Error deleting user'}), 500
+        db.session.delete(user)
+        db.session.commit()
+        logger.info("User deleted: user_id=%s", user_id)
+        return jsonify({'message': 'User deleted successfully'})
 
     @api.route('/health', methods=['GET'])
     def health_check():
