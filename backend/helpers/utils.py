@@ -36,6 +36,27 @@ def as_int(value: Any) -> Optional[int]:
     except (TypeError, ValueError):
         return None
 
+def validate_email(email):
+    """Return True if *email* matches a basic RFC-style local@domain pattern."""
+    import re
+    pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+    return re.match(pattern, email) is not None
+
+def validate_password(password):
+    """Validate password strength: ≥6 chars, at least one letter and one digit.
+
+    Returns:
+        tuple[bool, str]: (is_valid, human-readable message).
+    """
+    import re
+    if len(password) < 6:
+        return False, "Password must be at least 6 characters long"
+    if not re.search(r'[A-Za-z]', password):
+        return False, "Password must contain at least one letter"
+    if not re.search(r'\d', password):
+        return False, "Password must contain at least one number"
+    return True, "Valid password"
+
 
 def as_iso_datetime(value: Any) -> Optional[datetime]:
     """Parse an ISO-8601 string to a naive datetime, or None on failure."""
@@ -108,3 +129,25 @@ def get_production_guards() -> dict:
     except Exception as exc:
         _logger.debug("Production guards not loaded: %s", exc)
     return result
+
+
+def handle_api_errors(logger_instance):
+    """Decorator to standardize try/except block, db rollback, and JSON error response."""
+    import functools
+    from flask import jsonify
+
+    def decorator(f):
+        @functools.wraps(f)
+        def decorated_function(*args, **kwargs):
+            try:
+                return f(*args, **kwargs)
+            except Exception as exc:
+                try:
+                    from backend.models import db
+                    db.session.rollback()
+                except Exception:
+                    pass
+                logger_instance.error("Error in %s: %s", f.__name__, exc, exc_info=True)
+                return jsonify({'success': False, 'message': 'Internal Server Error', 'error': str(exc)}), 500
+        return decorated_function
+    return decorator
