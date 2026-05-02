@@ -369,8 +369,8 @@ class ForecastPipeline:
                 f"MAPE={float(self._mape_pct):.2f}%), the predicted electricity load for "
                 f"{self._location} over the next {self._days} days averages {self._avg:.1f} MW "
                 f"(peak {self._peak:.1f} MW, low {self._low:.1f} MW). "
-                f"The model was trained on 365 days of Tokyo Hydropower data and captures "
-                f"seasonal, weather, and demand patterns without accessing the original CSV."
+                f"The model was trained on real TEPCO demand data and captures "
+                f"seasonal, weather, and demand patterns."
             )
         else:
             prediction_text = (

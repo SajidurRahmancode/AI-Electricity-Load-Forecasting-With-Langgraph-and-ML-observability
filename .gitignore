@@ -112,3 +112,6 @@ Overleaf tex (2).zip
 *.pdf
 Overleaf tex (3).zip
 MVC_REFACTORING_PLAN.md
+/graphify-out
+nul
+.graphify_uncached.txt

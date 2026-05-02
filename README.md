@@ -1,6 +1,6 @@
 # ⚡ AI-Powered Electricity Load Forecasting App
 
-A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph-orchestrated ML forecast pipeline, Groq Cloud LLM, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
+A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph-orchestrated ML forecast pipeline, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
 
 ![Forecast Dashboard](Weather.png)
 
@@ -20,7 +20,7 @@ Accurate, multi-day electricity load forecasting, conditioned on weather and cal
 **This project solves one real-world problem:**
 - **Electricity load forecasting gap**: No affordable, privacy-preserving, multi-day load forecast tool exists for general users, especially when paired with detailed weather context.
 
-The solution is a fully local AI platform — no paid API subscriptions required for core functionality — that uses a LangGraph multi-agent system.
+The solution is a fully local AI platform — no paid API subscriptions required for core functionality — that uses a LangGraph orchestration graph for the ML forecast pipeline.
 
 ### 🇯🇵 Why Japan-First Scope?
 
@@ -28,10 +28,10 @@ This capstone is intentionally scoped as **Japan-first**, not Japan-only.
 
 - **Methodological validity**: Restricting initial model development to one geography reduces confounding climate and grid-policy variance, enabling cleaner evaluation.
 - **Data quality and reproducibility**: Historical weather data is kept internally consistent and reproducible for audit.
-- **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, local LLM, observability) within practical compute/time limits.
+- **MVP feasibility under local-compute constraints**: A single-region scope allows deep validation of the full pipeline (LangGraph, observability) within practical compute/time limits.
 - **Transferable architecture**: The orchestration and API design are location-agnostic; scaling to additional countries is primarily a data onboarding and calibration task.
 
-Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with Groq Cloud inference and Gemini fallback when configured.
+Scope boundary for this release: electricity load forecasts are generated from weather and calendar features, with degraded-mode fallbacks when model artifacts or data are missing.
 
 ---
 
@@ -39,8 +39,7 @@ Scope boundary for this release: electricity load forecasts are generated from w
 
 This application combines traditional web development with modern AI technologies to provide intelligent electricity load forecasts. The system features:
 
-- **🕸️ LangGraph Multi-Agent System**: 5 specialized AI agents (Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator) collaborate for load-aware forecast quality
-- **🧠 Groq Cloud LLM**: Chain-of-thought JSON forecasting via Groq Cloud (Llama-3.3-70B) — 3–14 day structured day cards, all AI-generated
+- **🕸️ LangGraph Orchestration Graph**: 7-node pipeline with conditional routing (full model vs. degraded path), JMA retry logic, and trace events
 
 - **�🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
 - **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, fallback tracking
@@ -50,11 +49,8 @@ This application combines traditional web development with modern AI technologie
 ## 🌟 Key Features
 
 ### Forecasting Capabilities
-- **🕸️ LangGraph 5-Agent Pipeline**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator, coordinated by LangGraph state machines
-- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), and ML observability trace events. Bridges the LLM weather analysis and numerical ML inference under one orchestration layer
-- **🧠 Qwen3-14B CoT Forecasting**: Structured JSON output with scaled `max_tokens` and timeout per day count (3d=90s, 7d=146s, 10d=180s, 14d=225s)
-- **🗂️ Token Budget Management**: Token limits scale with forecast day count to prevent generation truncation
-- **🔄 Graceful Multi-Layer Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical baseline (always returns structured day cards)
+- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), and ML observability trace events
+- **🔄 Degraded-Mode Fallbacks**: Heuristic/statistical baselines when model artifacts or weather inputs are unavailable
 
 ### Electricity Forecast Request Flow
 
@@ -109,18 +105,6 @@ flowchart LR
 2. **Start XAMPP Control Panel** as Administrator
 3. **Start Apache and MySQL services** in XAMPP Control Panel
 4. **Verify MySQL is running** - you should see "Running" status in green
-
-### Groq Cloud Setup (Primary LLM)
-1. **Sign up for Groq** at [https://console.groq.com/](https://console.groq.com/)
-2. **Get a free API key** from the Groq dashboard
-3. **Add to `.env`**: `GROQ_API_KEY=your_groq_api_key_here`
-4. **Default model**: Llama-3.3-70B-Versatile (override with `GROQ_MODEL`)
-5. **Fallback chain**: Groq Cloud -> Gemini -> Statistical
-
-### Google AI API (Optional - for Gemini AI)
-1. **Get API Key** from [Google AI Studio](https://makersuite.google.com/app/apikey)
-2. **Create .env file** and add: `GEMINI_API_KEY=your_api_key_here`
-3. **Enhanced predictions** will use Gemini for advanced reasoning
 
 ### Database Setup (Local XAMPP MySQL)
 ```bash
@@ -212,10 +196,8 @@ Database tables are created automatically on first run via `init_database.py` (r
 - **💾 MySQL + PyMySQL**: Database with XAMPP support
 
 ### AI & Machine Learning
-- **🕸️ LangGraph**: Multi-agent state machine orchestration
-- **🧠 LangChain**: Advanced LLM orchestration with conversation memory
-- **☁️ Groq Cloud**: Llama-3.3-70B via OpenAI-compatible API — primary cloud LLM
-- **🤖 Google Generative AI**: Cloud-based intelligence (optional)
+- **🕸️ LangGraph**: Orchestration graph for the forecast pipeline
+- **📈 scikit-learn**: ML modeling and inference
 - **📊 Pandas + NumPy**: Data processing and analysis
 
 ### Frontend Technologies
@@ -254,7 +236,7 @@ pip install -r requirements.txt
 ```
 
 ### 3️⃣ Configuration (Optional)
-Create `.env` file in the **project root** (not `backend/.env`) for enhanced features:
+Create `.env` file in the **project root** (not `backend/.env`) for optional features:
 ```env
 # Database (auto-configured for XAMPP)
 DB_HOST=localhost
@@ -263,24 +245,11 @@ DB_NAME=electricity_load_db
 DB_USER=root
 DB_PASSWORD=
 
-# Gemini AI (cloud LLM — used when Groq is unavailable)
-GEMINI_API_KEY=your_google_api_key_here
-
-# Groq Cloud (primary cloud LLM)
-GROQ_API_KEY=your_groq_api_key_here
-GROQ_MODEL=llama-3.3-70b-versatile
-
-
 # LangGraph Orchestration (enabled — all electricity forecasts use the 7-node graph)
 USE_LANGGRAPH_ORCHESTRATION=true
-
-# LangSmith Tracing (optional — traces every LangGraph node)
-LANGCHAIN_TRACING_V2=false
-LANGCHAIN_API_KEY=your_langsmith_api_key_here
-LANGCHAIN_PROJECT=electricity-load-forecasting
 ```
 
-> **Important**: All API keys must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — keys in `backend/.env` are not auto-loaded.
+> **Important**: All configuration values must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — values in `backend/.env` are not auto-loaded.
 
 ### 4️⃣ Launch Application
 ```bash
@@ -303,39 +272,26 @@ python app.py
 2. **Navigate to Forecast Dashboard** at `http://localhost:5000/auth/forecasts`
 3. All forecasts use the **LangGraph orchestration graph** by default with per-node pipeline trace visualization
 
-## 🌤️ Weather Prediction Methods
+## 🌤️ Forecasting Modes
 
-### 🕸️ LangGraph Multi-Agent Pipeline (Recommended)
-- **5 Specialised Agents**: Data Collector → Pattern Analyzer → Meteorologist → Confidence Assessor → Prediction Generator
-- **Qwen3-14B CoT**: Structured JSON output with exactly N day objects, rendered as emoji day cards
-- **Scaled Resources**: Token budget and HTTP timeout scale with day count (3d=600 tok/90s → 14d=1300 tok/225s)
-- **Token Budget Scaling**: Token limits scale with forecast day count to prevent truncation
-- **Robust Fallbacks**: Qwen3 CoT → Gemini → Groq Cloud → Statistical JSON (always returns structured cards)
+### 🕸️ LangGraph Orchestration (Default)
+- **7-node pipeline**: `resolve_weather` → `route_model_path` → `run_predictions` → `aggregate_results` → `extract_metrics` → `classify_degradation` → `build_response`
+- **Conditional routing**: Full model vs. degraded path based on artifact availability and weather quality
+- **Trace visibility**: Per-node timing and route decision in `orchestration_trace`
 
-**Best for**: All forecast lengths (3–14 days), maximum AI quality
+**Best for**: Standard electricity load forecasts with trace visibility
 
-### ☁️ Cloud LLM via Groq
-- **Complete Privacy**: All processing happens locally, no data leaves the machine
-- **No API Limits**: Unlimited predictions without quotas
-- **Qwen3 Optimised**: `/no_think` suppression, `strip_thinking()` post-processing
+### ⚡ Direct Pipeline (Optional)
+- **Minimal path**: Runs the `ForecastPipeline` without the graph wrapper
+- **Same model outputs**: Produces the same response schema as orchestration
 
-**Best for**: Privacy-conscious users
+**Best for**: Minimal-dependency runs when orchestration is disabled
 
-### ☁️ Groq Cloud (Automatic Gemini Fallback)
-- **Auto-Activates**: When Gemini API key expires or quota is exceeded, Groq Cloud is used automatically
-- **Llama-3.3-70B**: High-quality open-source model via Groq's fast inference API
-- **Same Output Format**: Returns prediction text processed by the same structured day-card pipeline
-- **Free Tier**: No cost for moderate usage
+### 📊 Degraded Mode (Fallback)
+- **Heuristic/statistical baselines**: Used when model artifacts or weather inputs are unavailable
+- **Structured responses**: Returns the same day-card JSON schema
 
-**Best for**: Seamless continuity when Gemini is down — users see no difference
-
-### 📊 Statistical Analysis (Always-Available Fallback)
-- **JSON Day Objects**: Returns same structured format as AI methods — renders day cards
-- **Current-Conditions Seeded**: Uses live temperature/humidity/wind as baseline
-- **Seasonal Variation**: Applies daily variation patterns
-- **Zero Dependencies**: No API keys required
-
-**Best for**: Reliable baseline when all AI services are unavailable
+**Best for**: Reliable baseline when model artifacts or weather inputs are unavailable
 
 ## 🛡️ Security & Authentication
 
@@ -354,7 +310,7 @@ python app.py
 - **CORS Configuration**: Controlled cross-origin access
 
 ### Fault Isolation
-- **Multi-Layer Fallbacks**: Every prediction path degrades gracefully through Groq Cloud → Gemini → Statistical — AI failure never surfaces as a 500 error to the user
+- **Degraded-Mode Fallbacks**: Predictions degrade to heuristic/statistical baselines when artifacts or weather inputs are missing — errors do not surface as 500s
 
 ## 📊 API Endpoints
 
@@ -424,23 +380,6 @@ Replay and rate-limit behavior:
 | GET | `/api/scraper/latest/<prefecture>` | Latest scraped data for a prefecture |
 | GET | `/api/scraper/prefectures` | List of available prefectures |
 
-### Groq Cloud Setup
-```bash
-# 1. Sign up at https://console.groq.com/
-# 2. Create a free API key
-# 3. Add to root .env file: GROQ_API_KEY=your_key
-# 4. Default model: llama-3.3-70b-versatile (override with GROQ_MODEL)
-```
-
-### Google AI Integration
-```bash
-# 1. Get API key from Google AI Studio
-# 2. Add to root .env file: GEMINI_API_KEY=your_key
-# 3. Restart application
-# 4. Enhanced predictions with Gemini will be available
-# 5. If Gemini quota expires, Groq Cloud takes over automatically
-```
-
 ## 🚨 Troubleshooting Guide
 
 ### MySQL Connection Issues
@@ -461,16 +400,6 @@ try:
 except Exception as e:
     print(f'❌ MySQL connection failed: {e}')
 "
-```
-
-### AI Service Issues
-```bash
-# ❌ "Service not available" errors
-# 1. Check GROQ_API_KEY and GEMINI_API_KEY in root .env file
-#    (NOT backend/.env — only root .env is auto-loaded)
-# 2. Verify internet connection for cloud AI (Groq / Gemini)
-# 3. Fallback chain: Groq Cloud → Gemini → Statistical
-#    At least statistical always works — you should never see a 500
 ```
 
 ### Common Fixes
@@ -534,8 +463,7 @@ python app.py  # Will show detailed debug information
 ## 🔮 Future Roadmap
 
 ### ✅ Completed (Feb–Apr 2026)
-- **✅ LangGraph 5-Agent Pipeline**: Full multi-agent weather prediction
-- **✅ Extended Forecasts**: 3–14 day structured day cards, all Qwen3-powered
+- **✅ Extended Forecasts**: 3–14 day structured day cards
 - **✅ Rate Limiting + Prompt Security**: Token bucket + 18-pattern injection protection
 - **✅ ML Observability**: JSONL tracing + rolling p50/p95/p99 metrics
 - **✅ JMA Weather Integration**: Live JMA scraping → model features (temp, humidity, cloud, rain, solar) with per-day interpolation
@@ -550,7 +478,7 @@ python app.py  # Will show detailed debug information
 - **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
 - **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
 - **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
-- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, ML observability trace integration, and LangSmith-compatible tracing via `LANGCHAIN_TRACING_V2`. Enabled by default for all electricity forecasts
+- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, and ML observability trace integration. Enabled by default for all electricity forecasts
 - **✅ LangGraph-Only Electricity Forecasting**: All electricity forecasts run through the LangGraph 7-node orchestration graph by default, with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
 - **✅ MVC Refactoring**: Backend restructured from flat directory into clean Model-View-Controller pattern (controllers, models, services, ml, infrastructure, helpers, views)
 - **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
@@ -629,15 +557,12 @@ This project is licensed under the MIT License. See LICENSE file for details.
 - **📧 Contact**: Reach out for collaboration opportunities
 
 ### Acknowledgments
-- **LangChain**: For powerful LLM orchestration framework
-- **Groq Cloud**: For cloud LLM inference
-- **Google AI**: For Gemini API integration
+- **LangGraph**: For orchestration graphs
+- **scikit-learn**: For the ML forecasting pipeline
 - **Flask Community**: For excellent web framework
 - **Bootstrap**: For responsive UI components
 
 ---
 
-**Made with ❤️ using Flask, LangChain, and AI technologies**
-
-*Experience the future of weather prediction with multiple AI approaches, local privacy, and intelligent fallbacks.*
+**Made with ❤️ using Flask, LangGraph, and ML tooling**
 

@@ -186,56 +186,53 @@
             </div>
         </div>
 
-        <!-- Real-Time WebSocket Dashboard Card -->
+        <!-- AI Forecasting Dashboard Card -->
         <div class="card mt-3" style="background: linear-gradient(135deg, #00b894 0%, #00cec9 50%, #6c5ce7 100%); color: white; border: none; box-shadow: 0 10px 30px rgba(0, 184, 148, 0.3);">
             <div class="card-header border-0" style="background: transparent;">
                 <div class="d-flex justify-content-between align-items-center">
                     <h5 class="mb-0 text-white fw-bold">
-                        <i class="fas fa-bolt me-2"></i>Real-Time WebSocket Dashboard
+                        <i class="fas fa-brain me-2"></i>AI Forecasting Dashboard
                     </h5>
                     <span class="badge bg-warning text-dark">
-                        <i class="fas fa-rocket me-1"></i>NEW
+                        <i class="fas fa-rocket me-1"></i>LangGraph
                     </span>
                 </div>
             </div>
             <div class="card-body">
                 <div class="mb-3">
                     <h6 class="text-white mb-2">
-                        <i class="fas fa-wifi me-2"></i>Live Agent Monitoring
+                        <i class="fas fa-project-diagram me-2"></i>Multi-Agent Orchestration
                     </h6>
                     <div class="row text-center">
                         <div class="col-4">
                             <div class="mb-2">
-                                <i class="fas fa-broadcast-tower" style="font-size: 1.2rem; opacity: 0.8;"></i>
-                                <div class="small mt-1">WebSocket</div>
+                                <i class="fas fa-robot" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">5 AI Agents</div>
                             </div>
                         </div>
                         <div class="col-4">
                             <div class="mb-2">
-                                <i class="fas fa-chart-bar" style="font-size: 1.2rem; opacity: 0.8;"></i>
-                                <div class="small mt-1">Real-time</div>
+                                <i class="fas fa-chart-line" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">ML Forecast</div>
                             </div>
                         </div>
                         <div class="col-4">
                             <div class="mb-2">
-                                <i class="fas fa-eye" style="font-size: 1.2rem; opacity: 0.8;"></i>
-                                <div class="small mt-1">Monitor</div>
+                                <i class="fas fa-bolt" style="font-size: 1.2rem; opacity: 0.8;"></i>
+                                <div class="small mt-1">Load Predict</div>
                             </div>
                         </div>
                     </div>
                 </div>
-                
+
                 <p class="card-text mb-3 small" style="opacity: 0.9;">
-                    Watch your <strong>5 AI agents</strong> work in real-time with live progress updates, status monitoring, and instant results via WebSocket technology.
+                    Run <strong>5 AI agents</strong> orchestrated by LangGraph to generate electricity load forecasts using trained ML models with full observability.
                 </p>
-                
+
                 <div class="d-flex gap-2">
                     <a href="{{ url_for('auth.forecasts_dashboard') }}" class="btn btn-light flex-fill fw-bold" style="color: #00b894;">
-                        <i class="fas fa-play-circle me-1"></i>Launch Live View
+                        <i class="fas fa-play-circle me-1"></i>Run Forecast
                     </a>
-                    <button class="btn btn-outline-light" title="WebSocket Features">
-                        <i class="fas fa-info-circle"></i>
-                    </button>
                 </div>
             </div>
         </div>

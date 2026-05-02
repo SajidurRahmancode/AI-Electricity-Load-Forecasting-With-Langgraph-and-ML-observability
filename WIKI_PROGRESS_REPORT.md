@@ -68,7 +68,6 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 | `diurnal_profile.py` | `backend/ml/` | **Written** |
 | `primary_electricity_service.py` | `backend/services/` | **Written** |
 | ~~`weather_service.py`~~ | Deleted | Written (now historical) |
-| ~~`groq_fallback_service.py`~~ | Deleted | Written (now historical) |
 | ~~`ensemble_service.py`~~ | Deleted | Written (now historical) |
 | ~~`websocket_service.py`~~ | Deleted | Written (now historical) |
 | ~~`langgraph_service.py`~~ | Deleted | Deferred (service was removed) |
