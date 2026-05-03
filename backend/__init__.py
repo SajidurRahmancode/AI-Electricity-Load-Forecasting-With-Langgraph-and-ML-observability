@@ -32,9 +32,6 @@ _LEGACY_MODULE_ALIASES: Dict[str, str] = {
 	"jma_weather_features": "backend.infrastructure.jma_weather_features",
 	"logging_config": "backend.infrastructure.logging_config",
 	"ml_observability": "backend.infrastructure.ml_observability",
-	"prompt_security": "backend.infrastructure.prompt_security",
-	"rate_limiter": "backend.infrastructure.rate_limiter",
-	"validators": "backend.infrastructure.validators",
 	# ML/data modules
 	"baseline_models": "backend.ml.baseline_models",
 	"data_loader": "backend.ml.data_loader",

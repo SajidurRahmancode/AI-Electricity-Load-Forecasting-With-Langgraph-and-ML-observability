@@ -77,7 +77,7 @@ def get_production_guards() -> dict:
     _logger = logging.getLogger(__name__)
 
     result: dict[str, Any] = {
-        'active': False,
+        'active': [],
         'observability': None,
         'rate_limiter': None,
         'security_guard': None,
@@ -86,25 +86,10 @@ def get_production_guards() -> dict:
     }
     try:
         from backend.infrastructure.ml_observability import observability
-        from backend.infrastructure.rate_limiter import rate_limiter
-        from backend.infrastructure.prompt_security import security_guard
         result.update(
-            active=True,
+            active=['observability'],
             observability=observability,
-            rate_limiter=rate_limiter,
-            security_guard=security_guard,
         )
-        try:
-            from backend.infrastructure.validators import (
-                ValidationError,
-                PYDANTIC_AVAILABLE,
-            )
-            result.update(
-                pydantic_available=PYDANTIC_AVAILABLE,
-                ValidationError=ValidationError,
-            )
-        except Exception:
-            pass
     except Exception as exc:
         _logger.debug("Production guards not loaded: %s", exc)
     return result

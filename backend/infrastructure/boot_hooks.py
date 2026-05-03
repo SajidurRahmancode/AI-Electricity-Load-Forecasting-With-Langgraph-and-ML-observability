@@ -73,14 +73,15 @@ def initialize_database_and_tables(flask_app):
 def warmup_ml_models():
     """Warm-load electricity models so ``joblib.load`` runs at startup.
 
-    Triggers the lazy import of ``primary_electricity_model`` and calls
-    ``is_available()`` to force deserialization into memory.
+    Triggers ``get_primary_electricity_model`` and calls ``is_available()`` to
+    force deserialization into memory.
     """
     try:
-        from backend.services.primary_electricity_service import primary_electricity_model
+        from backend.helpers.electricity_helpers import get_primary_electricity_model
 
         try:
             logger.info("🔁 Warming primary electricity model...")
+            primary_electricity_model = get_primary_electricity_model()
             if primary_electricity_model is not None and primary_electricity_model.is_available():
                 logger.info("✅ Primary electricity model warmup successful")
             else:
