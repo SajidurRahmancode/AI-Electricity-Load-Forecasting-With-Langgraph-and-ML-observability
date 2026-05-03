@@ -1,11 +1,16 @@
-"""Electricity model helpers extracted from routes.py."""
+"""Electricity model helpers.
+
+POC version: removed canary model system and PrimaryElectricityModelService
+subclass. Path-search logic is now inline in get_primary_electricity_model().
+"""
 
 from __future__ import annotations
 
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, Optional
 
 from backend.infrastructure.auth_guard import get_request_actor
 from backend.models import db, LoadForecast, LoadForecastAudit
@@ -13,9 +18,36 @@ from backend.helpers.utils import as_float, as_int, hash_payload
 
 logger = logging.getLogger(__name__)
 
+# Ordered candidate paths — first existing file wins
+_PKL_CANDIDATES = [
+    "data/electricity_model_rf.pkl",
+    "data/electricity_load_model_rf.pkl",
+    "experiments/japan_existing_weather_electricity/electricity_model_rf.pkl",
+]
+
+
+def get_primary_electricity_model():
+    """Return the primary electricity model service (searches candidate paths)."""
+    try:
+        from backend.services.electricity_model_service import ElectricityModelService
+
+        resolved = _PKL_CANDIDATES[0]  # default
+        for candidate in _PKL_CANDIDATES:
+            if Path(candidate).exists():
+                resolved = candidate
+                break
+        else:
+            logger.warning("Electricity model artifact not found at any candidate path: %s", _PKL_CANDIDATES)
+
+        model = ElectricityModelService(pkl_path=resolved)
+        return model if model.is_available() else model  # return even if unavailable — caller handles
+    except Exception as exc:
+        logger.error("Could not load electricity model service: %s", exc)
+        return None
+
 
 def extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:
-    """Extract predicted load (MW) from *result*, trying multiple key names."""
+    """Extract predicted load (MW) from result dict."""
     if not isinstance(result, dict):
         return None
     for key in ('predicted_load_mw', 'predicted_avg_mw', 'forecast_load_mw'):
@@ -26,7 +58,7 @@ def extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:
 
 
 def infer_horizon_hours(request_data: Dict[str, Any], result: Dict[str, Any]) -> int:
-    """Derive forecast horizon in hours from request or result; default 24, clamped to [1, 336]."""
+    """Derive forecast horizon in hours from request or result; default 24."""
     hours = as_float((request_data or {}).get('horizon_hours'))
     if hours is None:
         for key in ('days', 'prediction_days', 'timeframe'):
@@ -50,9 +82,8 @@ def persist_forecast_ledger_entry(
     request_data: Dict[str, Any],
     default_location: str,
     default_method: str,
-) -> Optional[Dict[str, Any]]:
-    """Persist forecast output for auditability and deterministic feedback linking."""
-    logger.debug("Persisting forecast ledger: location=%s method=%s", default_location, default_method)
+    ) -> Optional[Dict[str, Any]]:
+    """Persist forecast output for auditability."""
     if not isinstance(result, dict) or not result.get('success'):
         return None
 
@@ -86,16 +117,7 @@ def persist_forecast_ledger_entry(
     features_payload = {
         'forecast_temp': (request_data or {}).get('forecast_temp'),
         'forecast_humidity': (request_data or {}).get('forecast_humidity'),
-        'forecast_solar': (request_data or {}).get('forecast_solar'),
-        'forecast_wind': (request_data or {}).get('forecast_wind'),
-        'forecast_rain': (request_data or {}).get('forecast_rain'),
-        'forecast_cloud': (request_data or {}).get('forecast_cloud'),
-        'belnder_forecast': (request_data or {}).get('belnder_forecast'),
-        'is_holiday': (request_data or {}).get('is_holiday'),
-        'season': (request_data or {}).get('season'),
-        'days': (request_data or {}).get('days')
-        or (request_data or {}).get('prediction_days')
-        or (request_data or {}).get('timeframe'),
+        'days': (request_data or {}).get('days') or (request_data or {}).get('prediction_days'),
     }
 
     try:
@@ -126,77 +148,8 @@ def persist_forecast_ledger_entry(
             'forecast_id': forecast_row.id,
             'forecast_datetime': forecast_row.forecast_datetime.isoformat() if forecast_row.forecast_datetime else None,
             'horizon_hours': forecast_row.horizon_hours,
-            'model_path': audit_row.model_path,
-            'model_version': audit_row.model_version,
-            'features_hash': audit_row.features_hash,
         }
     except Exception as exc:
         db.session.rollback()
-        logger.warning('⚠️ Failed to persist forecast ledger entry: %s', exc)
+        logger.warning('Failed to persist forecast ledger entry: %s', exc)
         return None
-
-
-# Lazy singleton for canary (experimental/shadow) model artifact
-_CANARY_ELECTRICITY_MODEL = None
-
-
-def get_trained_electricity_model():
-    """Lazy import for the primary trained electricity model service."""
-    try:
-        from backend.services.primary_electricity_service import primary_electricity_model
-        return primary_electricity_model
-    except Exception as exc:
-        logger.error(
-            "⚡ Could not load primary_electricity_service: %s", exc
-        )
-        return None
-
-
-def get_primary_electricity_model():
-    """Return the primary electricity model service based on env-configured priority.
-
-    ELECTRICITY_PRIMARY_SOURCE supports:
-      - trained (default) — the main production artifact
-      - canary            — experimental / shadow artifact
-    """
-    preferred = os.getenv("ELECTRICITY_PRIMARY_SOURCE", "trained").strip().lower()
-    logger.debug("Electricity model selection: preferred=%s", preferred)
-
-    def _is_ready(model):
-        return model is not None and model.is_available()
-
-    if preferred == "canary":
-        canary = get_canary_electricity_model()
-        trained = get_trained_electricity_model()
-
-        if _is_ready(canary):
-            return canary
-        if _is_ready(trained):
-            return trained
-        return canary or trained
-
-    trained = get_trained_electricity_model()
-    if _is_ready(trained):
-        return trained
-
-    canary = get_canary_electricity_model()
-    if _is_ready(canary):
-        return canary
-    return trained or canary
-
-
-def get_canary_electricity_model():
-    """Lazy model service for canary artifact side-by-side evaluation."""
-    global _CANARY_ELECTRICITY_MODEL
-    try:
-        if _CANARY_ELECTRICITY_MODEL is None:
-            from backend.services.electricity_model_service import ElectricityModelService
-
-            canary_path = os.getenv('ELECTRICITY_CANARY_MODEL_PATH', 'data/electricity_load_model_v2.pkl')
-            _CANARY_ELECTRICITY_MODEL = ElectricityModelService(pkl_path=canary_path)
-        return _CANARY_ELECTRICITY_MODEL
-    except Exception as exc:
-        logger.error("⚡ Could not load canary electricity_model_service: %s", exc)
-        return None
-
-
