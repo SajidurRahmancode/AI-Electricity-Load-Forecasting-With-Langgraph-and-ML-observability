@@ -22,7 +22,7 @@ from flask import jsonify, session
 
 from backend.infrastructure.auth_guard import require_auth
 from backend.extensions import csrf
-from backend.helpers.utils import is_truthy_env as _is_truthy_env, handle_api_errors
+from backend.helpers.utils import is_truthy_env as _is_truthy_env
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +74,7 @@ def register_electricity_routes(
         data = request.get_json(silent=True) or {}
 
         # --- Step 1: Location sanitisation via prompt-injection guard --------
-        raw_loc = data.get('location')
-        if raw_loc is not None and str(raw_loc).strip() == '':
-            return jsonify({'success': False, 'error': 'Location cannot be empty'}), 400
-        location = str(raw_loc).strip() if raw_loc else 'Tokyo'
-        
+        location = str(data.get('location', 'Tokyo')).strip() or 'Tokyo'
         sec = security_guard.validate_location(location)
         if not sec.is_safe:
             return jsonify({'success': False, 'error': sec.rejection_reason}), 400
@@ -87,9 +83,7 @@ def register_electricity_routes(
         # --- Step 2: Resolve forecast horizon (days) -------------------------
         if data.get('days') is not None:
             try:
-                days = int(data.get('days'))
-                if not (1 <= days <= 14):
-                    return jsonify({'success': False, 'error': 'days must be an integer between 1 and 14'}), 400
+                days = max(1, min(int(data.get('days', 7)), 14))
             except (TypeError, ValueError):
                 return jsonify({'success': False, 'error': 'days must be an integer between 1 and 14'}), 400
         else:
@@ -180,86 +174,91 @@ def register_electricity_routes(
             weather_source = 'request'
 
         # --- Step 5: Invoke model (orchestrated or direct) --------------------
-        common_kwargs = {
-            'location': location,
-            'days': days,
-            'forecast_temp': eff_temp,
-            'forecast_humidity': eff_humidity,
-            'forecast_solar': eff_solar,
-            'forecast_wind': eff_wind,
-            'forecast_rain': eff_rain,
-            'forecast_cloud': eff_cloud,
-            'season': data.get('season'),
-            'is_holiday': int(data.get('is_holiday', 0)),
-            'belnder_forecast': float(data.get('belnder_forecast', 1076.5)),
-            'jma_daily_features': jma_daily,
-        }
+        try:
+            common_kwargs = {
+                'location': location,
+                'days': days,
+                'forecast_temp': eff_temp,
+                'forecast_humidity': eff_humidity,
+                'forecast_solar': eff_solar,
+                'forecast_wind': eff_wind,
+                'forecast_rain': eff_rain,
+                'forecast_cloud': eff_cloud,
+                'season': data.get('season'),
+                'is_holiday': int(data.get('is_holiday', 0)),
+                'belnder_forecast': float(data.get('belnder_forecast', 1076.5)),
+                'jma_daily_features': jma_daily,
+            }
 
-        # Choose orchestrated (LangGraph 7-node DAG) or direct prediction path
-        if orchestrated and hasattr(em, 'predict_for_weather_orchestrated'):
-            obs_service = None
-            try:
-                from backend.infrastructure.ml_observability import observability as obs_service
-            except Exception:
+            # Choose orchestrated (LangGraph 7-node DAG) or direct prediction path
+            if orchestrated and hasattr(em, 'predict_for_weather_orchestrated'):
                 obs_service = None
+                try:
+                    from backend.infrastructure.ml_observability import observability as obs_service
+                except Exception:
+                    obs_service = None
 
-            result = em.predict_for_weather_orchestrated(
-                **common_kwargs,
-                observability_service=obs_service,
-            )
-        else:
-            result = em.predict_for_weather(**common_kwargs)
-
-        # --- Step 6: Method-tag assignment --------------------------------
-        # The method tag encodes: model type (rf vs other) + orchestration flag.
-        # Downstream consumers (ledger, frontend, observability) use this to
-        # distinguish how a prediction was produced.
-        default_method = 'electricity_model_primary'
-        if result.get('success'):
-            result['weather_source'] = weather_source
-            model_type = str((result.get('model_info') or {}).get('model_type', '')).lower()
-
-            if orchestrated:
-                if 'randomforest' in model_type:
-                    result['method'] = 'electricity_model_rf_primary_orchestrated'
-                else:
-                    result['method'] = 'electricity_model_primary_orchestrated'
-                default_method = 'electricity_model_primary_orchestrated'
-
+                result = em.predict_for_weather_orchestrated(
+                    **common_kwargs,
+                    observability_service=obs_service,
+                )
             else:
-                if 'randomforest' in model_type:
-                    result['method'] = 'electricity_model_rf_primary'
+                result = em.predict_for_weather(**common_kwargs)
+
+            # --- Step 6: Method-tag assignment --------------------------------
+            # The method tag encodes: model type (rf vs other) + orchestration flag.
+            # Downstream consumers (ledger, frontend, observability) use this to
+            # distinguish how a prediction was produced.
+            default_method = 'electricity_model_primary'
+            if result.get('success'):
+                result['weather_source'] = weather_source
+                model_type = str((result.get('model_info') or {}).get('model_type', '')).lower()
+
+                if orchestrated:
+                    if 'randomforest' in model_type:
+                        result['method'] = 'electricity_model_rf_primary_orchestrated'
+                    else:
+                        result['method'] = 'electricity_model_primary_orchestrated'
+                    default_method = 'electricity_model_primary_orchestrated'
+
                 else:
-                    result['method'] = 'electricity_model_primary'
+                    if 'randomforest' in model_type:
+                        result['method'] = 'electricity_model_rf_primary'
+                    else:
+                        result['method'] = 'electricity_model_primary'
 
-            # --- Step 7: Persist to forecast ledger (LoadForecast + audit) ---
-            ledger_entry = persist_forecast_ledger_entry(
-                result=result,
-                request_data=data,
-                default_location=location,
-                default_method=result.get('method') or default_method,
-            )
-            if ledger_entry:
-                result.update(ledger_entry)
+                # --- Step 7: Persist to forecast ledger (LoadForecast + audit) ---
+                ledger_entry = persist_forecast_ledger_entry(
+                    result=result,
+                    request_data=data,
+                    default_location=location,
+                    default_method=result.get('method') or default_method,
+                )
+                if ledger_entry:
+                    result.update(ledger_entry)
 
-        if result.get('success'):
-            logger.info(
-                'Electricity prediction success user_id=%s location=%s days=%s avg_mw=%s orchestrated=%s',
-                user_id,
-                location,
-                days,
-                result.get('predicted_avg_mw'),
-                orchestrated,
-            )
-        else:
-            logger.error(
-                'Electricity prediction failed user_id=%s error=%s orchestrated=%s',
-                user_id,
-                result.get('error'),
-                orchestrated,
-            )
+            if result.get('success'):
+                logger.info(
+                    'Electricity prediction success user_id=%s location=%s days=%s avg_mw=%s orchestrated=%s',
+                    user_id,
+                    location,
+                    days,
+                    result.get('predicted_avg_mw'),
+                    orchestrated,
+                )
+            else:
+                logger.error(
+                    'Electricity prediction failed user_id=%s error=%s orchestrated=%s',
+                    user_id,
+                    result.get('error'),
+                    orchestrated,
+                )
 
-        return jsonify(result), 200 if result.get('success') else 500
+            return jsonify(result), 200 if result.get('success') else 500
+
+        except Exception as e:
+            logger.error('Electricity load prediction error: %s', e)
+            return jsonify({'success': False, 'error': str(e)}), 500
 
     # ------------------------------------------------------------------
     # Route definitions — three POST prediction endpoints + one GET status
@@ -268,7 +267,6 @@ def register_electricity_routes(
     @api.route('/forecast/electricity', methods=['POST'])
     @csrf.exempt
     @require_auth
-    @handle_api_errors(logger)
     def forecast_electricity_load():
         """``POST /api/forecast/electricity`` — predict via LangGraph orchestration.
 
@@ -280,7 +278,6 @@ def register_electricity_routes(
     @api.route('/forecast/electricity-orchestrated', methods=['POST'])
     @csrf.exempt
     @require_auth
-    @handle_api_errors(logger)
     def forecast_electricity_load_orchestrated():
         """``POST /api/forecast/electricity-orchestrated`` — LangGraph orchestrated forecast.
 
@@ -292,7 +289,6 @@ def register_electricity_routes(
     @api.route('/electricity/predict', methods=['POST'])
     @csrf.exempt
     @require_auth
-    @handle_api_errors(logger)
     def predict_electricity_load():
         """``POST /api/electricity/predict`` — direct (non-orchestrated) prediction.
 

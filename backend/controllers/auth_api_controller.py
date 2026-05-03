@@ -10,7 +10,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt_identity
 from backend.models import db, User
 from backend.extensions import csrf
-from backend.helpers.utils import validate_email, validate_password
+from backend.controllers.auth_controller import validate_email, validate_password
 import logging
 
 auth_api_bp = Blueprint('auth_api', __name__)

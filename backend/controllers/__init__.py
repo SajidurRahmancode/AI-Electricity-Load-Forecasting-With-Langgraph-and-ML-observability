@@ -48,10 +48,10 @@ from backend.helpers.electricity_helpers import (
 
 register_electricity_routes(
     api,
-    get_primary_electricity_model=lambda: _get_primary_electricity_model(),
-    get_canary_electricity_model=lambda: _get_canary_electricity_model(),
-    get_trained_electricity_model=lambda: _get_trained_electricity_model(),
-    persist_forecast_ledger_entry=lambda *args, **kwargs: _persist_forecast_ledger_entry(*args, **kwargs),
+    get_primary_electricity_model=_get_primary_electricity_model,
+    get_canary_electricity_model=_get_canary_electricity_model,
+    get_trained_electricity_model=_get_trained_electricity_model,
+    persist_forecast_ledger_entry=_persist_forecast_ledger_entry,
 )
 
 # 3. JMA weather scraper endpoints
