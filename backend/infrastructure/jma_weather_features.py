@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -39,8 +40,23 @@ def _match_prefecture(location: str) -> Optional[str]:
     if not raw:
         return None
 
+    strict_mode = os.getenv("JMA_STRICT_LOCATION_MATCH", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
     # Exact match (case-insensitive)
     lower = raw.lower()
+
+    # Strict mode intentionally avoids generic substring matching to reduce
+    # accidental non-Tokyo matches in Tokyo-only deployments.
+    if strict_mode:
+        if "tokyo" in lower and "Tokyo" in PREFECTURE_CONFIGS:
+            return "Tokyo"
+        for name in PREFECTURE_CONFIGS:
+            if name.lower() == lower:
+                return name
+        return None
+
     for name in PREFECTURE_CONFIGS:
         if name.lower() == lower:
             return name

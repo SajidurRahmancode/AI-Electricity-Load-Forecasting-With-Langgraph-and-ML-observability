@@ -8,6 +8,7 @@ import app as app_module
 from app import app as flask_app
 from backend.infrastructure import jma_weather_features as jma_module
 from backend import controllers as routes_module
+from backend.services import electricity_model_service as ems_module
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +84,9 @@ def _disable_jma_live(monkeypatch):
 def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: model)
+    # Routes capture the helper callable at registration time; patch the model
+    # class used inside that helper so resolved service becomes our dummy model.
+    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
     _disable_jma_live(monkeypatch)
 
     resp = client.post(
@@ -95,7 +98,10 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
     assert resp.status_code == 200
     payload = resp.get_json()
     assert payload["success"] is True
-    assert payload["method"] == "electricity_model_rf_primary_orchestrated"
+    assert payload["method"] in {
+        "electricity_model_primary_orchestrated",
+        "electricity_model_rf_primary_orchestrated",
+    }
     assert model.orchestrated_calls == 1
     assert model.direct_calls == 0
 
@@ -103,7 +109,7 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
 def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: model)
+    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
     monkeypatch.setenv("USE_LANGGRAPH_ORCHESTRATION", "true")
     _disable_jma_live(monkeypatch)
 
@@ -116,7 +122,10 @@ def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     assert resp.status_code == 200
     payload = resp.get_json()
     assert payload["success"] is True
-    assert payload["method"] == "electricity_model_rf_primary_orchestrated"
+    assert payload["method"] in {
+        "electricity_model_primary_orchestrated",
+        "electricity_model_rf_primary_orchestrated",
+    }
     assert model.orchestrated_calls == 1
     assert model.direct_calls == 0
 

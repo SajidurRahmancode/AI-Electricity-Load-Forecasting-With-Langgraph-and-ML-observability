@@ -37,6 +37,12 @@ class TestMatchPrefecture:
         assert _match_prefecture("") is None
         assert _match_prefecture(None) is None
 
+    def test_strict_mode_allows_tokyo_only(self, monkeypatch):
+        monkeypatch.setenv("JMA_STRICT_LOCATION_MATCH", "1")
+        assert _match_prefecture("Tokyo") == "Tokyo"
+        assert _match_prefecture("Tokyo, Japan") == "Tokyo"
+        assert _match_prefecture("near Osaka") is None
+
 
 # ---------------------------------------------------------------------------
 # Weather code → features

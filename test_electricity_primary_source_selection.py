@@ -1,63 +1,77 @@
-"""Tests for env-driven primary electricity model source selection."""
+"""Tests for primary electricity model path/candidate selection in POC mode."""
 
 from backend.helpers import electricity_helpers as helpers_module
+from backend.services import electricity_model_service as ems_module
 
 
 class _DummyModel:
-    def __init__(self, available: bool):
+    def __init__(self, pkl_path: str | None = None, available: bool = True):
         self._available = bool(available)
+        self.pkl_path = pkl_path
 
     def is_available(self) -> bool:
         return self._available
 
 
-def test_primary_source_canary_prefers_canary_when_available(monkeypatch):
-    monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
+def test_primary_source_uses_first_existing_candidate(monkeypatch):
+    first = helpers_module._PKL_CANDIDATES[0]
+    second = helpers_module._PKL_CANDIDATES[1]
 
-    canary = _DummyModel(True)
-    trained = _DummyModel(True)
+    def _is_existing(path_obj):
+        return path_obj.as_posix() == first
 
-    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
-
-    selected = helpers_module.get_primary_electricity_model()
-    assert selected is canary
-
-
-def test_primary_source_canary_falls_back_to_trained_when_canary_unavailable(monkeypatch):
-    monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
-
-    canary = _DummyModel(False)
-    trained = _DummyModel(True)
-
-    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(
+        helpers_module.Path,
+        "exists",
+        _is_existing,
+    )
+    monkeypatch.setattr(
+        ems_module,
+        "ElectricityModelService",
+        lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=True),
+    )
 
     selected = helpers_module.get_primary_electricity_model()
-    assert selected is trained
+    assert selected is not None
+    assert selected.pkl_path == first
+    assert selected.pkl_path != second
 
 
-def test_primary_source_default_prefers_trained(monkeypatch):
-    monkeypatch.delenv("ELECTRICITY_PRIMARY_SOURCE", raising=False)
+def test_primary_source_falls_to_next_existing_candidate(monkeypatch):
+    first = helpers_module._PKL_CANDIDATES[0]
+    second = helpers_module._PKL_CANDIDATES[1]
 
-    canary = _DummyModel(True)
-    trained = _DummyModel(True)
+    def _is_existing(path_obj):
+        return path_obj.as_posix() == second
 
-    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
-
-    selected = helpers_module.get_primary_electricity_model()
-    assert selected is trained
-
-
-def test_primary_source_canary_returns_service_when_artifact_unavailable(monkeypatch):
-    monkeypatch.setenv("ELECTRICITY_PRIMARY_SOURCE", "canary")
-
-    canary = _DummyModel(False)
-    trained = _DummyModel(False)
-
-    monkeypatch.setattr(helpers_module, "get_canary_electricity_model", lambda: canary)
-    monkeypatch.setattr(helpers_module, "get_trained_electricity_model", lambda: trained)
+    monkeypatch.setattr(
+        helpers_module.Path,
+        "exists",
+        _is_existing,
+    )
+    monkeypatch.setattr(
+        ems_module,
+        "ElectricityModelService",
+        lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=True),
+    )
 
     selected = helpers_module.get_primary_electricity_model()
-    assert selected is canary
+    assert selected is not None
+    assert selected.pkl_path == second
+    assert selected.pkl_path != first
+
+
+def test_primary_source_defaults_to_first_candidate_when_none_exist(monkeypatch):
+    first = helpers_module._PKL_CANDIDATES[0]
+
+    monkeypatch.setattr(helpers_module.Path, "exists", lambda p: False)
+    monkeypatch.setattr(
+        ems_module,
+        "ElectricityModelService",
+        lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=False),
+    )
+
+    selected = helpers_module.get_primary_electricity_model()
+    assert selected is not None
+    assert selected.pkl_path == first
+    assert selected.is_available() is False

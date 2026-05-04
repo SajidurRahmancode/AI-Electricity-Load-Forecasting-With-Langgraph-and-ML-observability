@@ -228,7 +228,11 @@ class TestRateLimiterIntegration:
     """Verify the rate limiter doesn't bleed state between unit test calls."""
 
     def test_isolated_users_independent_buckets(self):
-        from backend.infrastructure.rate_limiter import TokenBucketRateLimiter
+        module = pytest.importorskip(
+            "backend.infrastructure.rate_limiter",
+            reason="POC removed rate limiter component",
+        )
+        TokenBucketRateLimiter = module.TokenBucketRateLimiter
         rl = TokenBucketRateLimiter()
         allowed_a, _ = rl.check("user_a_iso", "authenticated")
         allowed_b, _ = rl.check("user_b_iso", "authenticated")
@@ -236,7 +240,11 @@ class TestRateLimiterIntegration:
         assert allowed_b is True
 
     def test_retry_after_header_on_rejection(self):
-        from backend.infrastructure.rate_limiter import TokenBucketRateLimiter
+        module = pytest.importorskip(
+            "backend.infrastructure.rate_limiter",
+            reason="POC removed rate limiter component",
+        )
+        TokenBucketRateLimiter = module.TokenBucketRateLimiter
         rl = TokenBucketRateLimiter()
         uid = "retry_header_user"
         # Exhaust the anonymous limit

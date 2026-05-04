@@ -30,8 +30,7 @@ class ConstantPipeline:
 
 
 def test_predict_returns_degraded_success_when_model_missing(tmp_path):
-    svc = ElectricityModelService()
-    svc.PKL_PATH = str(tmp_path / "missing_model.pkl")
+    svc = ElectricityModelService(pkl_path=str(tmp_path / "missing_model.pkl"))
 
     out = svc.predict(
         location="Tokyo",
@@ -74,8 +73,7 @@ def test_predict_succeeds_with_mape_band_fallback(tmp_path):
 
 
 def test_predict_for_weather_propagates_degraded_contract(tmp_path):
-    svc = ElectricityModelService()
-    svc.PKL_PATH = str(tmp_path / "missing_model.pkl")
+    svc = ElectricityModelService(pkl_path=str(tmp_path / "missing_model.pkl"))
 
     out = svc.predict_for_weather(location="Osaka", days=2)
 

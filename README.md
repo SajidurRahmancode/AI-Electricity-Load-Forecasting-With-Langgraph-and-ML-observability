@@ -247,6 +247,12 @@ DB_PASSWORD=
 
 # LangGraph Orchestration (enabled — all electricity forecasts use the 7-node graph)
 USE_LANGGRAPH_ORCHESTRATION=true
+
+# JMA scope controls (optional)
+# Force scraper scope to Tokyo only
+JMA_SCRAPER_SCOPE=tokyo_only
+# Strict location mapping: when true, only Tokyo-style matches are accepted
+JMA_STRICT_LOCATION_MATCH=false
 ```
 
 > **Important**: All configuration values must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — values in `backend/.env` are not auto-loaded.
