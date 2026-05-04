@@ -100,7 +100,7 @@ start_app.ps1
 generate_docs.py
 frontend/README.md
 /experiments
-/Overleaf tex
+
 Overleaf tex.zip
 /docs/diagrams
 Overleaf.pdf

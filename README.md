@@ -1,6 +1,6 @@
 # ⚡ AI-Powered Electricity Load Forecasting App
 
-A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph-orchestrated ML forecast pipeline, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 3–14 days.
+A comprehensive Flask application for **electricity load forecasting driven by weather**, featuring a LangGraph-orchestrated ML forecast pipeline, rate limiting, prompt-injection protection, ML observability, and structured day-card forecasts for 1–7 days.
 
 ![Forecast Dashboard](Weather.png)
 
@@ -92,7 +92,7 @@ flowchart LR
 - **🌏 JMA Weather Pipeline**: Just-in-time Japan Meteorological Agency scraping with per-day feature extraction (temp interpolation, cloud cover, rain, solar, humidity estimation)
 
 ### User Experience
-- **🃏 Structured Day Cards**: Every forecast (3–14 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
+- **🃏 Structured Day Cards**: Every forecast (1–7 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
 - **Modern UI**: Bootstrap 5 responsive design with agent insight panels
 - **Method Selection**: Interactive dropdown for forecast configuration
 - **Pipeline Trace Visualization**: Per-node timing bars, success/fail indicators, route decision and JMA source badges
@@ -463,7 +463,7 @@ python app.py  # Will show detailed debug information
 ## 🔮 Future Roadmap
 
 ### ✅ Completed (Feb–Apr 2026)
-- **✅ Extended Forecasts**: 3–14 day structured day cards
+- **✅ Extended Forecasts**: 1–7 day structured day cards
 - **✅ Rate Limiting + Prompt Security**: Token bucket + 18-pattern injection protection
 - **✅ ML Observability**: JSONL tracing + rolling p50/p95/p99 metrics
 - **✅ JMA Weather Integration**: Live JMA scraping → model features (temp, humidity, cloud, rain, solar) with per-day interpolation
@@ -511,7 +511,7 @@ flowchart TD
     M -->|Fail| Z2[Reject — keep current model]
     M -->|Pass| N{Artifact pin — new MAE <= existing?}
     N -->|Worse| Z2
-    N -->|Better or equal| O["Save electricity_model_rf.pkl"]
+    N -->|Better or equal| O["Save electricity_model.pkl"]
     O --> P[register_retrain_result — reset breach counter]
 ```
 
