@@ -586,7 +586,7 @@ python -m backend.ml.import_tepco_historical --weather-cache-only  # only cached
 
 ### During Training (one-time):
 ```
-import_tepco_historical.py     → data/real_training_data.csv
+import_tepco_historical.py     → data/real_training_data.csv (35,496 rows)
          │
 data_loader.py                 → loads CSV into DataFrame
          │
