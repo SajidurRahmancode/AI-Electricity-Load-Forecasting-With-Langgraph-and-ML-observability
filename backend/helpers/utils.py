@@ -65,13 +65,13 @@ def hash_payload(payload: Any) -> str:
 
 
 def get_production_guards() -> dict:
-    """Return a dict with all production guard instances.
+    """Return a dict with all production guard instances for POC.
 
     Callers pick the subset they need::
 
         guards = get_production_guards()
-        if guards['active']:
-            guards['rate_limiter'].check(...)
+        if 'observability' in guards['active']:
+            guards['observability'].log_event(...)
     """
     import logging
     _logger = logging.getLogger(__name__)
@@ -79,8 +79,6 @@ def get_production_guards() -> dict:
     result: dict[str, Any] = {
         'active': [],
         'observability': None,
-        'rate_limiter': None,
-        'security_guard': None,
         'pydantic_available': False,
         'ValidationError': Exception,
     }
