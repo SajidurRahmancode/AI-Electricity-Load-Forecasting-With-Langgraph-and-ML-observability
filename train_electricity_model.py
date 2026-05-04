@@ -43,7 +43,7 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
+from backend.ml.backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
 from backend.ml.data_loader import load_training_dataframe
 from backend.ml.data_quality_gates import assert_training_quality
 from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES, build_features

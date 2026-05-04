@@ -413,8 +413,7 @@ class TestRunEndToEnd:
     def test_no_slots_succeed_returns_failure(self, tmp_path):
         """When model artifact is missing, all slots produce heuristic fallback
         (which still succeeds), so we need to simulate total failure differently."""
-        svc = ElectricityModelService()
-        svc.PKL_PATH = str(tmp_path / "nonexistent.pkl")
+        svc = ElectricityModelService(pkl_path=str(tmp_path / "nonexistent.pkl"))
 
         pipe = ForecastPipeline(
             svc, "Tokyo", days=1,
@@ -467,8 +466,7 @@ class TestPredictForWeatherDelegation:
         assert "model_info" in out
 
     def test_degraded_contract_preserved(self, tmp_path):
-        svc = ElectricityModelService()
-        svc.PKL_PATH = str(tmp_path / "missing_model.pkl")
+        svc = ElectricityModelService(pkl_path=str(tmp_path / "missing_model.pkl"))
 
         out = svc.predict_for_weather(location="Osaka", days=2)
 

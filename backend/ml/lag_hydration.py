@@ -45,6 +45,15 @@ def query_recent_actual_loads(
     """
     log.log(5, "⚡ query_recent_actual_loads location=%s as_of=%s lookback=%dh", location, as_of, lookback_hours)
     try:
+        from flask import has_app_context
+    except Exception:
+        has_app_context = lambda: False
+
+    if not has_app_context():
+        log.log(5, "⚡ Skipping lag hydration DB lookup (no Flask app context)")
+        return []
+
+    try:
         from backend.models import LoadForecast
         from sqlalchemy import func
 

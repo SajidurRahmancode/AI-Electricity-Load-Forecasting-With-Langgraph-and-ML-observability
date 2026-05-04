@@ -2,9 +2,7 @@
 
 Primary goals:
 - Keep a single, testable implementation of access checks.
-- Support both classic session-based auth and JWT-based auth so that
-  tools like curl or external clients can authenticate without
-  scraping HTML forms.
+- Enforce classic session-based auth consistently across API routes.
 
 Typical usage::
 
@@ -21,7 +19,6 @@ import logging
 from functools import wraps
 
 from flask import session, jsonify, g
-from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
 
 logger = logging.getLogger(__name__)
 
@@ -29,33 +26,13 @@ logger = logging.getLogger(__name__)
 def require_auth(f):
     """Decorator that enforces authentication.
 
-    Preferred order:
-    1. If a Flask session already has ``user_id`` set, use it.
-    2. Otherwise, try to validate a JWT from the request headers
-       (``Authorization: Bearer <token>``). On success, mirror the
-       identity into the session for downstream helpers.
-    3. If neither is present, return a 401 JSON response.
+    Requires a Flask session containing ``user_id``.
+    If absent, returns a 401 JSON response.
     """
 
     @wraps(f)
     def decorated(*args, **kwargs):
         if 'user_id' in session:
-            return f(*args, **kwargs)
-
-        # Fallback: accept a valid JWT instead of a session cookie.
-        try:
-            verify_jwt_in_request(optional=True)
-            identity = get_jwt_identity()
-        except Exception:
-            identity = None
-
-        if identity is not None:
-            session['user_id'] = identity
-            logger.debug(
-                "Authenticated via JWT user_id=%s for %s",
-                identity,
-                f.__name__,
-            )
             return f(*args, **kwargs)
 
         logger.debug("Unauthenticated request to %s", f.__name__)

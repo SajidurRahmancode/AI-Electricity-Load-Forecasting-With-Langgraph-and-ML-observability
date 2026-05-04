@@ -176,12 +176,7 @@ class TestChartLifecycle:
             "previous chart instance — risks canvas overlay / memory leak"
         )
 
-    def test_comparison_chart_destroys_previous(self):
+    def test_comparison_chart_removed_in_poc(self):
         source = _read(_JS_DIR / "forecast.js")
         init_match = source.find("function _initComparisonChart")
-        assert init_match != -1, "_initComparisonChart not found"
-        fn_body = source[init_match : init_match + 600]
-        assert ".destroy()" in fn_body, (
-            "_initComparisonChart does not call .destroy() on the "
-            "previous chart instance — risks canvas overlay / memory leak"
-        )
+        assert init_match == -1, "_initComparisonChart should be removed in POC mode"

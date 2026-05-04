@@ -92,12 +92,34 @@ class JMAScraperService:
     # ------------------------------------------------------------------
 
     def _get_configured_prefectures(self) -> dict:
-        """Return only the prefectures listed in JMA_SCRAPER_PREFECTURES env var."""
+        """Resolve scraper prefecture scope from env flags.
+
+        Compatibility defaults to all ``PREFECTURE_CONFIGS``. If
+        ``JMA_SCRAPER_PREFECTURES`` is set, it filters that set. If
+        ``JMA_SCRAPER_SCOPE`` requests Tokyo-only mode, Tokyo is forced as
+        the active scope to keep behavior explicit and deterministic.
+        """
+        configured = dict(PREFECTURE_CONFIGS)
+
         env_val = os.getenv("JMA_SCRAPER_PREFECTURES", "")
         if env_val:
             names = [n.strip() for n in env_val.split(",") if n.strip()]
-            return {k: v for k, v in PREFECTURE_CONFIGS.items() if k in names}
-        return PREFECTURE_CONFIGS  # default: all
+            configured = {k: v for k, v in configured.items() if k in names}
+
+        scope = os.getenv("JMA_SCRAPER_SCOPE", "").strip().lower()
+        if scope in {"tokyo", "tokyo_only", "tokyo-first", "tokyo_first"}:
+            tokyo = PREFECTURE_CONFIGS.get("Tokyo")
+            if tokyo:
+                return {"Tokyo": tokyo}
+
+        if configured:
+            return configured
+
+        logger.warning(
+            "No valid JMA prefectures configured; falling back to Tokyo"
+        )
+        tokyo = PREFECTURE_CONFIGS.get("Tokyo")
+        return {"Tokyo": tokyo} if tokyo else dict(PREFECTURE_CONFIGS)
 
     # ------------------------------------------------------------------
     # Core scraping methods

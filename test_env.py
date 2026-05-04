@@ -65,6 +65,12 @@ def test_jma_env_defaults_are_sane(clean_env):
     )
     assert "Tokyo" in prefectures
 
+    scope = os.getenv("JMA_SCRAPER_SCOPE", "").strip().lower()
+    assert scope == ""
+
+    strict = os.getenv("JMA_STRICT_LOCATION_MATCH", "false").strip().lower()
+    assert strict == "false"
+
 
 def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
     """Boot hooks should not run in debug reloader parent process."""

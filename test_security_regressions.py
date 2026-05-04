@@ -2,16 +2,13 @@
 
 Covers:
 - Global exception sanitization (no raw internal exception leakage)
-- Owner/admin authorization boundaries in JWT route handlers
+- POC surface reduction for removed JWT user CRUD endpoints
 """
-
-from types import SimpleNamespace
 
 import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import controllers as routes_module
 from backend.controllers import user_controller as auth_routes_module
 
 
@@ -24,15 +21,6 @@ def client():
 
     with flask_app.test_client() as test_client:
         yield test_client
-
-
-def _unwrap_response(result):
-    """Normalize Flask view return values into (response, status_code)."""
-    if isinstance(result, tuple):
-        response = result[0]
-        status_code = result[1]
-        return response, status_code
-    return result, result.status_code
 
 
 def test_global_500_is_sanitized(client, monkeypatch):
@@ -106,69 +94,13 @@ def test_non_api_500_prefers_html_response(client, monkeypatch):
     assert "page exploded" in body
 
 
-def test_non_owner_cannot_access_other_user_profile(monkeypatch):
-    """Non-admin users must receive 403 when accessing another user profile."""
-    actor = SimpleNamespace(id=1, email="student@example.com")
-    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: actor)
-
-    with flask_app.test_request_context("/api/users/2", method="GET"):
-        result = flask_app.view_functions["api.get_user"].__wrapped__(2)
-
-    response, status_code = _unwrap_response(result)
-    assert status_code == 403
-    assert response.get_json()["message"] == "Forbidden: insufficient privileges"
+def test_removed_user_profile_endpoint_returns_404(client):
+    """POC removed JWT user CRUD; /api/users/<id> should not be routable."""
+    response = client.get("/api/users/2")
+    assert response.status_code == 404
 
 
-def test_non_owner_cannot_update_another_user(monkeypatch):
-    """Non-admin users must receive 403 when updating another user's profile."""
-    actor = SimpleNamespace(id=1, email="student@example.com")
-    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: actor)
-
-    with flask_app.test_request_context(
-        "/api/users/2",
-        method="PUT",
-        json={"username": "hacked"},
-    ):
-        result = flask_app.view_functions["api.update_user"].__wrapped__(2)
-
-    response, status_code = _unwrap_response(result)
-    assert status_code == 403
-    assert response.get_json()["message"] == "Forbidden: insufficient privileges"
-
-
-def test_admin_can_access_other_user_profile(monkeypatch):
-    """Admin users should pass owner/admin gate and read other users."""
-
-    class _DummyQuery:
-        def get_or_404(self, user_id):
-            return SimpleNamespace(
-                id=user_id,
-                username="target",
-                email="target@example.com",
-                is_active=True,
-                created_at=None,
-                to_dict=lambda: {
-                    "id": user_id,
-                    "username": "target",
-                    "email": "target@example.com",
-                    "is_active": True,
-                    "created_at": None,
-                },
-            )
-
-    class _DummyUserModel:
-        query = _DummyQuery()
-
-    admin_actor = SimpleNamespace(id=1, email="admin@example.com")
-    monkeypatch.setenv("ADMIN_EMAILS", "admin@example.com")
-    monkeypatch.setattr(auth_routes_module, "_get_jwt_user", lambda: admin_actor)
-    monkeypatch.setattr(auth_routes_module, "User", _DummyUserModel)
-
-    with flask_app.test_request_context("/api/users/2", method="GET"):
-        result = flask_app.view_functions["api.get_user"].__wrapped__(2)
-
-    response, status_code = _unwrap_response(result)
-    assert status_code == 200
-    payload = response.get_json()
-    assert payload["id"] == 2
-    assert payload["email"] == "target@example.com"
+def test_removed_user_update_endpoint_returns_404(client):
+    """POC removed JWT user CRUD update endpoint."""
+    response = client.put("/api/users/2", json={"username": "hacked"})
+    assert response.status_code == 404

@@ -2,8 +2,8 @@
 
 Exposes endpoints for checking scraper status, triggering manual scrapes,
 retrieving latest forecast data per prefecture, and listing configured
-prefectures.  All endpoints are session-or-JWT authenticated via
-``@require_auth``.  The actual scraping logic lives in
+prefectures.  All endpoints are session-authenticated via ``@require_auth``.
+The actual scraping logic lives in
 ``backend.services.jma_scraper_service``.
 """
 
@@ -46,7 +46,7 @@ def register_scraper_routes(api):
 
         Returns 200 with scraper status dict (last run time, cache stats, etc.)
         or 503 if the scraper service failed to initialise.
-        Auth: session or JWT.
+        Auth: session.
         """
         try:
             scraper = _get_jma_scraper()
@@ -73,7 +73,7 @@ def register_scraper_routes(api):
         Request JSON (optional): ``{prefectures: ["Tokyo", "Osaka", ...]}``.
         If omitted, scrapes all configured prefectures.  Returns 200 with a
         result dict containing per-prefecture success/failure counts.
-        Auth: session or JWT.  CSRF-exempt.
+        Auth: session.  CSRF-exempt.
         """
         try:
             scraper = _get_jma_scraper()
@@ -104,7 +104,7 @@ def register_scraper_routes(api):
         Path param ``prefecture`` is title-cased before lookup (e.g. "tokyo" → "Tokyo").
         Returns 200 with forecast data and day count, or 404 if no data exists
         for the requested prefecture (includes the list of available prefectures
-        in the error payload).  Auth: session or JWT.
+        in the error payload).  Auth: session.
         """
         try:
             scraper = _get_jma_scraper()
@@ -142,7 +142,7 @@ def register_scraper_routes(api):
         Returns 200 with ``{configured: [...], available: [...]}``.
         ``configured`` = prefectures the running scraper instance tracks.
         ``available`` = all prefectures defined in ``PREFECTURE_CONFIGS``.
-        Auth: session or JWT.
+        Auth: session.
         """
         try:
             from backend.services.jma_scraper_service import PREFECTURE_CONFIGS

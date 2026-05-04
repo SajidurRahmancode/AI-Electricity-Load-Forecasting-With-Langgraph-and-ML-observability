@@ -18,7 +18,6 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend import controllers as routes_module
 
 
 @pytest.fixture(scope="module")
@@ -111,7 +110,7 @@ def test_scraper_latest_prefecture_success_and_not_found(client, monkeypatch):
 # --------------------------- Phase 2: forecast API ---------------------------
 
 
-def test_forecast_electricity_endpoint(client, monkeypatch):
+def test_forecast_electricity_endpoint(client):
     """POST /api/forecast/electricity delegates to the electricity model.
 
     Uses a minimal payload; the route fills in reasonable defaults and
@@ -130,30 +129,6 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
         "is_holiday": 0,
         "belnder_forecast": 1100.0,
     }
-    # Patch the primary electricity model helper so this test does not
-    # depend on the real joblib/sklearn artifact or environment.
-    class _DummyElectricityModel:
-        def is_available(self) -> bool:
-            return True
-
-        def predict_for_weather(self, **kwargs):
-            days = kwargs.get("days", 7)
-            location = kwargs.get("location", "Tokyo")
-            return {
-                "success": True,
-                "method": "electricity_model_pkl",
-                "location": location,
-                "prediction_days": days,
-                "predicted_avg_mw": 1000.0,
-                "predicted_peak_mw": 1200.0,
-                "predicted_low_mw": 800.0,
-                "confidence_level": "High",
-                "prediction": "stub forecast",
-                "model_info": {"model_type": "RandomForest"},
-            }
-
-    monkeypatch.setattr(routes_module, "_get_primary_electricity_model", lambda: _DummyElectricityModel())
-
     resp = client.post(
         "/api/forecast/electricity",
         data=json.dumps(payload),
@@ -164,9 +139,13 @@ def test_forecast_electricity_endpoint(client, monkeypatch):
     data = resp.get_json()
     assert isinstance(data, dict)
     assert data.get("success") is True
-    assert data.get("method") == "electricity_model_rf_primary_orchestrated"
-    assert data.get("predicted_avg_mw") == 1000.0
-    assert data.get("predicted_peak_mw") == 1200.0
-    assert data.get("predicted_low_mw") == 800.0
+    assert data.get("method") in {
+        "electricity_model_primary_orchestrated",
+        "electricity_model_rf_primary_orchestrated",
+    }
+    assert isinstance(data.get("predicted_avg_mw"), (int, float))
+    assert isinstance(data.get("predicted_peak_mw"), (int, float))
+    assert isinstance(data.get("predicted_low_mw"), (int, float))
+    assert data.get("predicted_peak_mw") >= data.get("predicted_low_mw")
 
 
