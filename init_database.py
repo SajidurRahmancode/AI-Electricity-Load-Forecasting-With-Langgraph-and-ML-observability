@@ -23,8 +23,9 @@ def create_database_if_not_exists():
             user=DB_USER,
             password=DB_PASSWORD,
             charset='utf8mb4',
-            cursorclass=pymysql.cursors.DictCursor
-        )
+            cursorclass=pymysql.cursors.DictCursor #
+            
+            )
         
         with connection.cursor() as cursor:
             # Create database if it doesn't exist
