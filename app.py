@@ -62,6 +62,27 @@ def create_app():
     db_url = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
     logger.info("Database: %s@%s:%s/%s", DB_USER, DB_HOST, DB_PORT, DB_NAME)
 
+    # Ensure the database itself exists before SQLAlchemy connects to it.
+    # MySQL raises OperationalError 1049 if the DB doesn't exist; this block
+    # handles a fresh environment without requiring a separate init step.
+    try:
+        import pymysql
+        _conn = pymysql.connect(
+            host=DB_HOST, port=int(DB_PORT),
+            user=DB_USER, password=DB_PASSWORD,
+            charset='utf8mb4',
+        )
+        with _conn.cursor() as _cur:
+            _cur.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        _conn.commit()
+        _conn.close()
+        logger.info("Database '%s' ensured", DB_NAME)
+    except Exception as _e:
+        logger.warning("Could not auto-create database '%s': %s", DB_NAME, _e)
+
     app.config['SQLALCHEMY_DATABASE_URI'] = db_url
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {

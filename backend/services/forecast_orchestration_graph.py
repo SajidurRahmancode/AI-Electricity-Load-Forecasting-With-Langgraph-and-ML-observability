@@ -200,14 +200,7 @@ class ForecastOrchestrationGraph:
                 "next": "route_model_path",
             },
         )
-        workflow.add_conditional_edges(
-            "route_model_path",
-            self._route_model_choice,
-            {
-                "full_model": "run_predictions",
-                "degraded_path": "run_predictions",
-            },
-        )
+        workflow.add_edge("route_model_path", "run_predictions")
         workflow.add_conditional_edges(
             "run_predictions",
             self._route_after_predictions,
@@ -292,11 +285,6 @@ class ForecastOrchestrationGraph:
     def _route_after_weather(state: ForecastOrchestraState) -> str:
         """Conditional edge: 'retry' if JMA resolution should be retried, else 'next'."""
         return "retry" if state.get("retry_weather") else "next"
-
-    @staticmethod
-    def _route_model_choice(state: ForecastOrchestraState) -> str:
-        """Conditional edge: 'full_model' or 'degraded_path'."""
-        return state.get("route_decision") or "full_model"
 
     @staticmethod
     def _route_after_predictions(state: ForecastOrchestraState) -> str:
