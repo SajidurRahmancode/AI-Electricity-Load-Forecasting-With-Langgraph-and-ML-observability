@@ -141,21 +141,10 @@ class ForecastPipeline:
 
         day_temp = day_jma.get("forecast_temp", ft) if day_jma else ft
         day_humidity = day_jma.get("forecast_humidity", fh) if day_jma else fh
-        day_cloud = (
-            day_jma.get("forecast_cloud", self._extra.get("forecast_cloud"))
-            if day_jma
-            else self._extra.get("forecast_cloud")
-        )
-        day_solar = (
-            day_jma.get("forecast_solar", self._extra.get("forecast_solar"))
-            if day_jma
-            else self._extra.get("forecast_solar")
-        )
-        day_rain = (
-            day_jma.get("forecast_rain", self._extra.get("forecast_rain"))
-            if day_jma
-            else self._extra.get("forecast_rain")
-        )
+        _get = lambda k: day_jma.get(k, self._extra.get(k)) if day_jma else self._extra.get(k)
+        day_cloud = _get("forecast_cloud")
+        day_solar = _get("forecast_solar")
+        day_rain  = _get("forecast_rain")
 
         temp_min = day_jma.get("_temp_min", day_temp - 4.0) if day_jma else day_temp - 4.0
         temp_max = day_jma.get("_temp_max", day_temp + 4.0) if day_jma else day_temp + 4.0

@@ -1,26 +1,21 @@
 """Bulk-import historical TEPCO hourly demand from CSV files.
 
 Reads all ``data/tepco_raw/*.csv`` files (Shift-JIS daily demand CSVs),
-converts units (万kW → MW), enriches with real hourly weather from
-Open-Meteo's Historical Weather API, and writes a training-ready CSV to
-``data/real_training_data.csv`` that the retrain pipeline consumes via
-``RETRAIN_REAL_DATA_PATH``.
+converts units (万kW → MW), enriches with monthly-average weather fallbacks,
+and writes a training-ready CSV to ``data/real_training_data.csv`` that the
+retrain pipeline consumes via ``RETRAIN_REAL_DATA_PATH``.
 
 Usage::
 
     python -m backend.ml.import_tepco_historical
-    python -m backend.ml.import_tepco_historical --no-weather       # skip API, use monthly averages
-    python -m backend.ml.import_tepco_historical --weather-cache-only  # use cached weather, no API
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
-import json
 import logging
 import sys
-import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -88,156 +83,24 @@ def _is_holiday(d: date) -> int:
     return 0
 
 
-_OPEN_METEO_BASE = "https://archive-api.open-meteo.com/v1/archive"
-_OPEN_METEO_PARAMS = (
-    "hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,"
-    "precipitation,cloud_cover,shortwave_radiation"
-    "&latitude=35.6762&longitude=139.6503&timezone=Asia/Tokyo"
-)
-_WEATHER_CACHE_DIR = "data/open_meteo_cache"
-
-_YEARLY_CHUNKS = [
-    ("2022-04-01", "2023-03-31"),
-    ("2023-04-01", "2024-03-31"),
-    ("2024-04-01", "2025-03-31"),
-    ("2025-04-01", "2025-12-31"),
-    ("2026-01-01", "2026-04-18"),
-]
-
-
-def _fetch_open_meteo_chunk(start: str, end: str, cache_dir: Path) -> Optional[dict]:
-    """Fetch one date range from the Open-Meteo Historical Weather API.
-
-    Results are cached as JSON files in *cache_dir* so repeated runs
-    skip the network call.
-
-    Args:
-        start: ISO date string (``"YYYY-MM-DD"``).
-        end: ISO date string (``"YYYY-MM-DD"``).
-        cache_dir: Directory to read/write cache files.
-
-    Returns:
-        Parsed API response dict with ``hourly`` key, or ``None`` on failure.
-    """
-    cache_file = cache_dir / f"weather_{start}_{end}.json"
-    if cache_file.exists():
-        log.info("  Cache hit: %s", cache_file.name)
-        with open(cache_file, encoding="utf-8") as f:
-            return json.load(f)
-
-    url = f"{_OPEN_METEO_BASE}?{_OPEN_METEO_PARAMS}&start_date={start}&end_date={end}"
-    log.info("  Fetching %s to %s from Open-Meteo...", start, end)
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "TEPCO-Import/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if "hourly" not in data:
-            log.warning("  Unexpected response (no hourly key): %s", list(data.keys()))
-            return None
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        with open(cache_file, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        hours = len(data["hourly"]["time"])
-        log.info("  Got %d hourly records, cached to %s", hours, cache_file.name)
-        return data
-    except Exception as exc:
-        log.warning("  Open-Meteo fetch failed (%s → %s): %s", start, end, exc)
-        return None
-
-
-def _build_weather_lookup(cache_dir: Path, fetch: bool = True) -> Dict[str, Dict[str, float]]:
-    """Build datetime→weather dict from Open-Meteo data.
-
-    Iterates over yearly chunks, fetches or reads cached data, and converts
-    units (shortwave W/m² → daily kWh/m², wind km/h → m/s, cloud % → 0-10).
-
-    Args:
-        cache_dir: Directory for per-chunk JSON cache files.
-        fetch: If ``True``, call the API for missing chunks.  If ``False``,
-            only read already-cached files.
-
-    Returns:
-        Dict keyed by ``"YYYY-MM-DD HH:00:00"`` with sub-dicts containing
-        ``temp``, ``humidity``, ``wind``, ``rain``, ``cloud``, ``solar``.
-    """
-    cache_path = Path(cache_dir)
-    lookup: Dict[str, Dict[str, float]] = {}
-
-    # Pre-compute daily solar totals: date_str → sum of hourly W/m²
-    daily_solar_wh: Dict[str, float] = {}
-    all_hourly: List[tuple] = []
-
-    for start, end in _YEARLY_CHUNKS:
-        if fetch:
-            data = _fetch_open_meteo_chunk(start, end, cache_path)
-        else:
-            cache_file = cache_path / f"weather_{start}_{end}.json"
-            if cache_file.exists():
-                with open(cache_file, encoding="utf-8") as f:
-                    data = json.load(f)
-            else:
-                continue
-
-        if not data or "hourly" not in data:
-            continue
-
-        h = data["hourly"]
-        times = h.get("time", [])
-        for i, t in enumerate(times):
-            date_str = t[:10]
-            sw = h.get("shortwave_radiation", [None] * len(times))[i]
-            if sw is not None:
-                daily_solar_wh[date_str] = daily_solar_wh.get(date_str, 0.0) + sw
-
-            all_hourly.append((i, t, data))
-
-    for i, t, data in all_hourly:
-        h = data["hourly"]
-        dt_str = t.replace("T", " ") + ":00"
-
-        temp = h.get("temperature_2m", [None])[i]
-        humidity = h.get("relative_humidity_2m", [None])[i]
-        wind_kmh = h.get("wind_speed_10m", [None])[i]
-        precip = h.get("precipitation", [None])[i]
-        cloud_pct = h.get("cloud_cover", [None])[i]
-
-        date_str = t[:10]
-        solar_kwh = round(daily_solar_wh.get(date_str, 0.0) / 1000.0, 2)
-
-        if temp is not None:
-            lookup[dt_str] = {
-                "temp": round(temp, 1),
-                "humidity": round(humidity, 1) if humidity is not None else None,
-                "wind": round(wind_kmh / 3.6, 1) if wind_kmh is not None else None,
-                "rain": round(precip, 1) if precip is not None else None,
-                "cloud": round(cloud_pct / 10.0, 1) if cloud_pct is not None else None,
-                "solar": solar_kwh,
-            }
-
-    log.info("Weather lookup built: %d hourly entries", len(lookup))
-    return lookup
-
-
 def _parse_daily_csv(
     raw_bytes: bytes,
     filename: str,
-    weather_lookup: Optional[Dict[str, Dict[str, float]]] = None,
 ) -> List[Dict[str, Any]]:
     """Parse a single TEPCO daily demand CSV from raw bytes.
 
-    Handles Shift-JIS/CP932/UTF-8 encoding detection.  Converts demand
+    Handles Shift-JIS/UTF-8 encoding detection.  Converts demand
     units from 万kW (×10 000 kW) to MW (×10) and enriches each row with
-    real or fallback weather values, day-of-week, holiday, and season.
+    monthly-average weather values, day-of-week, holiday, and season.
 
     Args:
         raw_bytes: Raw file content.
         filename: Original filename (for logging).
-        weather_lookup: Optional datetime→weather dict from Open-Meteo.
 
     Returns:
         List of row dicts ready for CSV writing.
     """
-    for encoding in ("shift_jis", "cp932", "utf-8"):
+    for encoding in ("shift_jis", "utf-8"):
         try:
             text = raw_bytes.decode(encoding)
             break
@@ -284,11 +147,7 @@ def _parse_daily_csv(
             dt = datetime(year, month, day, hour)
             dow = dt.weekday()
             dt_key = dt.strftime("%Y-%m-%d %H:%M:%S")
-            weather = (
-                weather_lookup.get(dt_key)
-                if weather_lookup
-                else None
-            ) or _TOKYO_MONTHLY_WEATHER[month]
+            weather = _TOKYO_MONTHLY_WEATHER[month]
 
             row: Dict[str, Any] = {
                 "Datetime": dt_key,
@@ -334,14 +193,8 @@ def _parse_daily_csv(
 def import_tepco_historical(
     input_dir: str = DEFAULT_INPUT_DIR,
     output_path: str = DEFAULT_OUTPUT_PATH,
-    fetch_weather: bool = True,
-    weather_cache_only: bool = False,
 ) -> Dict[str, Any]:
     """Scan CSV files, parse all daily demand data, write training CSV.
-
-    Args:
-        fetch_weather: If True, fetch real hourly weather from Open-Meteo.
-        weather_cache_only: If True, use cached weather files only (no API calls).
 
     Returns metadata dict with row counts and date range.
     """
@@ -357,23 +210,13 @@ def import_tepco_historical(
 
     log.info("Found %d CSV files in %s", len(csv_files), input_path)
 
-    weather_lookup: Optional[Dict[str, Dict[str, float]]] = None
-    if fetch_weather or weather_cache_only:
-        log.info("Building weather lookup from Open-Meteo...")
-        weather_lookup = _build_weather_lookup(
-            cache_dir=Path(_WEATHER_CACHE_DIR),
-            fetch=fetch_weather and not weather_cache_only,
-        )
-        if not weather_lookup:
-            log.warning("No weather data available — falling back to monthly averages")
-
     all_rows: List[Dict[str, Any]] = []
     errors = 0
 
     for csv_path in csv_files:
         try:
             raw = csv_path.read_bytes()
-            rows = _parse_daily_csv(raw, csv_path.name, weather_lookup)
+            rows = _parse_daily_csv(raw, csv_path.name)
             all_rows.extend(rows)
         except Exception as exc:
             log.warning("Failed to parse %s: %s", csv_path.name, exc)
@@ -419,10 +262,6 @@ def import_tepco_historical(
     date_range = f"{deduped[0]['Datetime']} to {deduped[-1]['Datetime']}"
     demand_values = [r["Real_Used_Volume"] for r in deduped]
 
-    temp_col = "Forecast_Temperature(\u00b0C)"
-    unique_temps = len(set(r.get(temp_col, "") for r in deduped))
-    weather_source = "open_meteo" if weather_lookup else "monthly_averages"
-
     summary = {
         "success": True,
         "output_path": str(out),
@@ -434,8 +273,6 @@ def import_tepco_historical(
         "demand_max_mw": max(demand_values),
         "demand_mean_mw": round(sum(demand_values) / len(demand_values), 1),
         "parse_errors": errors,
-        "weather_source": weather_source,
-        "unique_temperatures": unique_temps,
     }
 
     log.info(
@@ -464,21 +301,11 @@ def main():
         "--output", default=DEFAULT_OUTPUT_PATH,
         help=f"Output CSV path (default: {DEFAULT_OUTPUT_PATH})",
     )
-    parser.add_argument(
-        "--no-weather", action="store_true",
-        help="Skip Open-Meteo weather fetch, use monthly averages",
-    )
-    parser.add_argument(
-        "--weather-cache-only", action="store_true",
-        help="Use cached weather files only, no API calls",
-    )
     args = parser.parse_args()
 
     result = import_tepco_historical(
         input_dir=args.input,
         output_path=args.output,
-        fetch_weather=not args.no_weather,
-        weather_cache_only=args.weather_cache_only,
     )
 
     if result.get("success"):
@@ -489,8 +316,6 @@ def main():
         print(f"  Date range:      {result['date_range']}")
         print(f"  Demand (MW):     {result['demand_min_mw']:.0f} - {result['demand_max_mw']:.0f} (mean: {result['demand_mean_mw']:.0f})")
         print(f"  Parse errors:    {result['parse_errors']}")
-        print(f"  Weather source:  {result['weather_source']}")
-        print(f"  Unique temps:    {result['unique_temperatures']}")
         print(f"  Output:          {result['output_path']}")
     else:
         print(f"\nImport failed: {result.get('reason', 'unknown')}", file=sys.stderr)
