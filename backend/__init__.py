@@ -18,18 +18,17 @@ _LEGACY_MODULE_ALIASES: Dict[str, str] = {
 	# Legacy route-module aliases
 	"routes": "backend.controllers",
 	"routes_auth_user": "backend.controllers.user_controller",
-	"routes_scraper": "backend.controllers.scraper_controller",
+
 	"routes_electricity": "backend.controllers.electricity_controller",
 	# Services
 	"electricity_model_service": "backend.services.electricity_model_service",
 	"forecast_pipeline": "backend.services.forecast_pipeline",
 	"forecast_orchestration_graph": "backend.services.forecast_orchestration_graph",
-	"jma_scraper_service": "backend.services.jma_scraper_service",
 	# Infrastructure
 	"auth_guard": "backend.infrastructure.auth_guard",
 	"boot_hooks": "backend.infrastructure.boot_hooks",
 	"holiday_calendar": "backend.infrastructure.holiday_calendar",
-	"jma_weather_features": "backend.infrastructure.jma_weather_features",
+
 	"logging_config": "backend.infrastructure.logging_config",
 	"ml_observability": "backend.infrastructure.ml_observability",
 	# ML/data modules

@@ -1,16 +1,14 @@
-"""Phase 1 & 2 backend integration tests.
+"""Phase 2 backend integration tests.
 
 These tests exercise:
-- Phase 1: JMA scraper API endpoints (/api/scraper/*)
 - Phase 2: Forecast-alias electricity endpoint (/api/forecast/electricity)
 
 They run against the real Flask app but:
 - Use a test client with a fake authenticated session (user_id in session)
 - Bypass the DB readiness guard by forcing IS_DB_READY=True
 
-The JMA scraper test does not assert on the number of prefectures scraped,
-so it remains robust even when the external JMA API is unreachable; the
-service should still return a well-formed JSON payload.
+Note: Phase 1 JMA scraper endpoints have been removed. Weather data is now
+generated synthetically via backend.ml.synthetic_weather.
 """
 
 import json
@@ -34,77 +32,6 @@ def client():
         with client.session_transaction() as sess:
             sess["user_id"] = 1
         yield client
-
-
-# ---------------------------- Phase 1: JMA scraper ---------------------------
-
-
-def test_scraper_status_endpoint(client):
-    """GET /api/scraper/status returns a basic status payload."""
-    resp = client.get("/api/scraper/status")
-    assert resp.status_code == 200
-    data = resp.get_json()
-    assert data.get("success") is True
-    assert data.get("service") == "JMAScraperService"
-    assert "prefecture_count" in data
-
-
-def test_scraper_run_now_basic_flow(client):
-    """POST /api/scraper/run-now triggers a scrape and returns JSON.
-
-    This test does not depend on external JMA availability; even when
-    network calls fail, the endpoint should respond with a JSON summary
-    (success flag, elapsed_seconds, etc.) and a 200 status code.
-    """
-    payload = {"prefectures": ["Tokyo"]}
-    resp = client.post(
-        "/api/scraper/run-now",
-        data=json.dumps(payload),
-        content_type="application/json",
-    )
-    assert resp.status_code == 200
-    data = resp.get_json()
-    # At minimum we expect a timing/summary structure.
-    assert isinstance(data, dict)
-    assert "elapsed_seconds" in data
-    assert "prefectures_scraped" in data
-
-
-def test_scraper_latest_prefecture_success_and_not_found(client, monkeypatch):
-    """GET /api/scraper/latest/<prefecture> returns data or 404.
-
-    Uses a stub JMAScraperService so we don't depend on real JMA
-    availability. Verifies both happy-path and unknown-prefecture
-    behaviour.
-    """
-
-    from backend.services import jma_scraper_service as scraper_module
-
-    class _DummyScraper:
-        def get_latest_for_prefecture(self, prefecture: str):
-            if prefecture.lower() == "tokyo":
-                return {
-                    "prefecture": "Tokyo",
-                    "timestamp": "2026-04-02T00:00:00Z",
-                    "records": [],
-                }
-            return None
-
-        def get_status(self):
-            return {"service": "JMAScraperService", "prefecture_count": 1}
-
-    monkeypatch.setattr(scraper_module, "get_jma_scraper", lambda: _DummyScraper())
-
-    # Happy path: known prefecture
-    resp_ok = client.get("/api/scraper/latest/Tokyo")
-    assert resp_ok.status_code == 200
-    data_ok = resp_ok.get_json()
-    assert data_ok.get("prefecture") == "Tokyo"
-
-    # Unknown prefecture should not crash the server; any non-2xx
-    # response is acceptable as long as the route handles it.
-    resp_not_found = client.get("/api/scraper/latest/UnknownPref")
-    assert resp_not_found.status_code >= 400
 
 
 # --------------------------- Phase 2: forecast API ---------------------------

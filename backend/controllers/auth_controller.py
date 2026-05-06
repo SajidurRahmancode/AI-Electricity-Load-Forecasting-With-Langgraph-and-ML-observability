@@ -1,8 +1,9 @@
 """Session-based auth views (HTML pages).
 
 Kept for POC: login, signup, logout, dashboard, forecasts.
-Removed: profile edit, delete account, admin add/edit/delete user.
-"""
+- Login: username/email + password, with "Remember Me" option.
+- Signup: username, email, password (with validation).
+- Dashboard: shows user info; admins see all users.""" 
 
 from flask import Blueprint, request, render_template, redirect, url_for, flash, session
 from backend.models import db, User
@@ -18,9 +19,12 @@ logger = logging.getLogger(__name__)
 @auth_bp.after_request
 def no_cache_auth_pages(response):
     """Disable browser caching on auth HTML pages."""
-    if request.endpoint and request.endpoint.startswith('auth.') and response.content_type and 'text/html' in response.content_type:
+    if request.endpoint and request.endpoint.startswith('auth.') and response.content_type and 'text/html' in response.content_type: 
+        # Ensure auth pages are not cached by browsers
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        # For HTTP/1.0 backward compatibility
         response.headers['Pragma'] = 'no-cache'
+
     return response
 
 

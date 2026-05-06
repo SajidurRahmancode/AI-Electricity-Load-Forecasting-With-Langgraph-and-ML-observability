@@ -48,17 +48,6 @@ CREATE TABLE IF NOT EXISTS `load_forecast_audit` (
     INDEX `idx_request_fingerprint` (`request_fingerprint`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- JMA weather scrape log (backend/models/scraper.py :: JMAScraperLog)
-CREATE TABLE IF NOT EXISTS `jma_scraper_log` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
-    `prefecture` VARCHAR(64) NOT NULL,
-    `area_code` VARCHAR(16),
-    `temp_code` VARCHAR(16),
-    `scraped_at` DATETIME NOT NULL,
-    `report_datetime` VARCHAR(64),
-    `forecast_json` TEXT NOT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX `idx_prefecture` (`prefecture`),
-    INDEX `idx_scraped_at` (`scraped_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
+-- JMA scraper table removed (replaced by synthetic weather generator).
+-- Drop it from any existing installation.
+DROP TABLE IF EXISTS `jma_scraper_log`;

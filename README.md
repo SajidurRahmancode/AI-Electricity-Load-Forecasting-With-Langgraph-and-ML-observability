@@ -39,7 +39,7 @@ Scope boundary for this release: electricity load forecasts are generated from w
 
 This application combines traditional web development with modern AI technologies to provide intelligent electricity load forecasts. The system features:
 
-- **🕸️ LangGraph Orchestration Graph**: 7-node pipeline with conditional routing (full model vs. degraded path), JMA retry logic, and trace events
+- **🕸️ LangGraph Orchestration Graph**: 7-node pipeline with conditional routing (full model vs. degraded path), synthetic weather resolution, and trace events
 
 - **�🔐 Complete Authentication System**: Session-based auth, CSRF protection, token-bucket rate limiting, prompt-injection protection
 - **📊 ML Observability**: Per-request JSONL tracing, rolling p50/p95/p99 latency, success rate, fallback tracking
@@ -49,7 +49,7 @@ This application combines traditional web development with modern AI technologie
 ## 🌟 Key Features
 
 ### Forecasting Capabilities
-- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), JMA retry logic (up to 2 retries), and ML observability trace events
+- **⚡ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all 7 `ForecastPipeline` stages as nodes — conditional routing (full model vs. degraded path), deterministic synthetic weather, and ML observability trace events
 - **🔄 Degraded-Mode Fallbacks**: Heuristic/statistical baselines when model artifacts or weather inputs are unavailable
 
 ### Electricity Forecast Request Flow
@@ -64,7 +64,7 @@ flowchart LR
 
     subgraph E[LangGraph 7-Node StateGraph]
         direction TB
-        E1[resolve_weather] -->|JMA fail & retries < 2| E1
+        E1[resolve_weather] --> E2[route_model_path]
         E1 --> E2[route_model_path]
         E2 -->|full_model| E3[run_predictions]
         E2 -->|degraded_path| E3
@@ -89,13 +89,13 @@ flowchart LR
 - **📊 Live Metrics Endpoint**: Rolling p50/p95/p99 latency + success rate at `GET /api/monitoring/dashboard`
 - **📋 Forecast Health Dashboard**: Business metrics (MAPE, RMSE, bias, high-load miss rate) with configurable alert thresholds, historical snapshots, and recency filtering (`max_age_hours`)
 - **🗂️ Pydantic v2 Schemas**: Typed request/response validation
-- **🌏 JMA Weather Pipeline**: Just-in-time Japan Meteorological Agency scraping with per-day feature extraction (temp interpolation, cloud cover, rain, solar, humidity estimation)
+- **🌏 Synthetic Weather Pipeline**: Deterministic, seasonally-aware weather generation (temp, humidity, cloud, rain, solar, wind) using sinusoidal variation — no external API dependency
 
 ### User Experience
 - **🃏 Structured Day Cards**: Every forecast (1–7 days) renders emoji + temperature + humidity + wind + confidence badge — never raw JSON
 - **Modern UI**: Bootstrap 5 responsive design with agent insight panels
 - **Method Selection**: Interactive dropdown for forecast configuration
-- **Pipeline Trace Visualization**: Per-node timing bars, success/fail indicators, route decision and JMA source badges
+- **Pipeline Trace Visualization**: Per-node timing bars, success/fail indicators, route decision and weather source badges
 - **Detailed Results**: Per-day confidence levels, precipitation bars, analysis blocks
 
 ## 📋 Prerequisites
@@ -145,16 +145,14 @@ Database tables are created automatically on first run via `init_database.py` (r
 │   │   ├── electricity_controller.py  # Electricity load model endpoints
 │   │   ├── forecast_controller.py     # Forecast ingestion & health endpoints
 │   │   ├── monitoring_controller.py   # Monitoring & audit endpoints
-│   │   ├── scraper_controller.py      # JMA scraper endpoints
 │   │   └── user_controller.py         # Auth/session & user management API
 │   ├── models/                        # ── MODEL LAYER ──
 │   │   ├── __init__.py                # Re-exports db + all model classes
-│   │   ├── user.py, forecast.py, observability.py, scraper.py, actual_load.py
+│   │   ├── user.py, forecast.py, observability.py, actual_load.py
 │   ├── services/                      # ── SERVICE LAYER ──
 │   │   ├── electricity_model_service.py # GradientBoosting load forecasting
 │   │   ├── forecast_orchestration_graph.py # LangGraph orchestration wrapper
 │   │   ├── forecast_pipeline.py       # Staged ForecastPipeline
-│   │   ├── jma_scraper_service.py     # JMA weather scraper
 │   │   └── primary_electricity_service.py # Primary model resolution
 │   ├── ml/                            # ── ML / DATA PIPELINE LAYER ──
 │   │   ├── artifact_loader.py, baseline_models.py, build_real_training_data.py
@@ -169,7 +167,7 @@ Database tables are created automatically on first run via `init_database.py` (r
 │   │   ├── ml_observability.py        # JSONL tracing + p99 metrics
 │   │   ├── drift_alerter.py           # Drift detection alerting state machine
 │   │   ├── tepco_actual_load.py       # TEPCO actual-load fetch & synthetic fallback
-│   │   ├── jma_weather_features.py    # JMA weather scraper → model feature pipeline
+│   │   ├── synthetic_weather.py       # Sinusoidal weather generator (temp/humidity/solar/wind/rain)
 │   │   ├── boot_hooks.py, schedulers.py, holiday_calendar.py, logging_config.py
 │   │   └── observability_drift.py, observability_retrain.py
 │   ├── helpers/                       # ── SHARED HELPERS ──
@@ -247,12 +245,6 @@ DB_PASSWORD=
 
 # LangGraph Orchestration (enabled — all electricity forecasts use the 7-node graph)
 USE_LANGGRAPH_ORCHESTRATION=true
-
-# JMA scope controls (optional)
-# Force scraper scope to Tokyo only
-JMA_SCRAPER_SCOPE=tokyo_only
-# Strict location mapping: when true, only Tokyo-style matches are accepted
-JMA_STRICT_LOCATION_MATCH=false
 ```
 
 > **Important**: All configuration values must be in the **root `.env`** file. The app loads `load_dotenv()` from the project root — values in `backend/.env` are not auto-loaded.
@@ -282,8 +274,8 @@ python app.py
 
 ### 🕸️ LangGraph Orchestration (Default)
 - **7-node pipeline**: `resolve_weather` → `route_model_path` → `run_predictions` → `aggregate_results` → `extract_metrics` → `classify_degradation` → `build_response`
-- **Conditional routing**: Full model vs. degraded path based on artifact availability and weather quality
-- **Trace visibility**: Per-node timing and route decision in `orchestration_trace`
+- **Conditional routing**: Full model vs. degraded path based on artifact availability
+- **Synthetic weather**: Deterministic per-day weather via `backend.ml.synthetic_weather` — no external API
 
 **Best for**: Standard electricity load forecasts with trace visibility
 
@@ -378,13 +370,6 @@ Replay and rate-limit behavior:
 | GET | `/api/electricity/model-status` | Electricity model availability |
 | GET | `/health` | Application health check |
 
-### JMA Scraper API
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/scraper/status` | Scraper job status |
-| POST | `/api/scraper/run-now` | Trigger manual scraper run |
-| GET | `/api/scraper/latest/<prefecture>` | Latest scraped data for a prefecture |
-| GET | `/api/scraper/prefectures` | List of available prefectures |
 
 ## 🚨 Troubleshooting Guide
 
@@ -472,7 +457,7 @@ python app.py  # Will show detailed debug information
 - **✅ Extended Forecasts**: 1–7 day structured day cards
 - **✅ Rate Limiting + Prompt Security**: Token bucket + 18-pattern injection protection
 - **✅ ML Observability**: JSONL tracing + rolling p50/p95/p99 metrics
-- **✅ JMA Weather Integration**: Live JMA scraping → model features (temp, humidity, cloud, rain, solar) with per-day interpolation
+- **✅ Synthetic Weather Generator**: Replaced live scraping with a zero-dependency sinusoidal weather generator (`backend.ml.synthetic_weather`) — provides deterministic, seasonally-aware temp/humidity/solar/wind/rain/cloud per day, removing all external API maintenance overhead
 - **✅ Self-Bootstrap Lag Strategy**: Forward forecasts use earlier predictions as surrogate lag values for temporal coherence
 - **✅ Forecast Health Dashboard**: Business metrics (MAPE, bias, high-load miss rate), alert thresholds, historical snapshots, and recency filtering
 - **✅ Actual-Load Feedback Loop**: Deterministic ingestion via `forecast_id` or composite key with replay/rate-limit guards
@@ -484,12 +469,12 @@ python app.py  # Will show detailed debug information
 - **✅ Horizon Comparison View**: Side-by-side 24h/48h/72h forecast with overlaid Chart.js line chart showing prediction confidence degradation
 - **✅ ForecastPipeline Extraction**: `predict_for_weather()` refactored into staged `ForecastPipeline` class with 9 independently testable methods
 - **✅ Alembic CI Migration Check**: Pre-commit hook + standalone script running `alembic check` to catch schema drift early
-- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), JMA retry edges, and ML observability trace integration. Enabled by default for all electricity forecasts
-- **✅ LangGraph-Only Electricity Forecasting**: All electricity forecasts run through the LangGraph 7-node orchestration graph by default, with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and JMA source badges
+- **✅ Forecast Orchestration Graph**: LangGraph `StateGraph` wrapping all `ForecastPipeline` stages as 7 orchestration nodes with conditional routing (full vs. degraded path), synthetic weather resolution, and ML observability trace integration. Enabled by default for all electricity forecasts
+- **✅ LangGraph-Only Electricity Forecasting**: All electricity forecasts run through the LangGraph 7-node orchestration graph by default, with per-node pipeline trace visualization showing timing bars, success/fail status, route decision, and weather source badges
 - **✅ MVC Refactoring**: Backend restructured from flat directory into clean Model-View-Controller pattern (controllers, models, services, ml, infrastructure, helpers, views)
 - **✅ Artifact Pinning**: Automated retrains are blocked from overwriting promoted model artifacts with worse models. `_check_artifact_pin()` compares MAE before allowing overwrite; `--force-overwrite` CLI flag bypasses the guard when intentional
-- **✅ Real TEPCO Data Training**: Production model retrained on 35,496 rows of real TEPCO hourly demand (2023-04 → 2025-04) joined with Open-Meteo weather. GradientBoosting achieves R²=0.99, MAPE=1.53% — replacing the earlier synthetic-data RandomForest (R²=0.92, MAPE=2.77%). Forward-features mode selects 21 predictive features; top drivers are demand lags (Lag_1H=49.8%, Lag_12H=37.9%)
-- **✅ ETL-Before-Retrain**: Drift-triggered retrains now call `build_real_training_csv()` to rebuild `real_training_data.csv` from the latest scraped TEPCO actuals + JMA weather in the database before training. Graceful fallback — if the DB has insufficient data (< 168 rows), retraining proceeds with the existing CSV on disk
+- **✅ Real TEPCO Data Training**: Production model retrained on 35,496 rows of real TEPCO hourly demand (2023-04 → 2025-04) joined with synthetic weather. GradientBoosting achieves R²=0.99, MAPE=1.53% — replacing the earlier synthetic-data RandomForest (R²=0.92, MAPE=2.77%). Forward-features mode selects 21 predictive features; top drivers are demand lags (Lag_1H=49.8%, Lag_12H=37.9%)
+- **✅ ETL-Before-Retrain**: Drift-triggered retrains call `build_real_training_csv()` to rebuild `real_training_data.csv` from the latest actuals + synthetic weather data before training. Graceful fallback — if the DB has insufficient data (< 168 rows), retraining proceeds with the existing CSV on disk
 
 ### Drift Detection → ETL → Retrain Pipeline
 

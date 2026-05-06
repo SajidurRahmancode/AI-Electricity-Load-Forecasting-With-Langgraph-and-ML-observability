@@ -9,12 +9,12 @@ from backend.models.forecast import (
     LoadForecast,
     LoadForecastAudit,
 )
-from backend.models.scraper import JMAScraperLog
+
 
 __all__ = [
     'db',
     'User',
     'LoadForecast',
     'LoadForecastAudit',
-    'JMAScraperLog',
+
 ]

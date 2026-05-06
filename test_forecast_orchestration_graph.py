@@ -37,7 +37,7 @@ def _make_service(tmp_path: Path) -> ElectricityModelService:
     return ElectricityModelService(pkl_path=str(model_path))
 
 
-def _sample_jma_day(temp: float = 22.0, humidity: float = 64.0):
+def _sample_weather_day(temp: float = 22.0, humidity: float = 64.0):
     return {
         "forecast_temp": temp,
         "forecast_humidity": humidity,
@@ -59,7 +59,7 @@ def test_graph_run_returns_contract_with_orchestration_trace(tmp_path):
         forecast_temp=20.0,
         forecast_humidity=65.0,
         season="Spring",
-        extra_kwargs={"jma_daily_features": [_sample_jma_day()]},
+        extra_kwargs={"daily_features": [_sample_weather_day()]},
     )
 
     out = state["pipeline_response"]
@@ -70,26 +70,11 @@ def test_graph_run_returns_contract_with_orchestration_trace(tmp_path):
     assert len(out["orchestration_trace"]["node_traces"]) >= 4
 
 
-def test_jma_retry_logic_retries_once_then_succeeds(tmp_path, monkeypatch):
+def test_weather_retry_node_always_resolves(tmp_path):
+    """The resolve_weather node should always mark weather as resolved
+    since it now uses synthetic pre-generated data."""
     svc = _make_service(tmp_path)
     graph = ForecastOrchestrationGraph(service=svc)
-
-    calls = {"count": 0}
-
-    def _flaky_resolver(*, location, days, max_staleness_hours):
-        calls["count"] += 1
-        if calls["count"] == 1:
-            raise RuntimeError("temporary JMA failure")
-        return {
-            "_weather_source": "jma_live",
-            "day_features": [_sample_jma_day()],
-            "fallback_features": {},
-        }
-
-    monkeypatch.setattr(
-        "backend.forecast_orchestration_graph.resolve_jma_daily_forecasts",
-        _flaky_resolver,
-    )
 
     state = graph.run(
         location="Tokyo",
@@ -102,9 +87,8 @@ def test_jma_retry_logic_retries_once_then_succeeds(tmp_path, monkeypatch):
 
     out = state["pipeline_response"]
     assert out["success"] is True
-    assert calls["count"] == 2
-    assert out["orchestration_trace"]["jma_retry_count"] == 1
-    assert out["orchestration_trace"]["jma_source"] == "jma_live"
+    assert out["orchestration_trace"]["weather_source"] == "synthetic"
+    assert out["orchestration_trace"]["weather_retry_count"] == 0
 
 
 def test_route_decision_marks_degraded_when_artifact_missing(tmp_path):
@@ -118,7 +102,7 @@ def test_route_decision_marks_degraded_when_artifact_missing(tmp_path):
         forecast_temp=20.0,
         forecast_humidity=65.0,
         season="Spring",
-        extra_kwargs={"jma_daily_features": [_sample_jma_day()]},
+        extra_kwargs={"daily_features": [_sample_weather_day()]},
     )
 
     out = state["pipeline_response"]
@@ -133,7 +117,7 @@ def test_service_orchestrated_entrypoint_returns_trace(tmp_path):
         forecast_temp=20.0,
         forecast_humidity=65.0,
         season="Spring",
-        jma_daily_features=[_sample_jma_day()],
+        daily_features=[_sample_weather_day()],
     )
 
     assert out["success"] is True
