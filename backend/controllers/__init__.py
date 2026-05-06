@@ -1,14 +1,14 @@
 """API blueprint assembly — registers sub-controllers for POC.
 
-Removed: JWT auth API, rate limiter, prompt security, canary model.
-Kept: electricity forecast routes, scraper routes, health check.
+Removed: JWT auth API, rate limiter, prompt security, canary model, JMA scraper.
+Kept: electricity forecast routes, user auth, health check.
 """
 
 from flask import Blueprint
 import logging
 from backend.controllers.user_controller import register_auth_user_routes
 from backend.controllers.electricity_controller import register_electricity_routes
-from backend.controllers.scraper_controller import register_scraper_routes
+
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,4 @@ register_electricity_routes(
     get_primary_electricity_model=_get_primary_electricity_model,
     persist_forecast_ledger_entry=_persist_forecast_ledger_entry,
 )
-
-# JMA weather scraper endpoints
-register_scraper_routes(api)
+

@@ -71,41 +71,30 @@ def register_electricity_routes(
                 'error': 'Electricity model service is not available.',
             }), 503
 
-        # Resolve JMA weather features (3-tier priority)
-        weather_source = 'defaults'
-        jma_daily = None
-        jma_base_features: dict = {}
+        # Resolve weather features from synthetic seasonal generator
+        from backend.ml.synthetic_weather import generate_daily_series
+        from datetime import datetime as _dt
 
-        try:
-            from backend.infrastructure.jma_weather_features import resolve_jma_daily_forecasts
+        _month = _dt.now().month
+        daily_weather = generate_daily_series(days=days, month=_month)
+        day0 = daily_weather[0] if daily_weather else {}
+        weather_source = 'synthetic'
 
-            jma_result = resolve_jma_daily_forecasts(
-                location=location,
-                days=days,
-                max_staleness_hours=float(os.getenv('JMA_STALENESS_HOURS', '2.0')),
-            )
-            if jma_result is not None:
-                weather_source = jma_result.get('_weather_source', 'jma_live')
-                jma_daily = jma_result.get('day_features')
-                jma_base_features = jma_result.get('fallback_features') or {}
-        except Exception as jma_exc:
-            logger.debug('JMA weather feature resolution skipped: %s', jma_exc)
-
-        def _pick(key: str, jma_key: str, default: float) -> float:
+        def _pick(key: str, day0_key: str, default: float) -> float:
             user_val = data.get(key)
             if user_val is not None:
                 return float(user_val)
-            jma_val = jma_base_features.get(jma_key)
-            if jma_val is not None and weather_source != 'defaults':
-                return float(jma_val)
+            synth_val = day0.get(day0_key)
+            if synth_val is not None:
+                return float(synth_val)
             return default
 
-        eff_temp = _pick('forecast_temp', 'forecast_temp', 20.0)
+        eff_temp     = _pick('forecast_temp',     'forecast_temp',     20.0)
         eff_humidity = _pick('forecast_humidity', 'forecast_humidity', 65.0)
-        eff_solar = _pick('forecast_solar', 'forecast_solar', 4.5)
-        eff_wind = _pick('forecast_wind', 'forecast_wind', 6.0)
-        eff_rain = _pick('forecast_rain', 'forecast_rain', 4.8)
-        eff_cloud = _pick('forecast_cloud', 'forecast_cloud', 3.3)
+        eff_solar    = _pick('forecast_solar',    'forecast_solar',     4.5)
+        eff_wind     = _pick('forecast_wind',     'forecast_wind',      6.0)
+        eff_rain     = _pick('forecast_rain',     'forecast_rain',      4.8)
+        eff_cloud    = _pick('forecast_cloud',    'forecast_cloud',     3.3)
 
         # Invoke model
         try:
@@ -121,8 +110,10 @@ def register_electricity_routes(
                 'season': data.get('season'),
                 'is_holiday': int(data.get('is_holiday', 0)),
                 'belnder_forecast': float(data.get('belnder_forecast', 1076.5)),
-                'jma_daily_features': jma_daily,
+                'daily_features': daily_weather,
             }
+
+
 
             if orchestrated and hasattr(em, 'predict_for_weather_orchestrated'):
                 obs_service = None

@@ -114,26 +114,13 @@ def create_tables_if_not_exist():
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 """,
             ),
-            (
-                "jma_scraper_log",
-                """
-                CREATE TABLE IF NOT EXISTS `jma_scraper_log` (
-                    `id` INT AUTO_INCREMENT PRIMARY KEY,
-                    `prefecture` VARCHAR(64) NOT NULL,
-                    `area_code` VARCHAR(16),
-                    `temp_code` VARCHAR(16),
-                    `scraped_at` DATETIME NOT NULL,
-                    `report_datetime` VARCHAR(64),
-                    `forecast_json` TEXT NOT NULL,
-                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    INDEX `idx_prefecture` (`prefecture`),
-                    INDEX `idx_scraped_at` (`scraped_at`)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-                """,
-            ),
         ]
 
         with connection.cursor() as cursor:
+            # Drop legacy JMA scraper table if it exists
+            cursor.execute("DROP TABLE IF EXISTS `jma_scraper_log`")
+            print("✅ Dropped legacy 'jma_scraper_log' table (if existed)")
+
             for table_name, ddl in statements:
                 cursor.execute(ddl)
                 print(f"✅ Table '{table_name}' created or already exists")

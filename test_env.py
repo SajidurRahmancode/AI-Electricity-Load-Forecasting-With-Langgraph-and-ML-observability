@@ -53,25 +53,6 @@ def test_startup_toggles_have_expected_defaults(clean_env):
     assert os.getenv("WARMUP_WEATHER_ON_BOOT", "false").lower() == "false"
 
 
-def test_jma_env_defaults_are_sane(clean_env):
-    """JMA-related env vars should have sensible defaults when unset."""
-
-    interval = int(os.getenv("JMA_SCRAPER_INTERVAL_MINUTES", "30"))
-    assert interval == 30
-
-    prefectures = os.getenv(
-        "JMA_SCRAPER_PREFECTURES",
-        "Tokyo,Osaka,Hokkaido,Okinawa,Aichi,Fukuoka",
-    )
-    assert "Tokyo" in prefectures
-
-    scope = os.getenv("JMA_SCRAPER_SCOPE", "").strip().lower()
-    assert scope == ""
-
-    strict = os.getenv("JMA_STRICT_LOCATION_MATCH", "false").strip().lower()
-    assert strict == "false"
-
-
 def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
     """Boot hooks should not run in debug reloader parent process."""
     import app as app_module

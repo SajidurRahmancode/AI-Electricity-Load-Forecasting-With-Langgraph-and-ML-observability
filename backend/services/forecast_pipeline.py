@@ -41,7 +41,7 @@ class ForecastPipeline:
     """Multi-day electricity load forecast with clear stage separation.
 
     Stages (executed by ``run()``):
-    1. ``_resolve_jma_weather``   — extract per-day JMA features from extras
+    1. ``_resolve_daily_weather``  — extract per-day weather features from extras
     2. ``_run_prediction_loop``   — day × hour loop calling service.predict()
     3. ``_aggregate``             — avg / peak / low from hourly results
     4. ``_extract_model_metrics`` — R², MAPE, MAE, confidence level
@@ -74,8 +74,8 @@ class ForecastPipeline:
         self._hourly_series: List[dict] = []
         self._predicted_buffer: List[float] = []
 
-        # JMA daily features (set by _resolve_jma_weather)
-        self._jma_daily_features: list = []
+        # Daily weather features (set by _resolve_daily_weather)
+        self._daily_features: list = []
 
         # Aggregation results (set by _aggregate)
         self._avg: float = 0.0
@@ -101,7 +101,7 @@ class ForecastPipeline:
     def run(self) -> dict:
         """Execute all pipeline stages and return the response dict."""
         log.info("Pipeline run: location=%s days=%d", self._location, self._days)
-        self._resolve_jma_weather()
+        self._resolve_daily_weather()
         self._run_prediction_loop()
 
         if not self._results:
@@ -116,21 +116,21 @@ class ForecastPipeline:
         return self._build_response()
 
     # ------------------------------------------------------------------
-    # Stage 1: JMA weather resolution
+    # Stage 1: Daily weather resolution
     # ------------------------------------------------------------------
 
-    def _resolve_jma_weather(self) -> None:
-        """Pop JMA daily feature list from extras and init bootstrap buffer."""
-        self._jma_daily_features = self._extra.pop("jma_daily_features", None) or []
+    def _resolve_daily_weather(self) -> None:
+        """Pop daily weather feature list from extras and init bootstrap buffer."""
+        self._daily_features = self._extra.pop("daily_features", None) or []
         self._predicted_buffer = []
-        log.debug("Stage 1: JMA daily features resolved, %d days available", len(self._jma_daily_features))
+        log.debug("Stage 1: Daily weather features resolved, %d days available", len(self._daily_features))
 
     # ------------------------------------------------------------------
     # Stage 1b: Per-day weather resolution
     # ------------------------------------------------------------------
 
     def _resolve_day_weather(
-        self, day_offset: int, day_jma: Optional[dict]
+        self, day_offset: int, day_weather_dict: Optional[dict]
     ) -> dict:
         """Resolve effective weather parameters for a single forecast day.
 
@@ -139,15 +139,15 @@ class ForecastPipeline:
         ft = self._forecast_temp
         fh = self._forecast_humidity
 
-        day_temp = day_jma.get("forecast_temp", ft) if day_jma else ft
-        day_humidity = day_jma.get("forecast_humidity", fh) if day_jma else fh
-        _get = lambda k: day_jma.get(k, self._extra.get(k)) if day_jma else self._extra.get(k)
+        day_temp = day_weather_dict.get("forecast_temp", ft) if day_weather_dict else ft
+        day_humidity = day_weather_dict.get("forecast_humidity", fh) if day_weather_dict else fh
+        _get = lambda k: day_weather_dict.get(k, self._extra.get(k)) if day_weather_dict else self._extra.get(k)
         day_cloud = _get("forecast_cloud")
         day_solar = _get("forecast_solar")
         day_rain  = _get("forecast_rain")
 
-        temp_min = day_jma.get("_temp_min", day_temp - 4.0) if day_jma else day_temp - 4.0
-        temp_max = day_jma.get("_temp_max", day_temp + 4.0) if day_jma else day_temp + 4.0
+        temp_min = day_weather_dict.get("_temp_min", day_temp - 4.0) if day_weather_dict else day_temp - 4.0
+        temp_max = day_weather_dict.get("_temp_max", day_temp + 4.0) if day_weather_dict else day_temp + 4.0
 
         return {
             "temp": day_temp,
@@ -166,7 +166,7 @@ class ForecastPipeline:
     def _build_slot_kwargs(self, day_weather: dict) -> dict:
         """Build keyword arguments for a single prediction slot.
 
-        Layers JMA daily weather over caller extras and injects bootstrap
+        Layers daily weather features over caller extras and injects bootstrap
         lag values from the predicted buffer.
         """
         slot_extra = dict(self._extra)
@@ -209,16 +209,16 @@ class ForecastPipeline:
         for day_offset in range(self._days):
             day_dt = now + timedelta(days=day_offset)
 
-            day_jma = (
-                self._jma_daily_features[day_offset]
-                if day_offset < len(self._jma_daily_features)
-                and self._jma_daily_features[day_offset]
+            day_features = (
+                self._daily_features[day_offset]
+                if day_offset < len(self._daily_features)
+                and self._daily_features[day_offset]
                 else None
             )
 
-            day_weather = self._resolve_day_weather(day_offset, day_jma)
-            log.debug("  Day %d/%d: temp=%.1f humidity=%.1f jma=%s",
-                       day_offset + 1, self._days, day_weather["temp"], day_weather["humidity"], bool(day_jma))
+            day_weather = self._resolve_day_weather(day_offset, day_features)
+            log.debug("  Day %d/%d: temp=%.1f humidity=%.1f weather=%s",
+                       day_offset + 1, self._days, day_weather["temp"], day_weather["humidity"], bool(day_features))
 
             for hour in range(24):
                 dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)

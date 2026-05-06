@@ -6,7 +6,7 @@ import pytest
 
 import app as app_module
 from app import app as flask_app
-from backend.infrastructure import jma_weather_features as jma_module
+
 from backend import controllers as routes_module
 from backend.services import electricity_model_service as ems_module
 
@@ -60,8 +60,8 @@ class _DummyElectricityModel:
             "orchestration_trace": {
                 "route_decision": "full_model",
                 "node_traces": [],
-                "jma_source": "request_or_upstream",
-                "jma_retry_count": 0,
+                "weather_source": "synthetic",
+                "weather_retry_count": 0,
                 "trace_id": "test-trace",
             },
         }
@@ -69,16 +69,6 @@ class _DummyElectricityModel:
 
 
 
-def _disable_jma_live(monkeypatch):
-    monkeypatch.setattr(
-        jma_module,
-        "resolve_jma_daily_forecasts",
-        lambda **kwargs: {
-            "_weather_source": "jma_live",
-            "day_features": [],
-            "fallback_features": {},
-        },
-    )
 
 
 def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
@@ -87,7 +77,6 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
     # Routes capture the helper callable at registration time; patch the model
     # class used inside that helper so resolved service becomes our dummy model.
     monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
-    _disable_jma_live(monkeypatch)
 
     resp = client.post(
         "/api/forecast/electricity-orchestrated",
@@ -111,7 +100,6 @@ def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
 
     monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
     monkeypatch.setenv("USE_LANGGRAPH_ORCHESTRATION", "true")
-    _disable_jma_live(monkeypatch)
 
     resp = client.post(
         "/api/forecast/electricity",

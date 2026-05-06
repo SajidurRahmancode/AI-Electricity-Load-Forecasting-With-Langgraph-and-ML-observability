@@ -63,27 +63,27 @@ def _make_pipeline(tmp_path, days=1, **extra):
 
 
 # ---------------------------------------------------------------------------
-# Stage 1: _resolve_jma_weather
+# Stage 1: _resolve_daily_weather
 # ---------------------------------------------------------------------------
 
-class TestResolveJmaWeather:
-    def test_pops_jma_daily_features_from_extra(self, tmp_path):
-        jma = [{"forecast_temp": 25.0}]
-        pipe = _make_pipeline(tmp_path, jma_daily_features=jma)
-        pipe._resolve_jma_weather()
+class TestResolveDailyWeather:
+    def test_pops_daily_features_from_extra(self, tmp_path):
+        daily = [{"forecast_temp": 25.0}]
+        pipe = _make_pipeline(tmp_path, daily_features=daily)
+        pipe._resolve_daily_weather()
 
-        assert pipe._jma_daily_features == jma
-        assert "jma_daily_features" not in pipe._extra
+        assert pipe._daily_features == daily
+        assert "daily_features" not in pipe._extra
 
     def test_defaults_to_empty_list_when_not_provided(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
 
-        assert pipe._jma_daily_features == []
+        assert pipe._daily_features == []
 
     def test_inits_empty_predicted_buffer(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
 
         assert pipe._predicted_buffer == []
 
@@ -93,9 +93,9 @@ class TestResolveJmaWeather:
 # ---------------------------------------------------------------------------
 
 class TestResolveDayWeather:
-    def test_uses_jma_when_available(self, tmp_path):
+    def test_uses_weather_dict_when_available(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        day_jma = {
+        day_weather_dict = {
             "forecast_temp": 30.0,
             "forecast_humidity": 80.0,
             "forecast_cloud": 7.0,
@@ -104,7 +104,7 @@ class TestResolveDayWeather:
             "_temp_min": 26.0,
             "_temp_max": 34.0,
         }
-        w = pipe._resolve_day_weather(0, day_jma)
+        w = pipe._resolve_day_weather(0, day_weather_dict)
 
         assert w["temp"] == 30.0
         assert w["humidity"] == 80.0
@@ -114,7 +114,7 @@ class TestResolveDayWeather:
         assert w["temp_min"] == 26.0
         assert w["temp_max"] == 34.0
 
-    def test_falls_back_to_caller_defaults_when_no_jma(self, tmp_path):
+    def test_falls_back_to_caller_defaults_when_no_weather_dict(self, tmp_path):
         pipe = _make_pipeline(tmp_path, forecast_cloud=5.0)
         w = pipe._resolve_day_weather(0, None)
 
@@ -124,14 +124,14 @@ class TestResolveDayWeather:
         assert w["temp_min"] == 16.0  # temp - 4
         assert w["temp_max"] == 24.0  # temp + 4
 
-    def test_jma_missing_keys_fall_through(self, tmp_path):
+    def test_missing_keys_fall_through(self, tmp_path):
         pipe = _make_pipeline(tmp_path, forecast_solar=3.0)
-        day_jma = {"forecast_temp": 28.0}  # only temp provided
-        w = pipe._resolve_day_weather(0, day_jma)
+        day_features = {"forecast_temp": 28.0}  # only temp provided
+        w = pipe._resolve_day_weather(0, day_features)
 
         assert w["temp"] == 28.0
         assert w["humidity"] == 65.0  # fallback
-        assert w["solar"] == 3.0  # from extra via JMA .get() default
+        assert w["solar"] == 3.0  # from extra via .get() default
 
 
 # ---------------------------------------------------------------------------
@@ -141,7 +141,7 @@ class TestResolveDayWeather:
 class TestBuildSlotKwargs:
     def test_injects_weather_overrides(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
         day_weather = {
             "temp": 25.0, "humidity": 70.0,
             "cloud": 6.0, "solar": 3.5, "rain": 2.0,
@@ -155,7 +155,7 @@ class TestBuildSlotKwargs:
 
     def test_skips_none_weather_values(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
         day_weather = {
             "temp": 25.0, "humidity": 70.0,
             "cloud": None, "solar": None, "rain": None,
@@ -169,7 +169,7 @@ class TestBuildSlotKwargs:
 
     def test_bootstrap_lag_injection(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
 
         # Fill buffer with 25 values so 1h, 2h, 4h, 12h, 24h lags are available
         pipe._predicted_buffer = [1000.0 + i for i in range(25)]
@@ -189,7 +189,7 @@ class TestBuildSlotKwargs:
 
     def test_no_bootstrap_when_buffer_empty(self, tmp_path):
         pipe = _make_pipeline(tmp_path)
-        pipe._resolve_jma_weather()
+        pipe._resolve_daily_weather()
 
         day_weather = {
             "temp": 20.0, "humidity": 65.0,
@@ -398,13 +398,13 @@ class TestRunEndToEnd:
         }
         assert expected.issubset(set(info.keys()))
 
-    def test_jma_daily_features_override_weather(self, tmp_path):
+    def test_daily_features_override_weather(self, tmp_path):
         svc = _make_service(tmp_path)
-        jma = [{"forecast_temp": 35.0, "forecast_humidity": 90.0}]
+        daily = [{"forecast_temp": 35.0, "forecast_humidity": 90.0}]
         pipe = ForecastPipeline(
             svc, "Tokyo", days=1,
             forecast_temp=20.0, forecast_humidity=65.0, season="Summer",
-            jma_daily_features=jma,
+            daily_features=daily,
         )
         out = pipe.run()
 
