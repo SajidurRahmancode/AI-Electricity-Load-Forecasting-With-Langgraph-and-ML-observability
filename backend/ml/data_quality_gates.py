@@ -74,14 +74,7 @@ def evaluate_training_dataframe(
     if failures:
         return QualityGateResult(passed=False, failures=failures, warnings=warnings, stats=stats)
 
-    try:
-        dt = pd.to_datetime(df["Datetime"], errors="coerce", format="mixed")
-    except (TypeError, ValueError):
-        dt = pd.to_datetime(
-            df["Datetime"],
-            errors="coerce",
-            format="%Y-%m-%d %H:%M:%S",
-        )
+    dt = pd.to_datetime(df["Datetime"], errors="coerce", format="mixed")
     nat_count = int(dt.isna().sum())
     stats["invalid_datetime_count"] = nat_count
     if nat_count > 0:

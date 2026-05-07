@@ -10,7 +10,6 @@ from backend.models import db, User
 from backend.views.forms import LoginForm, SignupForm
 from backend.helpers.auth_helpers import is_admin_user
 import logging
-import re
 
 auth_bp = Blueprint('auth', __name__)
 logger = logging.getLogger(__name__)
@@ -26,17 +25,6 @@ def no_cache_auth_pages(response):
         response.headers['Pragma'] = 'no-cache'
 
     return response
-
-
-def validate_password(password):
-    """Validate password: ≥6 chars, at least one letter and one digit."""
-    if len(password) < 6:
-        return False, "Password must be at least 6 characters long"
-    if not re.search(r'[A-Za-z]', password):
-        return False, "Password must contain at least one letter"
-    if not re.search(r'\d', password):
-        return False, "Password must contain at least one number"
-    return True, "Valid password"
 
 
 def is_logged_in():

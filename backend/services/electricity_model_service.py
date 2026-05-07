@@ -10,21 +10,23 @@ assembly.
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
-import numpy as np
 import pandas as pd
 
 from backend.ml.artifact_loader import ModelArtifactLoader
 from backend.ml.diurnal_profile import apply_diurnal_correction
 from backend.ml.electricity_feature_rows import (
-    DEFAULTS as _DEFAULTS,
     SEASON_FOR_MONTH as _SEASON_FOR_MONTH,
     build_feature_row as _build_feature_row,
     heuristic_fallback_estimate as _heuristic_fallback_estimate,
 )
 from backend.ml.lag_hydration import resolve_load_lag_values
 from backend.ml.model_registry import normalize_region_slug
+from backend.services.model_metrics import (
+    confidence_level_for_r2,
+    extract_model_metrics,
+)
 
 log = logging.getLogger(__name__)
 
@@ -39,9 +41,7 @@ class ElectricityModelService:
 
     def __init__(self, pkl_path: Optional[str] = None):
         """Initialize with an optional *pkl_path* override; delegates loading to ModelArtifactLoader."""
-        if pkl_path:
-            self.PKL_PATH = pkl_path
-        self._loader = ModelArtifactLoader(pkl_path=self.PKL_PATH)
+        self._loader = ModelArtifactLoader(pkl_path=pkl_path or self.PKL_PATH)
 
     # ── Internal ──────────────────────────────────────────────────────────
 
@@ -137,8 +137,10 @@ class ElectricityModelService:
             season = kwargs.get("season") or _SEASON_FOR_MONTH.get(dt.month, "Spring")
             pred = apply_diurnal_correction(pred, dt.hour, season)
 
-            m = art.get("test_metrics", {})
-            mape = m.get("MAPE_%", 8.0) / 100
+            metrics_payload = art.get("test_metrics", {})
+            r2, mape_pct, mae_mw, metrics_available = extract_model_metrics(metrics_payload)
+
+            mape = (mape_pct if mape_pct is not None else 8.0) / 100
             band_pct = max(mape * 3, 0.08)
             lower = round(pred * (1 - band_pct), 1)
             upper = round(pred * (1 + band_pct), 1)
@@ -152,20 +154,7 @@ class ElectricityModelService:
                 "method": "mape_band_fallback",
             }
 
-            r2 = m.get("R2") if isinstance(m, dict) else None
-            mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None
-            mae_mw = m.get("MAE") if isinstance(m, dict) else None
-            metrics_available = all(
-                isinstance(metric, (int, float))
-                for metric in (r2, mape_pct, mae_mw)
-            )
-
-            if isinstance(r2, (int, float)) and r2 >= 0.90:
-                conf_level = "High"
-            elif isinstance(r2, (int, float)) and r2 >= 0.80:
-                conf_level = "Medium"
-            else:
-                conf_level = "Low"
+            conf_level = confidence_level_for_r2(r2)
 
             return {
                 "success":            True,
@@ -176,9 +165,9 @@ class ElectricityModelService:
                 "model_type":         art.get("model_type", "unknown"),
                 "model_region":       art.get("region", normalize_region_slug(kwargs.get("location"))),
                 "model_path":         model_path,
-                "model_r2":           float(r2) if isinstance(r2, (int, float)) else None,
-                "model_mape_pct":     float(mape_pct) if isinstance(mape_pct, (int, float)) else None,
-                "model_mae_mw":       float(mae_mw) if isinstance(mae_mw, (int, float)) else None,
+                "model_r2":           r2,
+                "model_mape_pct":     mape_pct,
+                "model_mae_mw":       mae_mw,
                 "model_metrics_available": metrics_available,
                 "model_metrics_status": "available" if metrics_available else "missing",
                 "degraded_mode":      bool(degraded_reasons),

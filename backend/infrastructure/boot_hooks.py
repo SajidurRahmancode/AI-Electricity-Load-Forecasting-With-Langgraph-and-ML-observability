@@ -50,16 +50,10 @@ def initialize_database_and_tables(flask_app):
             logger.info("🔄 Initializing local XAMPP MySQL database...")
             try:
                 from init_database import initialize_database
-                if initialize_database():
-                    db.create_all()
-                    logger.info("✅ Tables synchronized via init_database!")
-                else:
-                    logger.warning("⚠️ init_database returned False, using create_all fallback")
-                    db.create_all()
+                initialize_database()
             except ImportError:
-                logger.info("ℹ️ init_database not found — using db.create_all() directly")
-                db.create_all()
-
+                pass
+            db.create_all()
             app_module.IS_DB_READY = True
             app_module.DB_INIT_ERROR = None
             logger.info("✅ Database ready!")
@@ -92,16 +86,15 @@ def warmup_ml_models():
         logger.warning("⚠️ ML model warmup skipped due to import error: %s", exc)
 
 
-def run_boot_hooks(flask_app, debug_mode: bool = False, source: str = 'runtime') -> bool:
+def run_boot_hooks(flask_app, debug_mode: bool = False) -> bool:
     """Run optional runtime initialization hooks exactly once per process.
 
-    Idempotent — subsequent calls are no-ops unless ``ALLOW_BOOT_HOOKS_RERUN``
-    is set.  Conditionally runs DB sync and ML warm-up based on env vars.
+    Idempotent — subsequent calls are no-ops.  Conditionally runs DB sync
+    and ML warm-up based on env vars.
 
     Args:
         flask_app: The Flask application instance.
         debug_mode: Whether Flask is in debug/reloader mode.
-        source: Label for logging (e.g. ``"__main__"``, ``"gunicorn"``).
 
     Returns:
         ``True`` if hooks executed, ``False`` if skipped.
@@ -109,14 +102,14 @@ def run_boot_hooks(flask_app, debug_mode: bool = False, source: str = 'runtime')
     global _BOOT_HOOKS_COMPLETED
     import app as app_module
 
-    if _BOOT_HOOKS_COMPLETED and not _is_truthy_env('ALLOW_BOOT_HOOKS_RERUN', 'false'):
+    if _BOOT_HOOKS_COMPLETED:
         logger.info("⏭️ Boot hooks already executed in this process; skipping duplicate run.")
         return False
 
     if not should_run_boot_hooks(debug_mode=debug_mode):
         return False
 
-    logger.info("🔧 Running runtime boot hooks (source=%s)...", source)
+    logger.info("🔧 Running runtime boot hooks...")
 
     if _is_truthy_env('SYNC_DB_ON_BOOT', 'true'):
         logger.info("🔁 Performing synchronous database initialization on startup...")

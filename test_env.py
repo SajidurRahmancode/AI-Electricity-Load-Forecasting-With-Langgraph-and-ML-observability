@@ -69,7 +69,7 @@ def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
     monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
     hooks_module._BOOT_HOOKS_COMPLETED = False
 
-    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=True, source="test")
+    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=True)
 
     assert ran is False
     assert called == []
@@ -90,7 +90,7 @@ def test_run_boot_hooks_can_be_disabled(clean_env, monkeypatch):
     monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
     hooks_module._BOOT_HOOKS_COMPLETED = False
 
-    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=False, source="test")
+    ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=False)
 
     assert ran is False
     assert called == []

@@ -36,8 +36,8 @@ def register_electricity_routes(
 ):
     """Register electricity forecast routes on the API blueprint."""
 
-    def _predict_electricity_load(*, orchestrated: bool):
-        """Core prediction handler shared by all electricity forecast endpoints."""
+    def _predict_electricity_load():
+        """Core prediction handler for electricity forecast endpoints."""
         from flask import request
 
         data = request.get_json(silent=True) or {}
@@ -59,8 +59,8 @@ def register_electricity_routes(
 
         user_id = session.get('user_id')
         logger.info(
-            'Electricity prediction request user_id=%s location=%s days=%s orchestrated=%s',
-            user_id, location, days, orchestrated,
+            'Electricity prediction request user_id=%s location=%s days=%s',
+            user_id, location, days,
         )
 
         # Load primary model service
@@ -115,7 +115,7 @@ def register_electricity_routes(
 
 
 
-            if orchestrated and hasattr(em, 'predict_for_weather_orchestrated'):
+            if hasattr(em, 'predict_for_weather_orchestrated'):
                 obs_service = None
                 try:
                     from backend.infrastructure.ml_observability import observability as obs_service
@@ -130,24 +130,15 @@ def register_electricity_routes(
                 result = em.predict_for_weather(**common_kwargs)
 
             # Tag method
-            default_method = 'electricity_model_primary'
+            default_method = 'electricity_model_primary_orchestrated'
             if result.get('success'):
                 result['weather_source'] = weather_source
                 model_type = str((result.get('model_info') or {}).get('model_type', '')).lower()
-
-                if orchestrated:
-                    result['method'] = (
-                        'electricity_model_rf_primary_orchestrated'
-                        if 'randomforest' in model_type
-                        else 'electricity_model_primary_orchestrated'
-                    )
-                    default_method = 'electricity_model_primary_orchestrated'
-                else:
-                    result['method'] = (
-                        'electricity_model_rf_primary'
-                        if 'randomforest' in model_type
-                        else 'electricity_model_primary'
-                    )
+                result['method'] = (
+                    'electricity_model_rf_primary_orchestrated'
+                    if 'randomforest' in model_type
+                    else 'electricity_model_primary_orchestrated'
+                )
 
                 # Persist to ledger
                 ledger_entry = persist_forecast_ledger_entry(
@@ -172,7 +163,7 @@ def register_electricity_routes(
     @require_auth
     def forecast_electricity_load_orchestrated():
         """LangGraph orchestrated forecast — main POC endpoint."""
-        return _predict_electricity_load(orchestrated=True)
+        return _predict_electricity_load()
 
     # Keep /forecast/electricity as alias for frontend compatibility
     @api.route('/forecast/electricity', methods=['POST'])
@@ -180,7 +171,7 @@ def register_electricity_routes(
     @require_auth
     def forecast_electricity_load():
         """Alias for orchestrated endpoint (frontend compatibility)."""
-        return _predict_electricity_load(orchestrated=True)
+        return _predict_electricity_load()
 
     @api.route('/electricity/model-status', methods=['GET'])
     @require_auth

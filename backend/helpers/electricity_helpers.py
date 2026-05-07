@@ -40,7 +40,7 @@ def get_primary_electricity_model():
             logger.warning("Electricity model artifact not found at any candidate path: %s", _PKL_CANDIDATES)
 
         model = ElectricityModelService(pkl_path=resolved)
-        return model if model.is_available() else model  # return even if unavailable — caller handles
+        return model
     except Exception as exc:
         logger.error("Could not load electricity model service: %s", exc)
         return None
@@ -59,18 +59,17 @@ def extract_predicted_load_mw(result: Dict[str, Any]) -> Optional[float]:
 
 def infer_horizon_hours(request_data: Dict[str, Any], result: Dict[str, Any]) -> int:
     """Derive forecast horizon in hours from request or result; default 24."""
-    hours = as_float((request_data or {}).get('horizon_hours'))
+    req = request_data or {}
+    res = result or {}
+    hours = as_float(req.get('horizon_hours'))
     if hours is None:
-        for key in ('days', 'prediction_days', 'timeframe'):
-            days = as_float((request_data or {}).get(key))
-            if days is not None:
-                hours = days * 24.0
-                break
-    if hours is None:
-        for key in ('days', 'prediction_days', 'timeframe'):
-            days = as_float((result or {}).get(key))
-            if days is not None:
-                hours = days * 24.0
+        for source in (req, res):
+            for key in ('days', 'prediction_days', 'timeframe'):
+                days = as_float(source.get(key))
+                if days is not None:
+                    hours = days * 24.0
+                    break
+            if hours is not None:
                 break
     if hours is None:
         hours = 24.0
@@ -91,16 +90,18 @@ def persist_forecast_ledger_entry(
     if predicted is None:
         return None
 
+    data = request_data or {}
+
     location = str(
         result.get('model_region')
-        or (request_data or {}).get('region')
-        or (request_data or {}).get('location')
+        or data.get('region')
+        or data.get('location')
         or default_location
         or 'default'
     ).strip() or 'default'
 
     method = str(result.get('method') or default_method)
-    horizon_hours = infer_horizon_hours(request_data or {}, result)
+    horizon_hours = infer_horizon_hours(data, result)
     actor = get_request_actor()
     actor_id = as_int(actor.get('actor_id'))
     actor_type = str(actor.get('actor_type') or 'session_user')
@@ -115,9 +116,9 @@ def persist_forecast_ledger_entry(
     ) or None
 
     features_payload = {
-        'forecast_temp': (request_data or {}).get('forecast_temp'),
-        'forecast_humidity': (request_data or {}).get('forecast_humidity'),
-        'days': (request_data or {}).get('days') or (request_data or {}).get('prediction_days'),
+        'forecast_temp': data.get('forecast_temp'),
+        'forecast_humidity': data.get('forecast_humidity'),
+        'days': data.get('days') or data.get('prediction_days'),
     }
 
     try:
@@ -137,7 +138,7 @@ def persist_forecast_ledger_entry(
             model_path=model_path,
             model_version=model_version,
             features_hash=hash_payload(features_payload),
-            request_fingerprint=hash_payload(request_data or {}),
+            request_fingerprint=hash_payload(data),
             actor_type=actor_type,
             actor_id=actor_id,
         )

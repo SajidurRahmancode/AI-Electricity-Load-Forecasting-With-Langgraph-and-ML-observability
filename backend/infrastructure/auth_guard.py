@@ -57,19 +57,11 @@ def get_request_actor() -> dict:
             'authenticated': True,
             'actor_type': 'session_user',
             'actor_id': int(session['user_id']),
-            'service_name': None,
-            'scopes': set(),
-            'token_type': 'session',
-            'identity': session['user_id'],
         }
     return {
         'authenticated': False,
         'actor_type': 'anonymous',
         'actor_id': None,
-        'service_name': None,
-        'scopes': set(),
-        'token_type': None,
-        'identity': None,
     }
 
 

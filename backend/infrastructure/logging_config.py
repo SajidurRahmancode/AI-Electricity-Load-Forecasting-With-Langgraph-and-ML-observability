@@ -1,28 +1,20 @@
 """Centralized logging configuration for app/runtime modules.
 
 Behaviour controlled by the ``ENV`` environment variable:
-    ENV=dev   → DEBUG to console + daily-rotated file in logs/
+    ENV=dev   → DEBUG to console + file in logs/app.log
     ENV=<any> → WARNING to console only (file logging disabled)
-
-Log files are named ``logs/app_YYYY-MM-DD.log`` and rotated at midnight.
-Up to 30 days of history are kept before old files are removed.
 """
 
 from __future__ import annotations
 
 import logging
-import logging.handlers
 import os
 import threading
-from datetime import datetime
-from pathlib import Path
 
 _LOGGING_LOCK = threading.Lock()
 _LOGGING_CONFIGURED = False
 
 _LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
-_LOG_PREFIX = "app"
-_BACKUP_COUNT = 30
 
 _FMT = "%(asctime)s [%(levelname)s] %(name)s (%(filename)s:%(lineno)d): %(message)s"
 _DATE_FMT = "%Y-%m-%d %H:%M:%S"
@@ -31,30 +23,6 @@ _DATE_FMT = "%Y-%m-%d %H:%M:%S"
 def _is_dev() -> bool:
     """Return True when ENV is explicitly set to 'dev'."""
     return os.getenv("ENV", "").strip().lower() == "dev"
-
-
-def _daily_log_namer(default_name: str) -> str:
-    """Rename rotated log files to ``app_YYYY-MM-DD.log`` format.
-
-    ``TimedRotatingFileHandler`` produces names like ``/path/to/logs/app.log.2026-04-14``
-    on rotation.  This namer rewrites them to ``app_2026-04-14.log``.
-    """
-    dir_name = os.path.dirname(default_name)
-    parts = default_name.rsplit(".", 1)
-    if len(parts) == 2 and len(parts[1]) == 10:
-        return os.path.join(dir_name, f"{_LOG_PREFIX}_{parts[1]}.log")
-    return default_name
-
-
-def _daily_log_rotator(source: str, dest: str) -> None:
-    """Rotate by renaming *source* → *dest* (path produced by ``_daily_log_namer``).
-
-    Removes *dest* first if it already exists to prevent OS rename errors.
-    """
-    if os.path.exists(source):
-        if os.path.exists(dest):
-            os.remove(dest)
-        os.rename(source, dest)
 
 
 def configure_logging() -> None:
@@ -87,19 +55,10 @@ def configure_logging() -> None:
         # ── File handler (only in dev) ────────────────────────────────
         if dev_mode:
             os.makedirs(_LOG_DIR, exist_ok=True)
-
-            log_file = os.path.join(_LOG_DIR, f"{_LOG_PREFIX}.log")
-
-            file_handler = logging.handlers.TimedRotatingFileHandler(
-                filename=log_file,
-                when="midnight",
-                interval=1,
-                backupCount=_BACKUP_COUNT,
+            file_handler = logging.FileHandler(
+                filename=os.path.join(_LOG_DIR, "app.log"),
                 encoding="utf-8",
             )
-            file_handler.suffix = "%Y-%m-%d"
-            file_handler.namer = _daily_log_namer
-            file_handler.rotator = _daily_log_rotator
             file_handler.setLevel(logging.DEBUG)
             file_handler.setFormatter(fmt)
             root.addHandler(file_handler)

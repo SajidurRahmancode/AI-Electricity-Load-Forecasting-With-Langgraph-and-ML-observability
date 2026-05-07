@@ -176,13 +176,17 @@ class ForecastOrchestrationGraph:
         """Build and compile the 7-node StateGraph with conditional edges."""
         workflow = StateGraph(ForecastOrchestraState)
 
-        workflow.add_node("resolve_weather", self._wrap_node("resolve_weather", self._node_resolve_weather))
-        workflow.add_node("route_model_path", self._wrap_node("route_model_path", self._node_route_model_path))
-        workflow.add_node("run_predictions", self._wrap_node("run_predictions", self._node_run_predictions))
-        workflow.add_node("aggregate_results", self._wrap_node("aggregate_results", self._node_aggregate_results))
-        workflow.add_node("extract_metrics", self._wrap_node("extract_metrics", self._node_extract_metrics))
-        workflow.add_node("classify_degradation", self._wrap_node("classify_degradation", self._node_classify_degradation))
-        workflow.add_node("build_response", self._wrap_node("build_response", self._node_build_response))
+        nodes = (
+            ("resolve_weather", self._node_resolve_weather),
+            ("route_model_path", self._node_route_model_path),
+            ("run_predictions", self._node_run_predictions),
+            ("aggregate_results", self._node_aggregate_results),
+            ("extract_metrics", self._node_extract_metrics),
+            ("classify_degradation", self._node_classify_degradation),
+            ("build_response", self._node_build_response),
+        )
+        for node_name, node_handler in nodes:
+            workflow.add_node(node_name, self._wrap_node(node_name, node_handler))
 
         workflow.set_entry_point("resolve_weather")
 
@@ -212,22 +216,27 @@ class ForecastOrchestrationGraph:
 
     def _run_linear(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
         """Fallback execution path when LangGraph is not installed."""
+        def run_node(node_name: str, handler):
+            return self._wrap_node(node_name, handler)
+
+        wrapped_resolve_weather = run_node("resolve_weather", self._node_resolve_weather)
+
         # Retry loop for weather resolution in environments without LangGraph.
         while True:
-            state = self._wrap_node("resolve_weather", self._node_resolve_weather)(state)
+            state = wrapped_resolve_weather(state)
             if not state.get("retry_weather"):
                 break
 
-        state = self._wrap_node("route_model_path", self._node_route_model_path)(state)
-        state = self._wrap_node("run_predictions", self._node_run_predictions)(state)
+        state = run_node("route_model_path", self._node_route_model_path)(state)
+        state = run_node("run_predictions", self._node_run_predictions)(state)
 
         if not state.get("prediction_results"):
-            return self._wrap_node("build_response", self._node_build_response)(state)
+            return run_node("build_response", self._node_build_response)(state)
 
-        state = self._wrap_node("aggregate_results", self._node_aggregate_results)(state)
-        state = self._wrap_node("extract_metrics", self._node_extract_metrics)(state)
-        state = self._wrap_node("classify_degradation", self._node_classify_degradation)(state)
-        state = self._wrap_node("build_response", self._node_build_response)(state)
+        state = run_node("aggregate_results", self._node_aggregate_results)(state)
+        state = run_node("extract_metrics", self._node_extract_metrics)(state)
+        state = run_node("classify_degradation", self._node_classify_degradation)(state)
+        state = run_node("build_response", self._node_build_response)(state)
         return state
 
     # ------------------------------------------------------------------
@@ -301,14 +310,9 @@ class ForecastOrchestrationGraph:
 
         state["retry_weather"] = False
 
-        if provided_daily:
-            state["daily_features"] = list(provided_daily)
-            state["weather_resolved"] = True
-            state["weather_source"] = "synthetic"
-        else:
-            state["daily_features"] = []
-            state["weather_resolved"] = True
-            state["weather_source"] = "synthetic"
+        state["daily_features"] = list(provided_daily) if provided_daily else []
+        state["weather_resolved"] = True
+        state["weather_source"] = "synthetic"
 
         return state
 

@@ -91,37 +91,24 @@ def train_quantile_pack(
     quantiles = {"p10": 0.10, "p50": 0.50, "p90": 0.90}
     models = {}
 
-    for name, alpha in quantiles.items():
-        preprocessor = ColumnTransformer(
+    def _make_preprocessor() -> ColumnTransformer:
+        return ColumnTransformer(
             transformers=[
                 ("num", StandardScaler(), num_cols),
-                (
-                    "cat",
-                    OrdinalEncoder(
-                        categories=[SEASON_ORDER],
-                        handle_unknown="use_encoded_value",
-                        unknown_value=-1,
-                    ),
-                    ["Season"],
-                ),
+                ("cat", OrdinalEncoder(categories=[SEASON_ORDER], handle_unknown="use_encoded_value", unknown_value=-1), ["Season"]),
             ],
             remainder="drop",
         )
 
-        q_model = GradientBoostingRegressor(
-            loss="quantile",
-            alpha=alpha,
-            n_estimators=300,
-            learning_rate=0.07,
-            max_depth=5,
-            min_samples_split=4,
-            subsample=0.85,
-            random_state=42,
-        )
-
+    for name, alpha in quantiles.items():
         pipe = Pipeline([
-            ("preprocessor", preprocessor),
-            ("regressor", q_model),
+            ("preprocessor", _make_preprocessor()),
+            ("regressor", GradientBoostingRegressor(
+                loss="quantile", alpha=alpha,
+                n_estimators=300, learning_rate=0.07,
+                max_depth=5, min_samples_split=4,
+                subsample=0.85, random_state=42,
+            )),
         ])
         pipe.fit(X_train, y_train)
         models[name] = pipe
