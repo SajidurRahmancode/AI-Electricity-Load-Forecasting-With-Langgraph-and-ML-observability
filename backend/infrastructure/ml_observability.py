@@ -57,13 +57,6 @@ class PredictionTrace:
     model_used:        str   = ""
     confidence_score:  float = 0.0
 
-    # Ensemble breakdown
-    methods_succeeded: int = 0
-    methods_failed:    int = 0
-
-    # Security
-    security_risk_level:   str = "low"
-
     # Diagnostics
     errors:        List[str] = field(default_factory=list)
     warnings:      List[str] = field(default_factory=list)
@@ -116,7 +109,6 @@ class PredictionTrace:
             "agents_run":    len(self.agent_traces),
             "errors":        len(self.errors),
             "fallbacks":     len(self.fallbacks_used),
-            "security_risk": self.security_risk_level,
             "success":       len(self.errors) == 0,
         }
 

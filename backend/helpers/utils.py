@@ -10,7 +10,6 @@ import hashlib
 import json
 import math
 import os
-from datetime import datetime
 from typing import Any, Optional
 
 
@@ -37,19 +36,6 @@ def as_int(value: Any) -> Optional[int]:
         return None
 
 
-def as_iso_datetime(value: Any) -> Optional[datetime]:
-    """Parse an ISO-8601 string to a naive datetime, or None on failure."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    try:
-        return datetime.fromisoformat(text.replace('Z', '+00:00')).replace(tzinfo=None)
-    except ValueError:
-        return None
-
-
 def is_truthy_env(name: str, default: str = 'false') -> bool:
     """Return True when env var *name* is one of 1/true/yes/on (case-insensitive)."""
     return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
@@ -64,30 +50,4 @@ def hash_payload(payload: Any) -> str:
     return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
 
 
-def get_production_guards() -> dict:
-    """Return a dict with all production guard instances for POC.
 
-    Callers pick the subset they need::
-
-        guards = get_production_guards()
-        if 'observability' in guards['active']:
-            guards['observability'].log_event(...)
-    """
-    import logging
-    _logger = logging.getLogger(__name__)
-
-    result: dict[str, Any] = {
-        'active': [],
-        'observability': None,
-        'pydantic_available': False,
-        'ValidationError': Exception,
-    }
-    try:
-        from backend.infrastructure.ml_observability import observability
-        result.update(
-            active=['observability'],
-            observability=observability,
-        )
-    except Exception as exc:
-        _logger.debug("Production guards not loaded: %s", exc)
-    return result

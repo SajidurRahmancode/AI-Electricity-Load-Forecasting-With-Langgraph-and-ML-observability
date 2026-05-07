@@ -16,6 +16,10 @@ from typing import Any, List, Optional, TYPE_CHECKING
 import numpy as np
 
 from backend.ml.electricity_feature_rows import interpolate_hourly_temp as _interpolate_hourly_temp
+from backend.services.model_metrics import (
+    confidence_level_for_r2,
+    extract_model_metrics,
+)
 
 if TYPE_CHECKING:
     from backend.services.electricity_model_service import ElectricityModelService
@@ -130,7 +134,7 @@ class ForecastPipeline:
     # ------------------------------------------------------------------
 
     def _resolve_day_weather(
-        self, day_offset: int, day_weather_dict: Optional[dict]
+        self, _day_offset: int, day_weather_dict: Optional[dict]
     ) -> dict:
         """Resolve effective weather parameters for a single forecast day.
 
@@ -139,15 +143,16 @@ class ForecastPipeline:
         ft = self._forecast_temp
         fh = self._forecast_humidity
 
-        day_temp = day_weather_dict.get("forecast_temp", ft) if day_weather_dict else ft
-        day_humidity = day_weather_dict.get("forecast_humidity", fh) if day_weather_dict else fh
-        _get = lambda k: day_weather_dict.get(k, self._extra.get(k)) if day_weather_dict else self._extra.get(k)
-        day_cloud = _get("forecast_cloud")
-        day_solar = _get("forecast_solar")
-        day_rain  = _get("forecast_rain")
+        source = day_weather_dict or {}
+        day_temp = source.get("forecast_temp", ft)
+        day_humidity = source.get("forecast_humidity", fh)
 
-        temp_min = day_weather_dict.get("_temp_min", day_temp - 4.0) if day_weather_dict else day_temp - 4.0
-        temp_max = day_weather_dict.get("_temp_max", day_temp + 4.0) if day_weather_dict else day_temp + 4.0
+        day_cloud = source.get("forecast_cloud", self._extra.get("forecast_cloud"))
+        day_solar = source.get("forecast_solar", self._extra.get("forecast_solar"))
+        day_rain = source.get("forecast_rain", self._extra.get("forecast_rain"))
+
+        temp_min = source.get("_temp_min", day_temp - 4.0)
+        temp_max = source.get("_temp_max", day_temp + 4.0)
 
         return {
             "temp": day_temp,
@@ -180,20 +185,18 @@ class ForecastPipeline:
 
         # Self-bootstrap: inject previous predictions as surrogate lags
         n = len(self._predicted_buffer)
-        if n >= 1:
-            slot_extra.setdefault("real_used_volume_lag_1h", self._predicted_buffer[-1])
-        if n >= 2:
-            slot_extra.setdefault("real_used_volume_lag_2h", self._predicted_buffer[-2])
-        if n >= 4:
-            slot_extra.setdefault("real_used_volume_lag_4h", self._predicted_buffer[-4])
-        if n >= 12:
-            slot_extra.setdefault("real_used_volume_lag_12h", self._predicted_buffer[-12])
-        if n >= 24:
-            slot_extra.setdefault("real_used_volume_lag_24h", self._predicted_buffer[-24])
-        if n >= 48:
-            slot_extra.setdefault("real_used_volume_lag_48h", self._predicted_buffer[-48])
-        if n >= 168:
-            slot_extra.setdefault("real_used_volume_lag_7d", self._predicted_buffer[-168])
+        lag_sources = (
+            (1, "real_used_volume_lag_1h"),
+            (2, "real_used_volume_lag_2h"),
+            (4, "real_used_volume_lag_4h"),
+            (12, "real_used_volume_lag_12h"),
+            (24, "real_used_volume_lag_24h"),
+            (48, "real_used_volume_lag_48h"),
+            (168, "real_used_volume_lag_7d"),
+        )
+        for lag_hours, lag_key in lag_sources:
+            if n >= lag_hours:
+                slot_extra.setdefault(lag_key, self._predicted_buffer[-lag_hours])
 
         return slot_extra
 
@@ -281,21 +284,8 @@ class ForecastPipeline:
         art = self._service._loader.artifact
         m = art.get("test_metrics", {}) if art else {}
 
-        self._r2 = m.get("R2") if isinstance(m, dict) else None
-        self._mape_pct = m.get("MAPE_%") if isinstance(m, dict) else None
-        self._mae_mw = m.get("MAE") if isinstance(m, dict) else None
-
-        self._metrics_available = all(
-            isinstance(metric, (int, float))
-            for metric in (self._r2, self._mape_pct, self._mae_mw)
-        )
-
-        if isinstance(self._r2, (int, float)) and self._r2 >= 0.90:
-            self._conf_level = "High"
-        elif isinstance(self._r2, (int, float)) and self._r2 >= 0.80:
-            self._conf_level = "Medium"
-        else:
-            self._conf_level = "Low"
+        self._r2, self._mape_pct, self._mae_mw, self._metrics_available = extract_model_metrics(m)
+        self._conf_level = confidence_level_for_r2(self._r2)
 
     # ------------------------------------------------------------------
     # Stage 5: Degradation classification

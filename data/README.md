@@ -8,7 +8,6 @@ This folder stores datasets and trained model artifacts used by the application.
 data/
 ├── electricity_model_rf.pkl              # Production electricity model (GradientBoosting, real TEPCO data)
 ├── electricity_model_rf_quantiles.pkl    # Quantile pack for uncertainty bands (P10/P50/P90)
-├── weather_model_rf.pkl                  # RandomForest weather baseline model
 ├── real_training_data.csv                # 35,496-row real TEPCO demand + Open-Meteo weather dataset
 ├── diurnal_profile.json                  # Hourly demand shape used by synthetic fallback
 ├── Generated_electricity_load_japan_past365days.csv
@@ -27,7 +26,6 @@ data/
 
 - `electricity_model_rf.pkl`: **Production electricity model** — GradientBoosting trained on real TEPCO demand + Open-Meteo weather data (R²=0.9903, MAPE=1.53%, 21 forward features, 619 KB). Deployed 2026-04-19, replacing the earlier RandomForest synthetic model.
 - `electricity_model_rf_quantiles.pkl`: Quantile regression pack (P10/P50/P90) for the production model, used for uncertainty bands in forecasts.
-- `weather_model_rf.pkl`: RandomForest weather model artifact used by statistical/RF weather baseline logic.
 
 ## Dataset Files
 
