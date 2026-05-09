@@ -3,8 +3,7 @@
 The MVC refactor moved many modules from the flat ``backend/*`` layout into
 layered packages (``backend.controllers``, ``backend.services``,
 ``backend.infrastructure``, ``backend.ml``, ``backend.helpers``, and
-``backend.views``). Some legacy imports still use the old paths like
-``from backend import diurnal_profile``.
+from backend import feature_engineering``.
 
 This module provides lazy aliases via ``__getattr__`` so those imports keep
 working without eagerly importing all submodules at startup.
@@ -32,9 +31,7 @@ _LEGACY_MODULE_ALIASES: Dict[str, str] = {
 	"logging_config": "backend.infrastructure.logging_config",
 	"ml_observability": "backend.infrastructure.ml_observability",
 	# ML/data modules
-	"baseline_models": "backend.ml.baseline_models",
 	"data_loader": "backend.ml.data_loader",
-	"diurnal_profile": "backend.ml.diurnal_profile",
 	"event_detector": "backend.ml.event_detector",
 	"feature_engineering": "backend.ml.feature_engineering",
 	"import_tepco_historical": "backend.ml.import_tepco_historical",

@@ -20,10 +20,13 @@ logger = logging.getLogger(__name__)
 
 # Ordered candidate paths — first existing file wins
 _PKL_CANDIDATES = [
-    "data/electricity_model_rf.pkl",
-    "data/electricity_load_model_rf.pkl",
-    "experiments/japan_existing_weather_electricity/electricity_model_rf.pkl",
+    "data/electricity_model_gb.pkl",
+    "data/electricity_load_model_gb.pkl",
+    "experiments/japan_existing_weather_electricity/electricity_model_gb.pkl",
 ]
+
+
+
 
 
 def get_primary_electricity_model():

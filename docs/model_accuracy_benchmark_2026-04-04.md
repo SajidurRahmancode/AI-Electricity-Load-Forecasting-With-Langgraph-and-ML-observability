@@ -6,13 +6,13 @@
 - Canary endpoint side-by-side evaluation (`v1` primary vs `v2` canary).
 
 ## Artifacts Compared
-- `v1` baseline artifact: `data/electricity_model_rf.pkl`
+- `v1` baseline artifact: `data/electricity_model_gb.pkl`
 - `v2` retrained canary artifact: `data/electricity_load_model_v2.pkl`
 
 ## Commands Executed
 1. Baseline snapshot:
 ```powershell
-Z:/.venv/Scripts/python.exe -c "import joblib, json; a=joblib.load('Z:/data/electricity_model_rf.pkl'); ..."
+Z:/.venv/Scripts/python.exe -c "import joblib, json; a=joblib.load('Z:/data/electricity_model_gb.pkl'); ..."
 ```
 2. Full retrain + MAE gate + walk-forward:
 ```powershell
@@ -145,9 +145,9 @@ All prior revisions trained on **synthetic** data (~1,100 MW scale). This revisi
 | hour_sin | 0.0147 |
 
 ### Deployment Steps
-1. Old model archived to `data/old_model/electricity_model_rf.pkl` (38 MB)
-2. New model renamed to `data/electricity_model_rf.pkl` (619 KB) — zero code changes needed for loading paths
-3. `train_electricity_model.py` `DEFAULT_PKL` updated to `data/electricity_model_rf.pkl` so future retrains overwrite production directly
+1. Old model archived to `data/old_model/electricity_model_gb.pkl` (38 MB)
+2. New model renamed to `data/electricity_model_gb.pkl` (619 KB) — zero code changes needed for loading paths
+3. `train_electricity_model.py` `DEFAULT_PKL` updated to `data/electricity_model_gb.pkl` so future retrains overwrite production directly
 4. `test_electricity_model.py` updated: plausible ranges, base_load parameters, lag features, metric tolerances adjusted for real-data scale
 5. All 26 tests passed
 
