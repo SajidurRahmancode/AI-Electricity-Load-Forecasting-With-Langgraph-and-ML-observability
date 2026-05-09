@@ -6,7 +6,7 @@ This folder stores datasets and trained model artifacts used by the application.
 
 ```text
 data/
-├── electricity_model_rf.pkl              # Production electricity model (GradientBoosting, real TEPCO data)
+├── electricity_model_gb.pkl              # Production electricity model (GradientBoosting, real TEPCO data)
 ├── electricity_model_rf_quantiles.pkl    # Quantile pack for uncertainty bands (P10/P50/P90)
 ├── real_training_data.csv                # 35,496-row real TEPCO demand + Open-Meteo weather dataset
 ├── diurnal_profile.json                  # Hourly demand shape used by synthetic fallback
@@ -15,7 +15,7 @@ data/
 ├── Generated_electricity_load_japan_past365days_much_more_reduced.csv
 ├── Generated_electricity_load_japan_synthetic_multiyear.csv
 ├── old_model/                            # Archived previous production model
-│   ├── electricity_model_rf.pkl          # Old RandomForest on synthetic data (38 MB)
+│   ├── electricity_model_gb.pkl          # Old RandomForest on synthetic data (38 MB)
 │   └── electricity_model_rf_quantiles.pkl
 ├── jma_raw/                              # Cached JMA weather HTML pages
 ├── open_meteo_cache/                     # Open-Meteo historical weather cache
@@ -24,7 +24,7 @@ data/
 
 ## Model Artifact Files
 
-- `electricity_model_rf.pkl`: **Production electricity model** — GradientBoosting trained on real TEPCO demand + Open-Meteo weather data (R²=0.9903, MAPE=1.53%, 21 forward features, 619 KB). Deployed 2026-04-19, replacing the earlier RandomForest synthetic model.
+- `electricity_model_gb.pkl`: **Production electricity model** — GradientBoosting trained on real TEPCO demand + Open-Meteo weather data (R²=0.9903, MAPE=1.53%, 21 forward features, 619 KB). Deployed 2026-04-19, replacing the earlier RandomForest synthetic model.
 - `electricity_model_rf_quantiles.pkl`: Quantile regression pack (P10/P50/P90) for the production model, used for uncertainty bands in forecasts.
 
 ## Dataset Files
@@ -39,7 +39,7 @@ data/
 
 The `old_model/` folder contains the previous production model archived on 2026-04-19:
 
-- `old_model/electricity_model_rf.pkl`: RandomForest trained on synthetic data (R²=0.9215, MAPE=2.77%, ~1,100 MW scale, 38 MB).
+- `old_model/electricity_model_gb.pkl`: RandomForest trained on synthetic data (R²=0.9215, MAPE=2.77%, ~1,100 MW scale, 38 MB).
 - `old_model/electricity_model_rf_quantiles.pkl`: Corresponding quantile pack.
 
 ## Data Lifecycle
@@ -63,7 +63,7 @@ flowchart TD
         FALLBACK["Generated_*.csv (synthetic)"] -.->|Fallback if ETL skips| TRAIN
         TRAIN --> QG[Quality gates + backtesting]
         QG --> PIN{Artifact pin — MAE check}
-        PIN -->|Pass| PKL["electricity_model_rf.pkl"]
+        PIN -->|Pass| PKL["electricity_model_gb.pkl"]
         PIN -->|Fail| REJECT[Reject — keep current model]
     end
 

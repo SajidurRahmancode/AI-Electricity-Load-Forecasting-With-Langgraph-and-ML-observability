@@ -19,7 +19,7 @@ class ModelArtifactLoader:
     exactly once even under concurrent requests.
     """
 
-    DEFAULT_PKL_PATH = "data/electricity_model_rf.pkl"
+    DEFAULT_PKL_PATH = "data/electricity_model_gb.pkl"
 
     def __init__(self, pkl_path: Optional[str] = None):
         """Initialize the loader.

@@ -32,7 +32,7 @@ def _write_model_artifact(path: Path, value: float = 1100.0):
 
 
 def _make_service(tmp_path: Path) -> ElectricityModelService:
-    model_path = tmp_path / "electricity_model_rf.pkl"
+    model_path = tmp_path / "electricity_model_gb.pkl"
     _write_model_artifact(model_path)
     return ElectricityModelService(pkl_path=str(model_path))
 

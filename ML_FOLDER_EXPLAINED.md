@@ -38,7 +38,7 @@ The trained model is saved as a Python dictionary using `joblib` (a library for 
 #### `__init__(self, pkl_path=None)` — line 24
 **What it does**: Stores the file path and prepares empty slots for the model.
 ```python
-self.pkl_path = pkl_path or "data/electricity_model_rf.pkl"  # where to find the model file
+self.pkl_path = pkl_path or "data/electricity_model_gb.pkl"  # where to find the model file
 self._artifact = None      # will hold the loaded model dict
 self._lock = threading.Lock()  # prevents two threads from loading simultaneously
 self._load_error = None    # stores error message if loading fails
@@ -594,7 +594,7 @@ feature_engineering.py         → adds 50+ features (lags, cyclical, calendar)
          │
 baseline_models.py             → computes naive baselines for comparison
          │
-train_electricity_model.py     → trains GradientBoosting → data/electricity_model_rf.pkl
+train_electricity_model.py     → trains GradientBoosting → data/electricity_model_gb.pkl
 (in backend/scripts/)
 ```
 

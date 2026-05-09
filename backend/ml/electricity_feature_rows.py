@@ -47,26 +47,21 @@ SEASON_FOR_MONTH = {
 
 
 def build_feature_row(
-    load_lag_values: Dict[str, float],
     **kwargs: Any,
 ) -> Tuple[pd.DataFrame, List[str]]:
     """Construct a single-row DataFrame with all required model features.
 
     Args:
-        load_lag_values: Dict mapping lag feature names (e.g.
-            ``Real_Used_Volume_Lag_1H``) to floats. Must be pre-resolved
-            by the caller via ``lag_hydration.resolve_load_lag_values``.
         **kwargs: Prediction context — accepted keys include
             ``datetime_str``, ``location``, ``day_of_week``, ``season``,
             ``is_weekend``, ``is_holiday``, ``forecast_temp``,
             ``forecast_humidity``, ``forecast_solar``, ``forecast_wind``,
             ``forecast_rain``, ``forecast_cloud``, ``belnder_forecast``,
-            ``gen_capacity_mw``, ``planned_outage_mw``, and weather-lag
-            overrides. Missing keys fall back to ``DEFAULTS``.
+            ``gen_capacity_mw``, ``planned_outage_mw``. Missing keys fall back to ``DEFAULTS``.
 
     Returns:
         Tuple of (single-row DataFrame aligned to model feature_names,
-        list of degraded-reason strings propagated from lag resolution).
+        list of degraded-reason strings).
     """
     dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
     dt = pd.to_datetime(dt_str)
@@ -109,51 +104,6 @@ def build_feature_row(
         "Forecast_WindSpeed(m/s)":     float(kwargs.get("forecast_wind", DEFAULTS["forecast_wind"])),
         "Forecast_Rainfall(mm)":       float(kwargs.get("forecast_rain", DEFAULTS["forecast_rain"])),
         "Forecast_CloudCover(0-10)":   float(kwargs.get("forecast_cloud", DEFAULTS["forecast_cloud"])),
-        "Forecast_Temp_Lag_1H": float(
-            kwargs.get("forecast_temp_lag_1h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Temp_Lag_24H": float(
-            kwargs.get("forecast_temp_lag_24h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Temp_Lag_3H": float(
-            kwargs.get("forecast_temp_lag_3h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Temp_Lag_12H": float(
-            kwargs.get("forecast_temp_lag_12h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Temp_Lag_48H": float(
-            kwargs.get("forecast_temp_lag_48h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Humidity_Lag_1H": float(
-            kwargs.get("forecast_humidity_lag_1h", kwargs.get("forecast_humidity", DEFAULTS["forecast_humidity"]))
-        ),
-        "Forecast_Humidity_Lag_24H": float(
-            kwargs.get("forecast_humidity_lag_24h", kwargs.get("forecast_humidity", DEFAULTS["forecast_humidity"]))
-        ),
-        "Forecast_Wind_Lag_1H": float(
-            kwargs.get("forecast_wind_lag_1h", kwargs.get("forecast_wind", DEFAULTS["forecast_wind"]))
-        ),
-        "Forecast_Temp_RollingMean_6H": float(
-            kwargs.get("forecast_temp_rolling_mean_6h", kwargs.get("forecast_temp", DEFAULTS["forecast_temp"]))
-        ),
-        "Forecast_Temp_RollingStd_24H": float(kwargs.get("forecast_temp_rolling_std_24h", 0.0)),
-        "Forecast_Humidity_RollingMean_6H": float(
-            kwargs.get("forecast_humidity_rolling_mean_6h", kwargs.get("forecast_humidity", DEFAULTS["forecast_humidity"]))
-        ),
-        "Forecast_Rainfall_RollingSum_6H": float(
-            kwargs.get("forecast_rainfall_rolling_sum_6h", kwargs.get("forecast_rain", DEFAULTS["forecast_rain"]))
-        ),
-        "Real_Used_Volume_Lag_1H": float(load_lag_values["Real_Used_Volume_Lag_1H"]),
-        "Real_Used_Volume_Lag_2H": float(load_lag_values["Real_Used_Volume_Lag_2H"]),
-        "Real_Used_Volume_Lag_4H": float(load_lag_values["Real_Used_Volume_Lag_4H"]),
-        "Real_Used_Volume_Lag_12H": float(load_lag_values["Real_Used_Volume_Lag_12H"]),
-        "Real_Used_Volume_Lag_24H": float(load_lag_values["Real_Used_Volume_Lag_24H"]),
-        "Real_Used_Volume_Lag_48H": float(load_lag_values["Real_Used_Volume_Lag_48H"]),
-        "Real_Used_Volume_Lag_7D": float(load_lag_values["Real_Used_Volume_Lag_7D"]),
-        "Real_Used_Volume_RollingMean_4H": float(load_lag_values["Real_Used_Volume_RollingMean_4H"]),
-        "Real_Used_Volume_RollingMean_24H": float(load_lag_values["Real_Used_Volume_RollingMean_24H"]),
-        "Real_Used_Volume_RollingStd_24H": float(load_lag_values["Real_Used_Volume_RollingStd_24H"]),
-        "Real_Used_Volume_RollingMax_24H": float(load_lag_values["Real_Used_Volume_RollingMax_24H"]),
         "Weather_Variability_Index": float(kwargs.get("weather_var_idx", DEFAULTS["weather_var_idx"])),
         "Is_Holiday":        is_holiday,
         "Is_Weekend":        is_weekend,

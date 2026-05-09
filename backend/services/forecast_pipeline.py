@@ -76,7 +76,6 @@ class ForecastPipeline:
         self._results: List[float] = []
         self._slot_details: List[dict] = []
         self._hourly_series: List[dict] = []
-        self._predicted_buffer: List[float] = []
 
         # Daily weather features (set by _resolve_daily_weather)
         self._daily_features: list = []
@@ -126,7 +125,6 @@ class ForecastPipeline:
     def _resolve_daily_weather(self) -> None:
         """Pop daily weather feature list from extras and init bootstrap buffer."""
         self._daily_features = self._extra.pop("daily_features", None) or []
-        self._predicted_buffer = []
         log.debug("Stage 1: Daily weather features resolved, %d days available", len(self._daily_features))
 
     # ------------------------------------------------------------------
@@ -169,11 +167,7 @@ class ForecastPipeline:
     # ------------------------------------------------------------------
 
     def _build_slot_kwargs(self, day_weather: dict) -> dict:
-        """Build keyword arguments for a single prediction slot.
-
-        Layers daily weather features over caller extras and injects bootstrap
-        lag values from the predicted buffer.
-        """
+        """Build keyword arguments for a single prediction slot."""
         slot_extra = dict(self._extra)
 
         if day_weather["cloud"] is not None:
@@ -182,21 +176,6 @@ class ForecastPipeline:
             slot_extra["forecast_solar"] = day_weather["solar"]
         if day_weather["rain"] is not None:
             slot_extra["forecast_rain"] = day_weather["rain"]
-
-        # Self-bootstrap: inject previous predictions as surrogate lags
-        n = len(self._predicted_buffer)
-        lag_sources = (
-            (1, "real_used_volume_lag_1h"),
-            (2, "real_used_volume_lag_2h"),
-            (4, "real_used_volume_lag_4h"),
-            (12, "real_used_volume_lag_12h"),
-            (24, "real_used_volume_lag_24h"),
-            (48, "real_used_volume_lag_48h"),
-            (168, "real_used_volume_lag_7d"),
-        )
-        for lag_hours, lag_key in lag_sources:
-            if n >= lag_hours:
-                slot_extra.setdefault(lag_key, self._predicted_buffer[-lag_hours])
 
         return slot_extra
 
@@ -254,14 +233,6 @@ class ForecastPipeline:
                         "datetime": dt.isoformat(),
                         "load_mw": round(load_mw, 2),
                     })
-                    self._predicted_buffer.append(load_mw)
-                else:
-                    self._predicted_buffer.append(
-                        float(self._extra.get(
-                            "belnder_forecast",
-                            _DEFAULTS["belnder_forecast"],
-                        ))
-                    )
 
     # ------------------------------------------------------------------
     # Stage 3: Aggregation

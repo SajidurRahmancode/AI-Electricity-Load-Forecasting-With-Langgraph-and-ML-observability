@@ -25,7 +25,7 @@ import pandas as pd
 import joblib
 import pytest
 
-PKL_PATH = "data/electricity_model_rf.pkl"
+PKL_PATH = "data/electricity_model_gb.pkl"
 CSV_PATH = "data/real_training_data.csv"
 _FALLBACK_CSV = "data/Generated_electricity_load_japan_past365days.csv"
 

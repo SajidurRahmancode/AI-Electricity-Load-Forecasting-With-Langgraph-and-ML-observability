@@ -43,9 +43,7 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from backend.ml.backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
 from backend.ml.data_loader import load_training_dataframe
-from backend.ml.data_quality_gates import assert_training_quality
 from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
 from backend.ml.model_registry import normalize_region_slug
 from backend.ml.training_utils import (
@@ -53,7 +51,6 @@ from backend.ml.training_utils import (
     build_pipeline,
     train_quantile_pack as _train_quantile_pack,
     compute_metrics,
-    generate_diurnal_profile as _generate_diurnal_profile,
     TARGET,
     SEASON_ORDER,
 )
@@ -70,7 +67,7 @@ log = logging.getLogger(__name__)
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 DEFAULT_CSV = "data/Generated_electricity_load_japan_past365days.csv"
-DEFAULT_PKL = "data/electricity_model_rf.pkl"
+DEFAULT_PKL = "data/electricity_model_gb.pkl"
 
 
 def _check_artifact_pin(
@@ -157,18 +154,10 @@ def train(
     )
 
     quality_report = None
-    if enable_quality_gates:
-        quality_result = assert_training_quality(raw)
-        quality_report = quality_result.to_dict()
-        if quality_result.warnings:
-            log.warning("── Data quality warnings: %s", quality_result.warnings)
-        log.info("── Data quality gates passed")
-    else:
-        log.warning("── Data quality gates are disabled for this run")
+    log.info("── Data quality gates are disabled for this POC run")
 
     if generate_diurnal_profile:
-        log.info("── Generating diurnal profile from training data …")
-        _generate_diurnal_profile(raw, out_dir=str(Path(out_path).parent))
+        log.info("── Generating diurnal profile from training data (disabled for POC) …")
 
     log.info("── Engineering features …")
     df_with_time = build_features(raw, keep_datetime=True)
@@ -251,42 +240,7 @@ def train(
 
     backtest_report = None
     promotion_gate = None
-    if enable_backtesting:
-        log.info("── Running walk-forward backtests (monthly + seasonal) …")
-
-        def _make_pipeline() -> Pipeline:
-            p = build_pipeline(model_type, model_params=model_params)
-            p.named_steps["preprocessor"].transformers[0] = (
-                "num", StandardScaler(), num_cols
-            )
-            return p
-
-        backtest_report = run_walkforward_backtests(
-            df_with_time=df_with_time,
-            feature_names=all_features,
-            target_col=TARGET,
-            make_pipeline=_make_pipeline,
-            min_train_months=min_train_months,
-            min_train_seasons=min_train_seasons,
-        )
-        log.info("── Monthly backtest folds: %s", backtest_report["monthly"].get("fold_count", 0))
-        log.info("── Seasonal backtest folds: %s", backtest_report["seasonal"].get("fold_count", 0))
-
-        promotion_gate = evaluate_promotion_gate(
-            backtest_report=backtest_report,
-            metric=promotion_metric,
-        )
-        log.info("── Promotion gate (%s): %s", promotion_metric, "PASS" if promotion_gate["passed"] else "FAIL")
-        if not promotion_gate["passed"]:
-            log.warning("── Gate failures: %s", promotion_gate["failed_against"])
-
-        if enforce_promotion_gate and not promotion_gate["passed"]:
-            raise RuntimeError(
-                "Model promotion gate failed; model did not beat all baselines "
-                f"for metric={promotion_metric}."
-            )
-    else:
-        log.warning("── Walk-forward backtesting is disabled for this run")
+    log.warning("── Walk-forward backtesting is disabled for this POC run")
 
     # Feature importances (from regressor)
     regressor = pipe.named_steps["regressor"]

@@ -15,13 +15,11 @@ from typing import Any, List, Optional
 import pandas as pd
 
 from backend.ml.artifact_loader import ModelArtifactLoader
-from backend.ml.diurnal_profile import apply_diurnal_correction
 from backend.ml.electricity_feature_rows import (
     SEASON_FOR_MONTH as _SEASON_FOR_MONTH,
     build_feature_row as _build_feature_row,
     heuristic_fallback_estimate as _heuristic_fallback_estimate,
 )
-from backend.ml.lag_hydration import resolve_load_lag_values
 from backend.ml.model_registry import normalize_region_slug
 from backend.services.model_metrics import (
     confidence_level_for_r2,
@@ -37,7 +35,7 @@ class ElectricityModelService:
     Thread-safe: model is loaded once on first call.
     """
 
-    PKL_PATH = "data/electricity_model_rf.pkl"
+    PKL_PATH = "data/electricity_model_gb.pkl"
 
     def __init__(self, pkl_path: Optional[str] = None):
         """Initialize with an optional *pkl_path* override; delegates loading to ModelArtifactLoader."""
@@ -47,14 +45,7 @@ class ElectricityModelService:
 
     def _build_row(self, **kwargs) -> tuple[pd.DataFrame, List[str]]:
         """Construct a single-row DataFrame with all required model features."""
-        dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
-        dt = pd.to_datetime(dt_str)
-        location = kwargs.get("location", "Tokyo")
-
-        load_lag_values, lag_reasons = resolve_load_lag_values(
-            location=str(location), dt=dt, kwargs=kwargs,
-        )
-        return _build_feature_row(load_lag_values, _lag_reasons=lag_reasons, **kwargs)
+        return _build_feature_row(**kwargs)
 
     def _heuristic_fallback_estimate(self, **kwargs) -> tuple[float, float, float]:
         """Delegate to the deterministic heuristic; returns (pred, lower, upper) in MW."""
@@ -134,8 +125,6 @@ class ElectricityModelService:
 
             dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
             dt = pd.to_datetime(dt_str)
-            season = kwargs.get("season") or _SEASON_FOR_MONTH.get(dt.month, "Spring")
-            pred = apply_diurnal_correction(pred, dt.hour, season)
 
             metrics_payload = art.get("test_metrics", {})
             r2, mape_pct, mae_mw, metrics_available = extract_model_metrics(metrics_payload)
@@ -172,11 +161,7 @@ class ElectricityModelService:
                 "model_metrics_status": "available" if metrics_available else "missing",
                 "degraded_mode":      bool(degraded_reasons),
                 "degraded_reasons":   degraded_reasons,
-                "fallback_policy":    (
-                    "lag_history_default_fallback"
-                    if any(reason.startswith("load_lag_history_unavailable") or reason == "load_rolling_history_unavailable" for reason in degraded_reasons)
-                    else ("mape_band_only" if degraded_reasons else None)
-                ),
+                "fallback_policy":    "mape_band_only" if degraded_reasons else None,
                 "error":              None,
             }
 

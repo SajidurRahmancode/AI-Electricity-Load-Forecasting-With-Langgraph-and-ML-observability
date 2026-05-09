@@ -3,12 +3,10 @@
 Kept for POC: login, signup, logout, dashboard, forecasts.
 - Login: username/email + password, with "Remember Me" option.
 - Signup: username, email, password (with validation).
-- Dashboard: shows user info; admins see all users.""" 
-
+- Dashboard: shows user info."""
 from flask import Blueprint, request, render_template, redirect, url_for, flash, session
 from backend.models import db, User
 from backend.views.forms import LoginForm, SignupForm
-from backend.helpers.auth_helpers import is_admin_user
 import logging
 
 auth_bp = Blueprint('auth', __name__)
@@ -111,17 +109,11 @@ def dashboard():
         session.clear()
         return redirect(url_for('auth.login'))
 
-    # Admins see all users; regular users see only themselves
-    if is_admin_user(current_user):
-        users = User.query.all()
-    else:
-        users = [current_user]
+    # Only show the current user
+    users = [current_user]
 
     return render_template('dashboard.html',
-                           current_user=current_user,
-                           users=users,
-                           total_users=len(users),
-                           active_sessions=len([u for u in users if u.is_active]))
+                           current_user=current_user)
 
 
 @auth_bp.route('/forecasts')
