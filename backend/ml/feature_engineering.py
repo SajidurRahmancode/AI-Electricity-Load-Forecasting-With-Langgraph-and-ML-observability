@@ -75,6 +75,27 @@ def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFram
         for d, loc in zip(dates, location_series)
     ]
 
+    # Weather lag/rolling features (30-minute granularity).
+    df["Forecast_Temp_Lag_3H"] = df["Forecast_Temperature(°C)"].shift(6)
+    df["Forecast_Temp_Lag_12H"] = df["Forecast_Temperature(°C)"].shift(24)
+    df["Forecast_Temp_Lag_48H"] = df["Forecast_Temperature(°C)"].shift(96)
+    df["Forecast_Humidity_Lag_24H"] = df["Forecast_Humidity(%)"].shift(48)
+    df["Forecast_Wind_Lag_1H"] = df["Forecast_WindSpeed(m/s)"].shift(2)
+    df["Forecast_Temp_RollingMean_6H"] = (
+        df["Forecast_Temperature(°C)"].shift(1).rolling(window=12, min_periods=1).mean()
+    )
+    df["Forecast_Rainfall_RollingSum_6H"] = (
+        df["Forecast_Rainfall(mm)"].shift(1).rolling(window=12, min_periods=1).sum()
+    )
+
+    # Target lag/rolling features use only historical values (causal windows).
+    if "Real_Used_Volume" in df.columns:
+        target_hist = df["Real_Used_Volume"].shift(1)
+        df["Real_Used_Volume_Lag_7D"] = df["Real_Used_Volume"].shift(336)
+        df["Real_Used_Volume_RollingMean_4H"] = target_hist.rolling(window=8, min_periods=1).mean()
+        df["Real_Used_Volume_RollingMean_24H"] = target_hist.rolling(window=48, min_periods=1).mean()
+        df["Real_Used_Volume_RollingStd_24H"] = target_hist.rolling(window=48, min_periods=1).std()
+
     drop_cols = ["Day_of_Week"] + DROP_COLS
     if not keep_datetime:
         drop_cols = ["Datetime"] + drop_cols

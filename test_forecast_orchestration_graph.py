@@ -4,7 +4,9 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pytest
 
+import backend.services.forecast_orchestration_graph as orchestration_module
 from backend.services.electricity_model_service import ElectricityModelService
 from backend.services.forecast_orchestration_graph import ForecastOrchestrationGraph
 
@@ -49,7 +51,7 @@ def _sample_weather_day(temp: float = 22.0, humidity: float = 64.0):
     }
 
 
-def test_graph_run_returns_contract_with_orchestration_trace(tmp_path):
+def test_graph_run_returns_contract_with_minimal_orchestration_trace(tmp_path):
     svc = _make_service(tmp_path)
     graph = ForecastOrchestrationGraph(service=svc)
 
@@ -66,13 +68,12 @@ def test_graph_run_returns_contract_with_orchestration_trace(tmp_path):
     assert out["success"] is True
     assert out["location"] == "Tokyo"
     assert "orchestration_trace" in out
-    assert out["orchestration_trace"]["route_decision"] in {"full_model", "degraded_path"}
-    assert len(out["orchestration_trace"]["node_traces"]) >= 4
+    assert "trace_id" in out["orchestration_trace"]
+    assert "route_decision" not in out["orchestration_trace"]
+    assert "node_traces" not in out["orchestration_trace"]
 
 
-def test_weather_retry_node_always_resolves(tmp_path):
-    """The resolve_weather node should always mark weather as resolved
-    since it now uses synthetic pre-generated data."""
+def test_minimal_trace_without_observability_service(tmp_path):
     svc = _make_service(tmp_path)
     graph = ForecastOrchestrationGraph(service=svc)
 
@@ -87,11 +88,44 @@ def test_weather_retry_node_always_resolves(tmp_path):
 
     out = state["pipeline_response"]
     assert out["success"] is True
-    assert out["orchestration_trace"]["weather_source"] == "synthetic"
-    assert out["orchestration_trace"]["weather_retry_count"] == 0
+    assert out["orchestration_trace"]["trace_id"] == ""
 
 
-def test_route_decision_marks_degraded_when_artifact_missing(tmp_path):
+def test_init_fails_when_langgraph_unavailable(tmp_path, monkeypatch):
+    svc = _make_service(tmp_path)
+    monkeypatch.setattr(orchestration_module, "StateGraph", None)
+    monkeypatch.setattr(orchestration_module, "END", None)
+    monkeypatch.setattr(
+        orchestration_module,
+        "_LANGGRAPH_IMPORT_ERROR",
+        ModuleNotFoundError("langgraph"),
+    )
+
+    with pytest.raises(RuntimeError, match="LangGraph is required"):
+        orchestration_module.ForecastOrchestrationGraph(service=svc)
+
+
+def test_service_entrypoint_raises_when_langgraph_unavailable(tmp_path, monkeypatch):
+    svc = _make_service(tmp_path)
+
+    class _BrokenGraph:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("LangGraph is required for orchestration and no fallback is configured")
+
+    monkeypatch.setattr(orchestration_module, "ForecastOrchestrationGraph", _BrokenGraph)
+
+    with pytest.raises(RuntimeError, match="LangGraph is required"):
+        svc.predict_for_weather_orchestrated(
+            location="Tokyo",
+            days=1,
+            forecast_temp=20.0,
+            forecast_humidity=65.0,
+            season="Spring",
+            daily_features=[_sample_weather_day()],
+        )
+
+
+def test_artifact_missing_still_returns_minimal_trace_contract(tmp_path):
     missing_model_path = tmp_path / "missing_model.pkl"
     svc = ElectricityModelService(pkl_path=str(missing_model_path))
     graph = ForecastOrchestrationGraph(service=svc)
@@ -106,7 +140,9 @@ def test_route_decision_marks_degraded_when_artifact_missing(tmp_path):
     )
 
     out = state["pipeline_response"]
-    assert out["orchestration_trace"]["route_decision"] == "degraded_path"
+    assert "orchestration_trace" in out
+    assert "trace_id" in out["orchestration_trace"]
+    assert "route_decision" not in out["orchestration_trace"]
 
 
 def test_service_orchestrated_entrypoint_returns_trace(tmp_path):

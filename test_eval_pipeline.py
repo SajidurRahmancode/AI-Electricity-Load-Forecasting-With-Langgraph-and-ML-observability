@@ -6,7 +6,7 @@ Covers:
     2. Integration: Flask test-client structural checks for POC routes
 
 Run with:
-        .\flasking_py311\Scripts\python.exe -m pytest test_eval_pipeline.py -v
+        .\.venv\Scripts\python.exe -m pytest test_eval_pipeline.py -v
 """
 
 import time

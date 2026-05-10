@@ -3,6 +3,7 @@
 Extracted from ElectricityModelService — no service/model state access.
 """
 
+import re
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
@@ -116,6 +117,25 @@ def build_feature_row(
         "User_Amount":       int(kwargs.get("user_amount", DEFAULTS["user_amount"])),
         "Season":            season,
     }
+
+    # Optionally include lag/rolling load features when caller provides them.
+    lag_patterns = (
+        (r"^real_used_volume_lag_(\d+)h$", "Real_Used_Volume_Lag_{}H"),
+        (r"^real_used_volume_lag_(\d+)d$", "Real_Used_Volume_Lag_{}D"),
+        (r"^real_used_volume_rollingmean_(\d+)h$", "Real_Used_Volume_RollingMean_{}H"),
+        (r"^real_used_volume_rollingstd_(\d+)h$", "Real_Used_Volume_RollingStd_{}H"),
+    )
+    for key, value in kwargs.items():
+        for pattern, template in lag_patterns:
+            match = re.match(pattern, str(key))
+            if not match:
+                continue
+            try:
+                row[template.format(int(match.group(1)))] = float(value)
+            except (TypeError, ValueError):
+                pass
+            break
+
     return pd.DataFrame([row]), kwargs.get("_lag_reasons", [])
 
 
