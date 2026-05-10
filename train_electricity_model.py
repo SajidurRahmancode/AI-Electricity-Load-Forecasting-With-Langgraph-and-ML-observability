@@ -20,7 +20,7 @@ The saved artifact is a dict:
 Once saved, the Flask app can load this pkl and predict without the CSV.
 
 Usage:
-    .\\flasking_py311\\Scripts\\python.exe train_electricity_model.py
+    .\.venv\Scripts\python.exe train_electricity_model.py
             [--csv  data/Generated_electricity_load_japan_past365days.csv]
             [--out  data/electricity_load_model_v2.pkl]
             [--compare]     # compare both models

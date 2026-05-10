@@ -79,6 +79,7 @@ class ForecastPipeline:
 
         # Daily weather features (set by _resolve_daily_weather)
         self._daily_features: list = []
+        self._predicted_buffer: List[float] = []
 
         # Aggregation results (set by _aggregate)
         self._avg: float = 0.0
@@ -125,6 +126,7 @@ class ForecastPipeline:
     def _resolve_daily_weather(self) -> None:
         """Pop daily weather feature list from extras and init bootstrap buffer."""
         self._daily_features = self._extra.pop("daily_features", None) or []
+        self._predicted_buffer = []
         log.debug("Stage 1: Daily weather features resolved, %d days available", len(self._daily_features))
 
     # ------------------------------------------------------------------
@@ -177,6 +179,18 @@ class ForecastPipeline:
         if day_weather["rain"] is not None:
             slot_extra["forecast_rain"] = day_weather["rain"]
 
+        if self._predicted_buffer:
+            lag_key_hours = {
+                "real_used_volume_lag_1h": 1,
+                "real_used_volume_lag_2h": 2,
+                "real_used_volume_lag_4h": 4,
+                "real_used_volume_lag_12h": 12,
+                "real_used_volume_lag_24h": 24,
+            }
+            for key, lag_hours in lag_key_hours.items():
+                if len(self._predicted_buffer) >= lag_hours:
+                    slot_extra[key] = float(self._predicted_buffer[-lag_hours])
+
         return slot_extra
 
     # ------------------------------------------------------------------
@@ -228,6 +242,7 @@ class ForecastPipeline:
                 if pred["success"]:
                     load_mw = pred["predicted_load_mw"]
                     self._results.append(load_mw)
+                    self._predicted_buffer.append(float(load_mw))
                     self._slot_details.append(pred)
                     self._hourly_series.append({
                         "datetime": dt.isoformat(),

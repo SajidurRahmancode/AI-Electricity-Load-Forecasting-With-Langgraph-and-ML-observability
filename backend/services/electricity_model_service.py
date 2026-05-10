@@ -20,6 +20,7 @@ from backend.ml.electricity_feature_rows import (
     build_feature_row as _build_feature_row,
     heuristic_fallback_estimate as _heuristic_fallback_estimate,
 )
+from backend.ml.lag_hydration import hydrate_load_lag_features
 from backend.ml.model_registry import normalize_region_slug
 from backend.services.model_metrics import (
     confidence_level_for_r2,
@@ -109,8 +110,14 @@ class ElectricityModelService:
         art = self._loader.artifact
 
         try:
-            df, row_degraded_reasons = self._build_row(**kwargs)
             feature_names = art.get("feature_names", [])
+            hydrated_kwargs, lag_reasons = hydrate_load_lag_features(
+                feature_names=feature_names,
+                kwargs=kwargs,
+            )
+            hydrated_kwargs["_lag_reasons"] = lag_reasons
+
+            df, row_degraded_reasons = self._build_row(**hydrated_kwargs)
             missing_cols = [c for c in feature_names if c not in df.columns]
             if missing_cols:
                 msg = f"Missing feature columns for electricity model: {missing_cols}"
@@ -144,6 +151,9 @@ class ElectricityModelService:
             }
 
             conf_level = confidence_level_for_r2(r2)
+            fallback_policy = "mape_band_only" if degraded_reasons else None
+            if any(reason.startswith("load_lag_history_unavailable") for reason in degraded_reasons):
+                fallback_policy = "lag_history_default_fallback"
 
             return {
                 "success":            True,
@@ -161,7 +171,7 @@ class ElectricityModelService:
                 "model_metrics_status": "available" if metrics_available else "missing",
                 "degraded_mode":      bool(degraded_reasons),
                 "degraded_reasons":   degraded_reasons,
-                "fallback_policy":    "mape_band_only" if degraded_reasons else None,
+                "fallback_policy":    fallback_policy,
                 "error":              None,
             }
 
@@ -236,6 +246,11 @@ class ElectricityModelService:
             response = state.get("pipeline_response") if isinstance(state, dict) else None
             if isinstance(response, dict):
                 return response
+        except RuntimeError as exc:
+            if "LangGraph is required" in str(exc):
+                log.error("⚡ Orchestrated forecast hard-failed: %s", exc)
+                raise
+            log.warning("⚡ Orchestrated forecast failed, falling back to direct pipeline: %s", exc)
         except Exception as exc:
             log.warning("⚡ Orchestrated forecast failed, falling back to direct pipeline: %s", exc)
 

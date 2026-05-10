@@ -58,10 +58,6 @@ class _DummyElectricityModel:
             "prediction": "orchestrated",
             "model_info": {"model_type": "RandomForest"},
             "orchestration_trace": {
-                "route_decision": "full_model",
-                "node_traces": [],
-                "weather_source": "synthetic",
-                "weather_retry_count": 0,
                 "trace_id": "test-trace",
             },
         }

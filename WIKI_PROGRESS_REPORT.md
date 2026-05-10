@@ -5,6 +5,8 @@
 **Purpose**: Final project defense / viva preparation  
 **Last Updated**: 2026-05-04 (Final Code-Documentation Synchronization)
 
+> Historical snapshot note: this report records a prior documentation phase and may include references to files that were later removed in the POC reduction pass. Treat README.md and LangGraph_overview.md as source-of-truth for current architecture.
+
 ---
 
 ## Plan Overview
@@ -140,5 +142,5 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 
 ## Overall Progress
 
-- **Written**: 48 notes (Includes full deep-dives into GradientBoosting training and LangGraph 7-node orchestration)
+- **Written**: 48 notes (Includes deep-dives into GradientBoosting training and current minimal LangGraph orchestration)
 - **Status**: Codebase fully aligned with technical report (1--7 day horizon, 14 test suites, TEPCO data 35,496 rows)

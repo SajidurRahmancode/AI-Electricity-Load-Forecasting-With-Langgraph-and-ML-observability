@@ -36,6 +36,8 @@ _LEGACY_MODULE_ALIASES: Dict[str, str] = {
 	"feature_engineering": "backend.ml.feature_engineering",
 	"import_tepco_historical": "backend.ml.import_tepco_historical",
 	"model_registry": "backend.ml.model_registry",
+	"diurnal_profile": "backend.ml.diurnal_profile",
+	"lag_hydration": "backend.ml.lag_hydration",
 	# Helpers/views
 	"utils": "backend.helpers.utils",
 	"forms": "backend.views.forms",

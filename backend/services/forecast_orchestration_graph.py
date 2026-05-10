@@ -3,24 +3,25 @@
 from __future__ import annotations
 
 import logging
-import time
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, Dict, Optional, TypedDict
 
 from backend.services.forecast_pipeline import ForecastPipeline
 
 try:
     from langgraph.graph import END, StateGraph
-except Exception:
+except (ModuleNotFoundError, ImportError) as exc:
     END = None
     StateGraph = None
+    _LANGGRAPH_IMPORT_ERROR = exc
+else:
+    _LANGGRAPH_IMPORT_ERROR = None
 
 logger = logging.getLogger(__name__)
 
 
 class ForecastOrchestraState(TypedDict, total=False):
-    """Typed state dict flowing through the LangGraph orchestration nodes."""
+    """Typed state dict returned by the orchestration wrapper."""
 
-    # Inputs
     location: str
     days: int
     forecast_temp: float
@@ -28,41 +29,13 @@ class ForecastOrchestraState(TypedDict, total=False):
     season: Optional[str]
     extra_kwargs: Dict[str, Any]
 
-    # Stage outputs
-    weather_resolved: bool
-    daily_features: List[Dict[str, Any]]
-    weather_source: str
-    weather_retry_count: int
-
-    prediction_results: List[float]
-    hourly_series: List[Dict[str, Any]]
-    slot_details: List[Dict[str, Any]]
-    aggregation: Dict[str, float]
-    model_metrics: Dict[str, Any]
-    degradation: Dict[str, Any]
-
-    # Routing / control flow
-    route_decision: str
     pipeline_response: Dict[str, Any]
-    retry_weather: bool
-
-    # Observability
     trace_id: str
-    node_traces: List[Dict[str, Any]]
     error: Optional[str]
-
-    # Internal objects
-    _pipeline: Any
-    _observability_trace: Any
 
 
 class ForecastOrchestrationGraph:
-    """LangGraph wrapper that orchestrates ForecastPipeline stages as a DAG.
-
-    Graph topology: resolve_weather → route_model_path → run_predictions
-    → aggregate_results → extract_metrics → classify_degradation → build_response.
-    Falls back to a linear execution path when LangGraph is not installed.
-    """
+    """Minimal 2-node LangGraph orchestration around ForecastPipeline."""
 
     def __init__(
         self,
@@ -70,10 +43,14 @@ class ForecastOrchestrationGraph:
         service,
         observability_service: Any = None,
     ) -> None:
-        """Compile the StateGraph; *service* is ElectricityModelService."""
+        """Store dependencies and compile a minimal LangGraph workflow."""
         self._service = service
         self._observability_service = observability_service
-        self._graph = self._create_graph() if StateGraph and END else None
+        if StateGraph is None or END is None:
+            raise RuntimeError(
+                "LangGraph is required for orchestration and no fallback is configured"
+            ) from _LANGGRAPH_IMPORT_ERROR
+        self._graph = self._create_graph()
 
     def run(
         self,
@@ -85,11 +62,7 @@ class ForecastOrchestrationGraph:
         season: Optional[str],
         extra_kwargs: Optional[Dict[str, Any]] = None,
     ) -> ForecastOrchestraState:
-        """Execute the orchestration graph and return final state.
-
-        Wraps the full run in observability tracing (start_trace / end_trace).
-        Falls back to ``_run_linear`` when the compiled graph is unavailable.
-        """
+        """Execute a 2-node LangGraph flow and return a stable state payload."""
 
         state: ForecastOrchestraState = {
             "location": location,
@@ -98,26 +71,10 @@ class ForecastOrchestrationGraph:
             "forecast_humidity": float(forecast_humidity),
             "season": season,
             "extra_kwargs": dict(extra_kwargs or {}),
-            "weather_resolved": True,
-            "daily_features": [],
-            "weather_source": "synthetic",
-            "weather_retry_count": 0,
-            "prediction_results": [],
-            "hourly_series": [],
-            "slot_details": [],
-            "aggregation": {},
-            "model_metrics": {},
-            "degradation": {},
-            "route_decision": "full_model",
             "pipeline_response": {},
-            "retry_weather": False,
             "trace_id": "",
-            "node_traces": [],
             "error": None,
         }
-
-        if state["extra_kwargs"].get("daily_features"):
-            state["daily_features"] = state["extra_kwargs"]["daily_features"]
 
         obs_trace = None
         if self._observability_service and hasattr(self._observability_service, "start_trace"):
@@ -128,23 +85,11 @@ class ForecastOrchestrationGraph:
                     method="electricity_langgraph_orchestration",
                 )
                 state["trace_id"] = getattr(obs_trace, "trace_id", "") or ""
-                state["_observability_trace"] = obs_trace
             except Exception as exc:
                 logger.warning("Failed to start observability trace: %s", exc)
 
         try:
-            if self._graph is not None:
-                state = self._graph.invoke(state)
-            else:
-                state = self._run_linear(state)
-
-            if not state.get("pipeline_response"):
-                state["pipeline_response"] = {
-                    "success": False,
-                    "error": "Orchestration completed without a pipeline response",
-                    "degraded_mode": True,
-                    "degraded_reasons": ["missing_pipeline_response"],
-                }
+            state = self._graph.invoke(state)
         except Exception as exc:
             logger.error("Forecast orchestration failed: %s", exc, exc_info=True)
             state["error"] = str(exc)
@@ -154,6 +99,19 @@ class ForecastOrchestrationGraph:
                 "degraded_mode": True,
                 "degraded_reasons": ["orchestration_runtime_exception"],
             }
+
+        response = dict(state.get("pipeline_response") or {})
+        if not response:
+            response = {
+                "success": False,
+                "error": "Orchestration completed without a pipeline response",
+                "degraded_mode": True,
+                "degraded_reasons": ["missing_pipeline_response"],
+            }
+        response["orchestration_trace"] = {
+            "trace_id": state.get("trace_id"),
+        }
+        state["pipeline_response"] = response
 
         success = bool((state.get("pipeline_response") or {}).get("success"))
         if self._observability_service and obs_trace and hasattr(self._observability_service, "end_trace"):
@@ -168,166 +126,27 @@ class ForecastOrchestrationGraph:
 
         return state
 
-    # ------------------------------------------------------------------
-    # Graph creation and linear fallback
-    # ------------------------------------------------------------------
-
     def _create_graph(self):
-        """Build and compile the 7-node StateGraph with conditional edges."""
+        """Build a minimal two-node graph: prepare_inputs -> run_pipeline."""
         workflow = StateGraph(ForecastOrchestraState)
-
-        nodes = (
-            ("resolve_weather", self._node_resolve_weather),
-            ("route_model_path", self._node_route_model_path),
-            ("run_predictions", self._node_run_predictions),
-            ("aggregate_results", self._node_aggregate_results),
-            ("extract_metrics", self._node_extract_metrics),
-            ("classify_degradation", self._node_classify_degradation),
-            ("build_response", self._node_build_response),
-        )
-        for node_name, node_handler in nodes:
-            workflow.add_node(node_name, self._wrap_node(node_name, node_handler))
-
-        workflow.set_entry_point("resolve_weather")
-
-        workflow.add_conditional_edges(
-            "resolve_weather",
-            self._route_after_weather,
-            {
-                "retry": "resolve_weather",
-                "next": "route_model_path",
-            },
-        )
-        workflow.add_edge("route_model_path", "run_predictions")
-        workflow.add_conditional_edges(
-            "run_predictions",
-            self._route_after_predictions,
-            {
-                "empty": "build_response",
-                "continue": "aggregate_results",
-            },
-        )
-        workflow.add_edge("aggregate_results", "extract_metrics")
-        workflow.add_edge("extract_metrics", "classify_degradation")
-        workflow.add_edge("classify_degradation", "build_response")
-        workflow.add_edge("build_response", END)
-
+        workflow.add_node("prepare_inputs", self._node_prepare_inputs)
+        workflow.add_node("run_pipeline", self._node_run_pipeline)
+        workflow.set_entry_point("prepare_inputs")
+        workflow.add_edge("prepare_inputs", "run_pipeline")
+        workflow.add_edge("run_pipeline", END)
         return workflow.compile()
 
-    def _run_linear(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Fallback execution path when LangGraph is not installed."""
-        def run_node(node_name: str, handler):
-            return self._wrap_node(node_name, handler)
-
-        wrapped_resolve_weather = run_node("resolve_weather", self._node_resolve_weather)
-
-        # Retry loop for weather resolution in environments without LangGraph.
-        while True:
-            state = wrapped_resolve_weather(state)
-            if not state.get("retry_weather"):
-                break
-
-        state = run_node("route_model_path", self._node_route_model_path)(state)
-        state = run_node("run_predictions", self._node_run_predictions)(state)
-
-        if not state.get("prediction_results"):
-            return run_node("build_response", self._node_build_response)(state)
-
-        state = run_node("aggregate_results", self._node_aggregate_results)(state)
-        state = run_node("extract_metrics", self._node_extract_metrics)(state)
-        state = run_node("classify_degradation", self._node_classify_degradation)(state)
-        state = run_node("build_response", self._node_build_response)(state)
-        return state
-
-    # ------------------------------------------------------------------
-    # Node wrappers and routing functions
-    # ------------------------------------------------------------------
-
-    def _wrap_node(self, node_name: str, handler):
-        """Return a timing/tracing wrapper that records duration in node_traces."""
-        def _runner(state: ForecastOrchestraState) -> ForecastOrchestraState:
-            start = time.perf_counter()
-            success = True
-            error_message = None
-            try:
-                state = handler(state)
-            except Exception as exc:
-                success = False
-                error_message = str(exc)
-                state["error"] = error_message
-                raise
-            finally:
-                duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
-                node_trace = {
-                    "node": node_name,
-                    "duration_ms": duration_ms,
-                    "success": success,
-                    "error": error_message,
-                    "ts": time.time(),
-                }
-                state.setdefault("node_traces", []).append(node_trace)
-
-                obs_trace = state.get("_observability_trace")
-                if obs_trace is not None and hasattr(obs_trace, "add_agent"):
-                    try:
-                        obs_trace.add_agent(
-                            name=node_name,
-                            duration_ms=duration_ms,
-                            success=success,
-                            model="forecast_pipeline",
-                            output_len=len(str(node_trace)),
-                        )
-                    except Exception:
-                        pass
-
-            return state
-
-        return _runner
-
     @staticmethod
-    def _route_after_weather(state: ForecastOrchestraState) -> str:
-        """Conditional edge: always 'next' (synthetic weather never retries)."""
-        return "retry" if state.get("retry_weather") else "next"
-
-    @staticmethod
-    def _route_after_predictions(state: ForecastOrchestraState) -> str:
-        """Conditional edge: 'empty' when no results, else 'continue'."""
-        return "empty" if not state.get("prediction_results") else "continue"
-
-    # ------------------------------------------------------------------
-    # Concrete node implementations
-    # ------------------------------------------------------------------
-
-    def _node_resolve_weather(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Accept synthetic daily weather features from extra_kwargs.
-
-        Weather is always pre-generated by the controller via
-        backend.ml.synthetic_weather before the graph runs. This node
-        simply transfers those features into graph state.
-        """
-        extras = dict(state.get("extra_kwargs") or {})
-        provided_daily = extras.get("daily_features")
-
-        state["retry_weather"] = False
-
-        state["daily_features"] = list(provided_daily) if provided_daily else []
-        state["weather_resolved"] = True
-        state["weather_source"] = "synthetic"
-
+    def _node_prepare_inputs(state: ForecastOrchestraState) -> ForecastOrchestraState:
+        """Normalize request inputs before the pipeline run node executes."""
+        state["days"] = int(state.get("days", 1))
+        state["forecast_temp"] = float(state.get("forecast_temp", 20.0))
+        state["forecast_humidity"] = float(state.get("forecast_humidity", 65.0))
+        state["extra_kwargs"] = dict(state.get("extra_kwargs") or {})
         return state
 
-    def _node_route_model_path(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Decide full-model vs degraded path based on model artifact availability.
-
-        Weather is always synthetic, so route decision depends only on whether
-        a trained model artifact is present.
-        """
-        model_ready = self._service.is_available()
-        state["route_decision"] = "full_model" if model_ready else "degraded_path"
-        return state
-
-    def _node_run_predictions(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Instantiate ForecastPipeline and run the day-by-hour prediction loop."""
+    def _node_run_pipeline(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
+        """Run ForecastPipeline and store the final response in graph state."""
         pipe = ForecastPipeline(
             service=self._service,
             location=state["location"],
@@ -337,77 +156,7 @@ class ForecastOrchestrationGraph:
             season=state.get("season"),
             **(state.get("extra_kwargs") or {}),
         )
-
-        pipe._resolve_daily_weather()
-        pipe._run_prediction_loop()
-
-        state["_pipeline"] = pipe
-        state["prediction_results"] = list(pipe._results)
-        state["slot_details"] = list(pipe._slot_details)
-        state["hourly_series"] = list(pipe._hourly_series)
-
-        if not state["prediction_results"]:
-            state["pipeline_response"] = pipe._build_empty_response()
-
-        return state
-
-    def _node_aggregate_results(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Compute avg/peak/low from hourly prediction results."""
-        pipe = state.get("_pipeline")
-        if not pipe:
-            return state
-        pipe._aggregate()
-        state["aggregation"] = {
-            "avg": pipe._avg,
-            "peak": pipe._peak,
-            "low": pipe._low,
-        }
-        return state
-
-    def _node_extract_metrics(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Read R², MAPE, MAE from the model artifact and set confidence level."""
-        pipe = state.get("_pipeline")
-        if not pipe:
-            return state
-        pipe._extract_model_metrics()
-        state["model_metrics"] = {
-            "r2": pipe._r2,
-            "mape": pipe._mape_pct,
-            "mae": pipe._mae_mw,
-            "confidence_level": pipe._conf_level,
-            "available": pipe._metrics_available,
-        }
-        return state
-
-    def _node_classify_degradation(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Split slot degraded reasons into hard (model failure) vs soft (data-quality notes)."""
-        pipe = state.get("_pipeline")
-        if not pipe:
-            return state
-        pipe._classify_degradation()
-        state["degradation"] = {
-            "degraded_mode": pipe._degraded_mode,
-            "degraded_reasons": list(pipe._degraded_reasons),
-            "data_quality_notes": list(pipe._data_quality_notes),
-        }
-        return state
-
-    def _node_build_response(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Assemble the final pipeline_response with orchestration trace metadata."""
-        pipe = state.get("_pipeline")
-        if pipe and not state.get("pipeline_response"):
-            state["pipeline_response"] = pipe._build_response()
-
-        response = dict(state.get("pipeline_response") or {})
-        response["orchestration_trace"] = {
-            "trace_id": state.get("trace_id"),
-            "route_decision": state.get("route_decision"),
-            "weather_source": state.get("weather_source", "synthetic"),
-            "weather_retry_count": state.get("weather_retry_count", 0),
-            "node_traces": state.get("node_traces", []),
-        }
-
-        state["pipeline_response"] = response
+        state["pipeline_response"] = pipe.run()
         return state
 
 
