@@ -55,7 +55,6 @@ Typical successful response includes:
 - feature_engineering.py: lag/rolling feature generation with causal target windows
 - lag_hydration.py: inference-time lag/rolling hydration with fallback behavior
 - electricity_feature_rows.py: single-row inference frame builder
-- diurnal_profile.py: optional diurnal profile cache/multiplier helpers
 
 ## Repository Layout (Condensed)
 

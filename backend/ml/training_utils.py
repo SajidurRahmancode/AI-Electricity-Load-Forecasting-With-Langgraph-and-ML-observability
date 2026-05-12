@@ -1,4 +1,4 @@
-"""Reusable training utilities: feature selection, pipeline construction, metrics, quantiles, diurnal profiles."""
+"""Reusable training utilities: feature selection, pipeline construction, metrics, and quantile models."""
 
 import json
 import logging
@@ -141,44 +141,3 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
         "MAPE_%": round(float(mape), 3),
     }
 
-
-def generate_diurnal_profile(df: pd.DataFrame, out_dir: str = "data") -> str:
-    """Generate diurnal correction profile JSON from the training DataFrame."""
-    season_for_month = {
-        1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
-        6: "Summer", 7: "Summer", 8: "Summer", 9: "Autumn", 10: "Autumn",
-        11: "Autumn", 12: "Winter",
-    }
-
-    df = df.copy()
-    df["Datetime"] = pd.to_datetime(df["Datetime"])
-    df["_hour"] = df["Datetime"].dt.hour
-    df["_month"] = df["Datetime"].dt.month
-    df["_season"] = df["_month"].map(season_for_month)
-
-    overall_mean = df[TARGET].mean()
-    hourly_means = df.groupby("_hour")[TARGET].mean()
-    base = (hourly_means / overall_mean).to_dict()
-
-    seasonal = {}
-    for season in ["Spring", "Summer", "Autumn", "Winter"]:
-        sdf = df[df["_season"] == season]
-        if sdf.empty:
-            continue
-        smean = sdf[TARGET].mean()
-        shourly = sdf.groupby("_hour")[TARGET].mean()
-        seasonal[season] = {str(h): round(float(v), 6) for h, v in (shourly / smean).items()}
-
-    profile = {
-        "version": "1.0",
-        "description": "Diurnal correction multipliers computed from training data",
-        "base_profile": {str(h): round(float(v), 6) for h, v in base.items()},
-        "seasonal_profiles": seasonal,
-    }
-
-    out_path_json = str(Path(out_dir) / "diurnal_profile.json")
-    Path(out_path_json).parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path_json, "w") as f:
-        json.dump(profile, f, indent=2)
-    log.info("── Saved diurnal profile → %s", out_path_json)
-    return out_path_json

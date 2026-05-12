@@ -9,16 +9,6 @@ import pytest
 from backend.services.electricity_model_service import ElectricityModelService
 
 
-@pytest.fixture(autouse=True)
-def _disable_diurnal_correction():
-    """Disable diurnal correction so exact prediction values are testable."""
-    from backend import diurnal_profile as dp
-    dp.reset_cache()
-    orig = dp._DEFAULT_PROFILE_PATH
-    dp._DEFAULT_PROFILE_PATH = "__nonexistent_diurnal_profile__.json"
-    yield
-    dp.reset_cache()
-    dp._DEFAULT_PROFILE_PATH = orig
 
 
 class ConstantPipeline:

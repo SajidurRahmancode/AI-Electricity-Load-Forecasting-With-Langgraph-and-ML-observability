@@ -132,7 +132,6 @@ def train(
     train_quantiles: bool = True,
     model_params: Optional[dict] = None,
     forward_features_only: bool = False,
-    generate_diurnal_profile: bool = False,
     force_overwrite: bool = False,
 ) -> dict:
     """
@@ -155,9 +154,6 @@ def train(
 
     quality_report = None
     log.info("── Data quality gates are disabled for this POC run")
-
-    if generate_diurnal_profile:
-        log.info("── Generating diurnal profile from training data (disabled for POC) …")
 
     log.info("── Engineering features …")
     df_with_time = build_features(raw, keep_datetime=True)
@@ -473,8 +469,6 @@ def main():
                    help="Evaluate an expanded hyperparameter set and pick winner by MAE")
     p.add_argument("--forward-features", action="store_true",
                    help="Train with forward-forecast-aware features only (Tier A + B)")
-    p.add_argument("--diurnal-profile", action="store_true",
-                   help="Generate diurnal correction profile JSON from the training data")
     p.add_argument("--horizon", default=None, choices=["short", "medium", "long"],
                    help="Train a horizon-specific model (short=1-12h, medium=12-48h, long=48h+)")
     p.add_argument("--force-overwrite", action="store_true",
@@ -551,7 +545,6 @@ def main():
             region=args.region,
             train_quantiles=train_quantiles,
             forward_features_only=args.forward_features,
-            generate_diurnal_profile=args.diurnal_profile,
             force_overwrite=args.force_overwrite,
         )
 

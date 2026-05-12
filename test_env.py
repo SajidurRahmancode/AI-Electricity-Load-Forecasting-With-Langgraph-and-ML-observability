@@ -6,6 +6,9 @@ which is reserved for optional/legacy cloud settings.
 
 They use monkeypatching to avoid touching the real filesystem or
 requiring a live MySQL instance.
+
+Note: SYNC_DB_ON_BOOT and initialize_database_and_tables have been removed.
+Database creation is handled unconditionally by app.py at startup.
 """
 
 import os
@@ -22,7 +25,6 @@ def clean_env(monkeypatch):
         "DB_USER",
         "DB_PASSWORD",
         "DB_NAME",
-        "SYNC_DB_ON_BOOT",
         "WARMUP_MODELS_ON_BOOT",
         "WARMUP_WEATHER_ON_BOOT",
         "RUN_BOOT_HOOKS",
@@ -48,7 +50,6 @@ def test_startup_toggles_have_expected_defaults(clean_env):
     default values that app.py uses via os.getenv.
     """
 
-    assert os.getenv("SYNC_DB_ON_BOOT", "true").lower() == "true"
     assert os.getenv("WARMUP_MODELS_ON_BOOT", "true").lower() == "true"
     assert os.getenv("WARMUP_WEATHER_ON_BOOT", "false").lower() == "false"
 
@@ -58,21 +59,13 @@ def test_run_boot_hooks_skips_debug_reloader_parent(clean_env, monkeypatch):
     import app as app_module
     from backend import boot_hooks as hooks_module
 
-    called = []
-
-    def _record_db_init(_app):
-        called.append("db_init")
-        return True
-
     monkeypatch.setenv("RUN_BOOT_HOOKS", "true")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
-    monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
     hooks_module._BOOT_HOOKS_COMPLETED = False
 
     ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=True)
 
     assert ran is False
-    assert called == []
 
 
 def test_run_boot_hooks_can_be_disabled(clean_env, monkeypatch):
@@ -80,17 +73,9 @@ def test_run_boot_hooks_can_be_disabled(clean_env, monkeypatch):
     import app as app_module
     from backend import boot_hooks as hooks_module
 
-    called = []
-
-    def _record_db_init(_app):
-        called.append("db_init")
-        return True
-
     monkeypatch.setenv("RUN_BOOT_HOOKS", "false")
-    monkeypatch.setattr(hooks_module, "initialize_database_and_tables", _record_db_init)
     hooks_module._BOOT_HOOKS_COMPLETED = False
 
     ran = hooks_module.run_boot_hooks(app_module.app, debug_mode=False)
 
     assert ran is False
-    assert called == []

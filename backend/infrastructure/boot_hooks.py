@@ -1,4 +1,9 @@
-"""Runtime boot hooks: DB init and ML warm-up."""
+"""Runtime boot hooks: ML model warm-up.
+
+Note: Database creation and table sync are handled unconditionally by
+app.py (pymysql CREATE DATABASE IF NOT EXISTS + db.create_all()) on
+every startup. No separate DB init hook is required here.
+"""
 
 import os
 import logging
@@ -29,39 +34,6 @@ def should_run_boot_hooks(debug_mode: bool) -> bool:
 
     return True
 
-
-def initialize_database_and_tables(flask_app):
-    """Ensure database and tables are ready (local XAMPP).
-
-    Runs ``db.create_all()`` inside an app context and sets the global
-    ``app.IS_DB_READY`` / ``app.DB_INIT_ERROR`` flags.
-
-    Args:
-        flask_app: The Flask application instance.
-
-    Returns:
-        ``True`` on success, ``False`` on failure.
-    """
-    import app as app_module
-    from backend.models import db
-
-    with flask_app.app_context():
-        try:
-            logger.info("🔄 Initializing local XAMPP MySQL database...")
-            try:
-                from init_database import initialize_database
-                initialize_database()
-            except ImportError:
-                pass
-            db.create_all()
-            app_module.IS_DB_READY = True
-            app_module.DB_INIT_ERROR = None
-            logger.info("✅ Database ready!")
-            return True
-        except Exception as e:
-            app_module.DB_INIT_ERROR = f"{type(e).__name__}: {str(e)}"
-            logger.error("❌ Database setup error: %s — %s", type(e).__name__, str(e))
-            return False
 
 
 def warmup_ml_models():
@@ -111,11 +83,7 @@ def run_boot_hooks(flask_app, debug_mode: bool = False) -> bool:
 
     logger.info("🔧 Running runtime boot hooks...")
 
-    if _is_truthy_env('SYNC_DB_ON_BOOT', 'true'):
-        logger.info("🔁 Performing synchronous database initialization on startup...")
-        initialize_database_and_tables(flask_app)
-    else:
-        logger.info("⏭️ SYNC_DB_ON_BOOT=false; skipping automatic DB initialization.")
+    # DB creation is handled unconditionally by app.py at startup.
 
     if _is_truthy_env('WARMUP_MODELS_ON_BOOT', 'true'):
         logger.info("🔁 Warming electricity ML models on startup...")
