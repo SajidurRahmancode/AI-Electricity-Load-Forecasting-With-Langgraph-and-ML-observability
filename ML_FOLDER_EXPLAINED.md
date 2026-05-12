@@ -12,10 +12,6 @@ This folder contains model-loading, feature construction, lag hydration, and tra
 - data_loader.py
   - Training-data loader utilities.
 
-- diurnal_profile.py
-  - Lightweight diurnal profile cache and multiplier helper.
-  - Includes reset_cache() used by tests.
-
 - electricity_feature_rows.py
   - Builds single-row inference feature frames.
   - Supports optional lag/rolling feature kwargs used by hydration.
@@ -41,7 +37,7 @@ This folder contains model-loading, feature construction, lag hydration, and tra
   - Deterministic daily weather generation for forecast requests.
 
 - training_utils.py
-  - Training pipeline helpers, metrics, and optional diurnal profile generation.
+  - Training pipeline helpers and metrics.
 
 ## Inference Flow (Current)
 
@@ -54,13 +50,12 @@ request payload
   -> service response with uncertainty + degraded metadata
 ```
 
-## Why lag_hydration and diurnal_profile exist now
+## Why lag_hydration exists
 
-Both modules were restored/kept as compatibility anchors for:
+This module was restored as a compatibility anchor for:
 
-- import path stability in tests and legacy aliases
-- deterministic fallback behavior
 - explicit lag/rolling feature handling during inference
+- deterministic fallback behavior during hydration
 
 ## Testing References
 

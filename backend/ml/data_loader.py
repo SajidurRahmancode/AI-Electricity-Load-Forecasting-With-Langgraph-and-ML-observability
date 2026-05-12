@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class DataSourceMetadata:
     """Metadata describing the selected training data source."""
-
+  
     source_type: str
     source_path: str
     used_fallback: bool
@@ -96,7 +96,7 @@ def load_training_dataframe(
     Returns:
         Tuple of (loaded DataFrame, ``DataSourceMetadata`` describing the source).
     """
-
+    # Determine which data source to use based on availability 
     selected_path, source_type, used_fallback = _pick_data_path(
         real_data_path=real_data_path,
         fallback_csv_path=fallback_csv_path,
@@ -106,7 +106,7 @@ def load_training_dataframe(
     log.info("Loading training data from %s (source=%s)", selected_path, source_type)
     df = pd.read_csv(selected_path)
     log.info("Loaded %d rows x %d columns from %s", len(df), len(df.columns), selected_path)
-
+    # metadata includes source type, path, fallback usage, and dataframe shape for traceability
     metadata = DataSourceMetadata(
         source_type=source_type,
         source_path=str(selected_path),

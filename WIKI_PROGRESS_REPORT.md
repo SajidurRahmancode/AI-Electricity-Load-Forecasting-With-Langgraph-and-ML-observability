@@ -67,7 +67,7 @@ Create a comprehensive Obsidian wiki in O:\Obsidian\wiki vault\brain\wiki    alr
 | `tepco_actual_load.py` | `backend/infrastructure/` | **Written** |
 | `drift_alerter.py` | `backend/infrastructure/` | **Written** |
 | `baseline_models.py` | `backend/ml/` | **Written** |
-| `diurnal_profile.py` | `backend/ml/` | **Written** |
+| ~~`diurnal_profile.py`~~ | Deleted | Written (now historical) |
 | `primary_electricity_service.py` | `backend/services/` | **Written** |
 | ~~`weather_service.py`~~ | Deleted | Written (now historical) |
 | ~~`ensemble_service.py`~~ | Deleted | Written (now historical) |
