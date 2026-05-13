@@ -14,7 +14,6 @@ from typing import Any, Callable, Dict
 from flask import jsonify, session
 
 from backend.infrastructure.auth_guard import require_auth
-from backend.extensions import csrf
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +158,6 @@ def register_electricity_routes(
     # --- Routes ---
 
     @api.route('/forecast/electricity-orchestrated', methods=['POST'])
-    @csrf.exempt
     @require_auth
     def forecast_electricity_load_orchestrated():
         """LangGraph orchestrated forecast — main POC endpoint."""
@@ -167,7 +165,6 @@ def register_electricity_routes(
 
     # Keep /forecast/electricity as alias for frontend compatibility
     @api.route('/forecast/electricity', methods=['POST'])
-    @csrf.exempt
     @require_auth
     def forecast_electricity_load():
         """Alias for orchestrated endpoint (frontend compatibility)."""

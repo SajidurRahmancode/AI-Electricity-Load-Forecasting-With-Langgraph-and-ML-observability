@@ -1,15 +1,13 @@
 """WTForms form classes for POC auth pages.
-
-Removed: ProfileForm, AddUserForm, EditUserForm (admin/profile features removed).
-Kept: LoginForm, SignupForm.
+using plain wtforms Form.
+LoginForm, SignupForm.
 """
 
-from flask_wtf import FlaskForm
-from wtforms import StringField, PasswordField, EmailField, BooleanField, SubmitField
+from wtforms import Form, StringField, PasswordField, EmailField, BooleanField, SubmitField
 from wtforms.validators import DataRequired, Length, Email, EqualTo, Optional
 
 
-class LoginForm(FlaskForm):
+class LoginForm(Form):
     """Login form: username/email, password, remember-me."""
 
     username_or_email = StringField(
@@ -26,7 +24,7 @@ class LoginForm(FlaskForm):
     submit = SubmitField('Sign In')
 
 
-class SignupForm(FlaskForm):
+class SignupForm(Form):
     """Registration form."""
 
     username = StringField(

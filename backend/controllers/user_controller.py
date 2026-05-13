@@ -10,7 +10,6 @@ import logging
 
 from flask import jsonify, request, session
 
-from backend.extensions import csrf
 from backend.models import db, User
 
 logger = logging.getLogger(__name__)
@@ -20,7 +19,6 @@ def register_auth_user_routes(api):
     """Register minimal auth endpoints on the API blueprint."""
 
     @api.route('/auth/login-json', methods=['POST'])
-    @csrf.exempt
     def api_session_login():
         """POST /api/auth/login-json — JSON login that sets the Flask session."""
         data = request.get_json(silent=True) or {}

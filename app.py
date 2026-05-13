@@ -19,7 +19,6 @@ from backend.infrastructure.logging_config import configure_logging
 from backend.models import db
 from backend.controllers import api
 from backend.controllers.auth_controller import auth_bp
-from backend.extensions import csrf
 from backend.helpers.utils import is_truthy_env as _is_truthy_env
 
 IS_DB_READY = False
@@ -108,11 +107,8 @@ def create_app():
     app.config['APP_ENV'] = app_env
     app.config['SECRET_KEY'] = resolve_secret('FLASK_SECRET_KEY', 'Flask session secret')
     app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
-    app.config['WTF_CSRF_SECRET_KEY'] = resolve_secret('CSRF_SECRET_KEY', 'CSRF secret')
-    app.config['WTF_CSRF_TIME_LIMIT'] = None
 
     # Extensions
-    csrf.init_app(app)
     db.init_app(app)
 
     # DB table sync
@@ -140,10 +136,6 @@ def create_app():
                 pass
         return dict(current_user=current_user)
 
-    @app.context_processor
-    def inject_csrf_token():
-        from flask_wtf.csrf import generate_csrf
-        return dict(csrf_token=generate_csrf)
 
     # Blueprints
     app.register_blueprint(api, url_prefix='/api')
@@ -164,13 +156,6 @@ def create_app():
         from flask import make_response
         return make_response('', 204)
 
-    from flask_wtf.csrf import CSRFError
-
-    @app.errorhandler(CSRFError)
-    def handle_csrf_error(e):
-        from flask import flash, redirect
-        flash('Your session expired. Please try again.', 'error')
-        return redirect(request.url)
 
     @app.errorhandler(Exception)
     def handle_exception(e):

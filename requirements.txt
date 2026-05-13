@@ -6,7 +6,6 @@ PyMySQL==1.1.0
 cryptography
 Flask-JWT-Extended==4.6.0
 bcrypt==4.1.2
-Flask-WTF==1.2.1
 WTForms==3.1.1
 email_validator==2.1.1
 langchain>=1.0.0
