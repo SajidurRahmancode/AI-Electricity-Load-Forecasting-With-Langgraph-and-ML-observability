@@ -1,10 +1,6 @@
 // Shared JS for electricity forecasts dashboard
 // POC version: removed horizon comparison (Compare 24h/48h/72h) feature
 
-function getCSRFToken() {
-    const el = document.querySelector('meta[name=csrf-token]');
-    return el ? el.getAttribute('content') : '';
-}
 
 function setLoading(containerId, buttonId, isLoading) {
     const container = document.getElementById(containerId);
@@ -16,8 +12,6 @@ function setLoading(containerId, buttonId, isLoading) {
 
 async function callForecastApi(endpoint, payload) {
     const headers = { 'Content-Type': 'application/json' };
-    const csrf = getCSRFToken();
-    if (csrf) headers['X-CSRFToken'] = csrf;
 
     const response = await fetch(endpoint, {
         method: 'POST',

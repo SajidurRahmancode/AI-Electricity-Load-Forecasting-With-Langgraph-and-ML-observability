@@ -4,31 +4,40 @@
 
 {% block extra_css %}
 <style>
-.forecast-header {
-    background: linear-gradient(135deg, #6c5ce7 0%, #0984e3 50%, #00b894 100%);
-    color: white;
-    border-radius: 15px;
-    padding: 2rem;
-    margin-bottom: 2rem;
-}
-.forecast-header h1 { font-weight: 700; }
-.forecast-card {
-    background: white;
-    border-radius: 15px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
-}
-.forecast-loading { display: none; }
-.forecast-results-placeholder {
-    text-align: center;
-    color: #6c757d;
-    padding: 2rem 1rem;
-}
-.bg-purple {
-    background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%) !important;
-    color: white !important;
-}
+    .forecast-header {
+        background: linear-gradient(135deg, #6c5ce7 0%, #0984e3 50%, #00b894 100%);
+        color: white;
+        border-radius: 15px;
+        padding: 2rem;
+        margin-bottom: 2rem;
+    }
+
+    .forecast-header h1 {
+        font-weight: 700;
+    }
+
+    .forecast-card {
+        background: white;
+        border-radius: 15px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        padding: 1.5rem;
+        margin-bottom: 1.5rem;
+    }
+
+    .forecast-loading {
+        display: none;
+    }
+
+    .forecast-results-placeholder {
+        text-align: center;
+        color: #6c757d;
+        padding: 2rem 1rem;
+    }
+
+    .bg-purple {
+        background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%) !important;
+        color: white !important;
+    }
 </style>
 {% endblock %}
 
@@ -54,7 +63,8 @@
                 <form id="electricityForecastForm">
                     <div class="mb-3">
                         <label for="electricity_region" class="form-label fw-bold">Region</label>
-                        <input type="text" class="form-control" id="electricity_region" name="region" value="Tokyo" required>
+                        <input type="text" class="form-control" id="electricity_region" name="region" value="Tokyo"
+                            disabled>
                         <div class="form-text">Region the model is trained on.</div>
                     </div>
                     <div class="mb-3">
@@ -88,7 +98,8 @@
                 <h5 class="mb-3"><i class="fas fa-bolt me-2 text-warning"></i>Tokyo Electricity Results</h5>
                 <div id="electricityResults" class="forecast-results-placeholder">
                     <i class="fas fa-bolt" style="font-size: 2.5rem; opacity: 0.4;"></i>
-                    <p class="mt-2 mb-0">Run a forecast to see predicted demand, request trace ID, and ML metrics here.</p>
+                    <p class="mt-2 mb-0">Run a forecast to see predicted demand, request trace ID, and ML metrics here.
+                    </p>
                 </div>
             </div>
         </div>

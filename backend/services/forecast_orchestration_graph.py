@@ -46,6 +46,7 @@ class ForecastOrchestrationGraph:
         """Store dependencies and compile a minimal LangGraph workflow."""
         self._service = service
         self._observability_service = observability_service
+        # Validate that LangGraph is available at initialization time to fail fast if not properly configured
         if StateGraph is None or END is None:
             raise RuntimeError(
                 "LangGraph is required for orchestration and no fallback is configured"

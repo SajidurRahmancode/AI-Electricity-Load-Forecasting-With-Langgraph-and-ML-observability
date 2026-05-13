@@ -123,7 +123,6 @@ def flask_app():
         from app import create_app
         application = create_app()
         application.config["TESTING"] = True
-        application.config["WTF_CSRF_ENABLED"] = False
         # Use a simple in-memory SQLite for testing so MySQL isn't required
         application.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
         from backend.models import db

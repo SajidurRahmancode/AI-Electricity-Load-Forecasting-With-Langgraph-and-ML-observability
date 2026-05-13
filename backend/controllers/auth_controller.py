@@ -40,8 +40,8 @@ def login():
     if is_logged_in():
         return redirect(url_for('auth.dashboard'))
 
-    form = LoginForm()
-    if form.validate_on_submit():
+    form = LoginForm(request.form)
+    if request.method == 'POST' and form.validate():
         username_or_email = form.username_or_email.data.strip()
         password = form.password.data
 
@@ -71,8 +71,8 @@ def signup():
     if is_logged_in():
         return redirect(url_for('auth.dashboard'))
 
-    form = SignupForm()
-    if form.validate_on_submit():
+    form = SignupForm(request.form)
+    if request.method == 'POST' and form.validate():
         if User.query.filter_by(username=form.username.data).first():
             flash('Username already exists.', 'error')
             return render_template('signup.html', form=form)
