@@ -5,7 +5,7 @@ No DB, no app context, no network required — pure unit tests.
 """
 
 import pytest
-from backend.ml.synthetic_weather import generate_day_features, generate_daily_series
+from backend.scripts.synthetic_weather import generate_day_features, generate_daily_series
 
 
 # ---------------------------------------------------------------------------

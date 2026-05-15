@@ -1,8 +1,6 @@
 """Session login JSON endpoint and health check.
-
-POC version: removed JWT-protected user CRUD (GET/PUT/DELETE /api/users).
-Kept: JSON login (sets Flask session), health check.
-"""
+- POST /api/auth/login-json: accepts JSON {username/email, password}, sets Flask session.
+- GET /api/health: lightweight health check endpoint."""
 
 from __future__ import annotations
 
@@ -45,4 +43,4 @@ def register_auth_user_routes(api):
     @api.route('/health', methods=['GET'])
     def health_check():
         """GET /api/health — lightweight health check."""
-        return jsonify({'status': 'healthy', 'message': 'Flask API is running'})
+        return jsonify({'status': 'healthy', 'message': 'Flask API is running'}), 200

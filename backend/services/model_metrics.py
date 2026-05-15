@@ -6,7 +6,7 @@ from typing import Any, Optional, Tuple
 
 
 def extract_model_metrics(metrics: Any) -> Tuple[Optional[float], Optional[float], Optional[float], bool]:
-    """Return (r2, mape_pct, mae_mw, metrics_available) from arbitrary metric payload."""
+    """Return (r^2, mape_pct, mae_mw, metrics_available) from arbitrary metric payload."""
     if not isinstance(metrics, dict):
         return None, None, None, False
 

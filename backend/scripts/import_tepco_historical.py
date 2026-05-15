@@ -20,7 +20,7 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-from backend.ml.electricity_feature_rows import SEASON_FOR_MONTH as _SEASON_FOR_MONTH
+from backend.services.electricity_model_service import SEASON_FOR_MONTH as _SEASON_FOR_MONTH
 
 log = logging.getLogger(__name__)
 
