@@ -3,9 +3,8 @@ backend/electricity_model_service.py
 =====================================
 Production service wrapping electricity model artifacts.
 
-Delegates artifact loading to ``ModelArtifactLoader`` and lag hydration
-to ``lag_hydration`` — this module owns the prediction API and response
-assembly.
+Delegates artifact loading to ``ModelArtifactLoader`` and feature building
+to ``feature_engineering``.
 """
 
 import logging
@@ -15,19 +14,34 @@ from typing import Any, List, Optional
 import pandas as pd
 
 from backend.ml.artifact_loader import ModelArtifactLoader
-from backend.ml.electricity_feature_rows import (
-    SEASON_FOR_MONTH as _SEASON_FOR_MONTH,
-    build_feature_row as _build_feature_row,
-    heuristic_fallback_estimate as _heuristic_fallback_estimate,
-)
-from backend.ml.lag_hydration import hydrate_load_lag_features
+from backend.ml.feature_engineering import build_features
 from backend.ml.model_registry import normalize_region_slug
-from backend.services.model_metrics import (
-    confidence_level_for_r2,
-    extract_model_metrics,
-)
 
 log = logging.getLogger(__name__)
+
+DEFAULTS = {
+    "gen_capacity_mw":    200.0,
+    "planned_outage_mw":  0.0,
+    "plant_number":       5,
+    "belnder_forecast":   1076.5,
+    "bidding_volume":     1056.1,
+    "real_buying_volume": 1067.5,
+    "user_amount":        18481,
+    "weather_var_idx":    0.0,
+    "forecast_temp":      16.6,
+    "forecast_humidity":  64.5,
+    "forecast_solar":     4.5,
+    "forecast_wind":      6.0,
+    "forecast_rain":      4.8,
+    "forecast_cloud":     3.3,
+}
+
+SEASON_FOR_MONTH = {
+    1: "Winter", 2: "Winter", 3: "Spring",
+    4: "Spring", 5: "Spring", 6: "Summer",
+    7: "Summer", 8: "Summer", 9: "Autumn",
+    10: "Autumn", 11: "Autumn", 12: "Winter",
+}
 
 
 class ElectricityModelService:
@@ -39,49 +53,57 @@ class ElectricityModelService:
     PKL_PATH = "data/electricity_model_gb.pkl"
 
     def __init__(self, pkl_path: Optional[str] = None):
-        """Initialize with an optional *pkl_path* override; delegates loading to ModelArtifactLoader."""
+        """Initialize with an optional *pkl_path* override."""
         self._loader = ModelArtifactLoader(pkl_path=pkl_path or self.PKL_PATH)
 
     # ── Internal ──────────────────────────────────────────────────────────
 
-    def _build_row(self, **kwargs) -> tuple[pd.DataFrame, List[str]]:
-        """Construct a single-row DataFrame with all required model features."""
-        return _build_feature_row(**kwargs)
-
-    def _heuristic_fallback_estimate(self, **kwargs) -> tuple[float, float, float]:
-        """Delegate to the deterministic heuristic; returns (pred, lower, upper) in MW."""
-        return _heuristic_fallback_estimate(**kwargs)
+    def _build_raw_df(self, **kwargs) -> pd.DataFrame:
+        """Construct a 1-row DataFrame mapping kwargs to expected raw columns."""
+        dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
+        dt = pd.to_datetime(dt_str)
+        month = dt.month
+        
+        row = {
+            "Datetime": dt,
+            "Day_of_Week": kwargs.get("day_of_week", dt.strftime("%A")),
+            "Plant_Area": kwargs.get("location", "Tokyo"),
+            "Plant_Number": float(kwargs.get("plant_number", DEFAULTS["plant_number"])),
+            "Gen_Capacity(MW)": float(kwargs.get("gen_capacity_mw", DEFAULTS["gen_capacity_mw"])),
+            "Planned_Outage(MW)": float(kwargs.get("planned_outage_mw", DEFAULTS["planned_outage_mw"])),
+            "BELNDER_Forecast_Volume": float(kwargs.get("belnder_forecast", DEFAULTS["belnder_forecast"])),
+            "Bidding_Volume": float(kwargs.get("bidding_volume", DEFAULTS["bidding_volume"])),
+            "Real_Buying_Volume": float(kwargs.get("real_buying_volume", DEFAULTS["real_buying_volume"])),
+            "Forecast_Temperature(°C)": float(kwargs.get("forecast_temp", DEFAULTS["forecast_temp"])),
+            "Forecast_Humidity(%)": float(kwargs.get("forecast_humidity", DEFAULTS["forecast_humidity"])),
+            "Forecast_Solar(kWh/m²/day)": float(kwargs.get("forecast_solar", DEFAULTS["forecast_solar"])),
+            "Forecast_WindSpeed(m/s)": float(kwargs.get("forecast_wind", DEFAULTS["forecast_wind"])),
+            "Forecast_Rainfall(mm)": float(kwargs.get("forecast_rain", DEFAULTS["forecast_rain"])),
+            "Forecast_CloudCover(0-10)": float(kwargs.get("forecast_cloud", DEFAULTS["forecast_cloud"])),
+            "Weather_Variability_Index": float(kwargs.get("weather_var_idx", DEFAULTS["weather_var_idx"])),
+            "Is_Holiday": int(kwargs.get("is_holiday", 0)),
+            "Is_Weekend": int(kwargs.get("is_weekend", 1 if dt.weekday() >= 5 else 0)),
+            "User_Amount": int(kwargs.get("user_amount", DEFAULTS["user_amount"])),
+            "Season": kwargs.get("season") or SEASON_FOR_MONTH.get(month, "Spring"),
+        }
+        return pd.DataFrame([row])
 
     def _build_degraded_response(self, reason: str, model_path: str, **kwargs) -> dict:
-        """Return a success response with explicit degraded-mode metadata."""
+        """Return a simplified error response without fallback heuristics."""
         log.warning("⚡ Degraded response: reason=%s model_path=%s", reason, model_path)
-
-        pred, lower, upper = self._heuristic_fallback_estimate(**kwargs)
-        region = normalize_region_slug(kwargs.get("location"))
-
         return {
-            "success": True,
-            "predicted_load_mw": round(pred, 2),
-            "confidence_band": [round(lower, 2), round(upper, 2)],
-            "uncertainty_band": {
-                "p10": round(lower, 2),
-                "p50": round(pred, 2),
-                "p90": round(upper, 2),
-                "method": "heuristic_fallback_band",
-            },
-            "confidence_level": "Low",
-            "model_type": "heuristic_fallback",
-            "model_region": region,
-            "model_path": model_path,
-            "model_r2": None,
-            "model_mape_pct": None,
-            "model_mae_mw": None,
-            "model_metrics_available": False,
-            "model_metrics_status": "degraded_unavailable",
+            "success": False,
+            "error": reason,
             "degraded_mode": True,
             "degraded_reasons": [reason],
-            "fallback_policy": "deterministic_heuristic_load_estimate",
-            "error": None,
+            "metrics": {
+                "model_metrics_available": False,
+                "model_metrics_status": "degraded_unavailable"
+            },
+            "artifact_info": {
+                "model_path": model_path,
+                "model_region": normalize_region_slug(kwargs.get("location"))
+            }
         }
 
     # ── Public API ────────────────────────────────────────────────────────
@@ -91,16 +113,11 @@ class ElectricityModelService:
         return self._loader.is_available()
 
     def predict(self, **kwargs) -> dict:
-        """Predict electricity load for one half-hour slot.
-
-        Returns a dict with ``success``, ``predicted_load_mw``,
-        ``confidence_band``, ``degraded_mode``, and model metrics.
-        Falls back to a heuristic estimate when the artifact is
-        unavailable or features are missing.
-        """
+        """Predict electricity load for one half-hour slot."""
         log.log(5, "⚡ predict() called location=%s datetime=%s", kwargs.get("location"), kwargs.get("datetime_str"))
         kwargs.pop("horizon_hours", None)
         model_path = self._loader.pkl_path
+        
         if not self._loader.load():
             return self._build_degraded_response(
                 reason="model_artifact_unavailable",
@@ -110,14 +127,11 @@ class ElectricityModelService:
         art = self._loader.artifact
 
         try:
+            # Build 1-row DataFrame and extract features
+            raw_df = self._build_raw_df(**kwargs)
+            df = build_features(raw_df)
+            
             feature_names = art.get("feature_names", [])
-            hydrated_kwargs, lag_reasons = hydrate_load_lag_features(
-                feature_names=feature_names,
-                kwargs=kwargs,
-            )
-            hydrated_kwargs["_lag_reasons"] = lag_reasons
-
-            df, row_degraded_reasons = self._build_row(**hydrated_kwargs)
             missing_cols = [c for c in feature_names if c not in df.columns]
             if missing_cols:
                 msg = f"Missing feature columns for electricity model: {missing_cols}"
@@ -128,12 +142,12 @@ class ElectricityModelService:
                     **kwargs,
                 )
 
+            # Predict
             pred = float(art["pipeline"].predict(df[feature_names])[0])
 
-            dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
-            dt = pd.to_datetime(dt_str)
-
+            # Extract metrics and compute confidence bands
             metrics_payload = art.get("test_metrics", {})
+            from backend.services.model_metrics import extract_model_metrics, confidence_level_for_r2
             r2, mape_pct, mae_mw, metrics_available = extract_model_metrics(metrics_payload)
 
             mape = (mape_pct if mape_pct is not None else 8.0) / 100
@@ -141,38 +155,32 @@ class ElectricityModelService:
             lower = round(pred * (1 - band_pct), 1)
             upper = round(pred * (1 + band_pct), 1)
 
-            degraded_reasons = list(row_degraded_reasons)
-
-            uncertainty_band = {
-                "p10": round(lower, 2),
-                "p50": round(pred, 2),
-                "p90": round(upper, 2),
-                "method": "mape_band_fallback",
-            }
-
-            conf_level = confidence_level_for_r2(r2)
-            fallback_policy = "mape_band_only" if degraded_reasons else None
-            if any(reason.startswith("load_lag_history_unavailable") for reason in degraded_reasons):
-                fallback_policy = "lag_history_default_fallback"
-
             return {
-                "success":            True,
-                "predicted_load_mw":  round(pred, 2),
-                "confidence_band":    [lower, upper],
-                "uncertainty_band":   uncertainty_band,
-                "confidence_level":   conf_level,
-                "model_type":         art.get("model_type", "unknown"),
-                "model_region":       art.get("region", normalize_region_slug(kwargs.get("location"))),
-                "model_path":         model_path,
-                "model_r2":           r2,
-                "model_mape_pct":     mape_pct,
-                "model_mae_mw":       mae_mw,
-                "model_metrics_available": metrics_available,
-                "model_metrics_status": "available" if metrics_available else "missing",
-                "degraded_mode":      bool(degraded_reasons),
-                "degraded_reasons":   degraded_reasons,
-                "fallback_policy":    fallback_policy,
-                "error":              None,
+                "success": True,
+                "predicted_load_mw": round(pred, 2),
+                "confidence_band": [lower, upper],
+                "uncertainty_band": {
+                    "p10": lower,
+                    "p50": round(pred, 2),
+                    "p90": upper,
+                    "method": "mape_band",
+                },
+                "metrics": {
+                    "model_r2": r2,
+                    "model_mape_pct": mape_pct,
+                    "model_mae_mw": mae_mw,
+                    "model_metrics_available": metrics_available,
+                    "model_metrics_status": "available" if metrics_available else "missing",
+                    "confidence_level": confidence_level_for_r2(r2),
+                },
+                "artifact_info": {
+                    "model_type": art.get("model_type", "unknown"),
+                    "model_region": art.get("region", normalize_region_slug(kwargs.get("location"))),
+                    "model_path": model_path,
+                },
+                "degraded_mode": False,
+                "degraded_reasons": [],
+                "error": None,
             }
 
         except Exception as exc:
@@ -217,10 +225,7 @@ class ElectricityModelService:
         observability_service: Any = None,
         **extra,
     ) -> dict:
-        """LangGraph-orchestrated numerical forecast path.
-
-        Falls back to the direct pipeline when orchestration is unavailable.
-        """
+        """LangGraph-orchestrated numerical forecast path."""
         log.info(
             "⚡ predict_for_weather_orchestrated location=%s days=%d temp=%.1f humidity=%.1f",
             location,
@@ -267,7 +272,5 @@ class ElectricityModelService:
         """Return model metadata for status/monitoring endpoints."""
         return self._loader.get_model_info()
 
-
-# ─── Singleton ────────────────────────────────────────────────────────────────
-
+# Instance for Langgraph
 electricity_model = ElectricityModelService()

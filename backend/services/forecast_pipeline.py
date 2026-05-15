@@ -15,7 +15,6 @@ from typing import Any, List, Optional, TYPE_CHECKING
 
 import numpy as np
 
-from backend.ml.electricity_feature_rows import interpolate_hourly_temp as _interpolate_hourly_temp
 from backend.services.model_metrics import (
     confidence_level_for_r2,
     extract_model_metrics,
@@ -26,12 +25,18 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-from backend.ml.electricity_feature_rows import DEFAULTS as _ALL_DEFAULTS
+from backend.services.electricity_model_service import DEFAULTS as _ALL_DEFAULTS
 
 # Fallback values injected when a slot prediction fails
 _DEFAULTS = {
     "belnder_forecast": _ALL_DEFAULTS["belnder_forecast"],
 }
+
+def _interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> float:
+    phase = 2 * np.pi * ((hour - 5) % 24) / 24.0
+    mid = (temp_min + temp_max) / 2.0
+    amp = (temp_max - temp_min) / 2.0
+    return float(mid - amp * np.cos(phase))
 
 # Degraded reasons that indicate model failure (not just data-quality notes)
 _HARD_DEGRADED = {
