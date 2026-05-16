@@ -6,6 +6,7 @@ login, signup, logout, dashboard, forecasts.
 from flask import Blueprint, request, render_template, redirect, url_for, flash, session
 from backend.models import db, User
 from backend.views.forms import LoginForm, SignupForm
+from backend.infrastructure.auth_guard import page_login_required
 import logging
 
 auth_bp = Blueprint('auth', __name__)
@@ -105,30 +106,14 @@ def signup():
 
 
 @auth_bp.route('/dashboard')
-def dashboard():
-    if not is_logged_in():
-        return redirect(url_for('auth.login'))
-
-    current_user = get_current_user()
-    if not current_user:
-        session.clear()
-        return redirect(url_for('auth.login'))
-
+@page_login_required
+def dashboard(current_user):
     return render_template('dashboard.html', current_user=current_user)
 
 
 @auth_bp.route('/forecasts')
-def forecasts_dashboard():
-    # redirect to forecast dashboard if logged in else redirect to login page
-    if not is_logged_in():
-        return redirect(url_for('auth.login'))
-
-    current_user = get_current_user()
-    if not current_user:
-        # if no current user, clear the session and redirect to login
-        session.clear()
-        return redirect(url_for('auth.login'))
-
+@page_login_required
+def forecasts_dashboard(current_user):
     return render_template('forecast_dashboard.html', current_user=current_user)
 
 

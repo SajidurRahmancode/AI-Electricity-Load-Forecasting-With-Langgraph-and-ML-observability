@@ -1,5 +1,5 @@
 """WTForms form classes for POC auth pages.
-using plain wtforms Form.
+Uses plain wtforms Form — CSRF intentionally omitted (POC scope, not production-ready).
 LoginForm, SignupForm.
 """
 

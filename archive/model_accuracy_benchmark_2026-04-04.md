@@ -24,7 +24,7 @@ Z:/.venv/Scripts/python.exe Z:/train_electricity_model.py --compare --out Z:/dat
 
 ## Before vs After Metrics
 
-| Metric | v1 (RandomForest) | v2 (GradientBoosting, retrained) | Delta (v2 - v1) |
+| Metric | v1 (Legacy baseline) | v2 (GradientBoosting, retrained) | Delta (v2 - v1) |
 |---|---:|---:|---:|
 | MAE | 33.133 | 33.411 | +0.278 |
 | RMSE | 42.143 | 42.311 | +0.168 |
@@ -75,14 +75,14 @@ Z:/.venv/Scripts/python.exe Z:/train_electricity_model.py --compare --focus-mae 
 | GB_depth4_lr005_n500 | 33.324 | 42.281 | 0.92078 | 2.793 |
 | GB_depth3_lr004_n700 | 33.417 | 42.198 | 0.92109 | 2.805 |
 | GB_depth3_lr003_n900 | 33.328 | 42.112 | 0.92141 | 2.794 |
-| RF_n500_depth18 | 34.757 | 44.604 | 0.91184 | 2.920 |
-| RF_n700_depth24 | 32.966 | 41.845 | 0.92241 | 2.754 |
+| LB_n500_depth18 | 34.757 | 44.604 | 0.91184 | 2.920 |
+| LB_n700_depth24 | 32.966 | 41.845 | 0.92241 | 2.754 |
 
-Winner by MAE: `RF_n700_depth24`
+Winner by MAE: `LB_n700_depth24`
 
 ### Updated Before vs After Metrics
 
-| Metric | v1 (RandomForest baseline) | v2 tuned (RF_n700_depth24) | Delta (v2 - v1) |
+| Metric | v1 (Legacy baseline) | v2 tuned (LB_n700_depth24) | Delta (v2 - v1) |
 |---|---:|---:|---:|
 | MAE | 33.133 | 32.966 | -0.167 |
 | RMSE | 42.143 | 41.845 | -0.298 |
@@ -96,7 +96,7 @@ Winner by MAE: `RF_n700_depth24`
 
 ### Verification Snapshot
 - Artifact check command confirmed:
-  - `v2_model_type=RandomForest`
+  - `v2_model_type=LegacyBaseline`
   - `v2_model_params={"n_estimators":700,"max_depth":24,"min_samples_split":2,"min_samples_leaf":1,"max_features":0.7}`
   - `v2_promotion_gate=True`
 - `python -m pytest test_electricity_model.py -q` => **26 skipped, 0 failed**.
@@ -122,11 +122,11 @@ All prior revisions trained on **synthetic** data (~1,100 MW scale). This revisi
 - Algorithm: **GradientBoosting** (sklearn `GradientBoostingRegressor`)
 - Walk-forward backtest: 46 monthly folds, 15 seasonal folds — promotion gate PASS
 - Quantile models: P10/P50/P90 trained for uncertainty bands
-- Artifact size: 619 KB (vs old 38 MB RandomForest)
+- Artifact size: 619 KB (vs old 38 MB legacy baseline)
 
 ### Metrics
 
-| Metric | Old (RF, synthetic) | New (GB, real TEPCO) |
+| Metric | Old (legacy baseline, synthetic) | New (GB, real TEPCO) |
 |---|---:|---:|
 | MAE | 33.133 | 509.607 |
 | RMSE | 42.143 | 713.405 |

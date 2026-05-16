@@ -1,5 +1,5 @@
 """Electricity/load forecast route registrations.
-Two POST endpoints (orchestrated + direct) and one GET status.
+Two POST route aliases share one orchestrated forecast implementation and one GET status route.
 """
 
 from __future__ import annotations
@@ -38,7 +38,19 @@ def register_electricity_routes(
 
         data = request.get_json(silent=True) or {}
         location = 'Tokyo'
-        days = max(1, min(int(data.get('days') or 7), 14))
+
+        raw_days = data.get('days')
+        if raw_days is not None:
+            requested_days = int(raw_days)
+        else:
+            raw_horizon = data.get('horizon_hours')
+            if raw_horizon is None:
+                requested_days = 3
+            else:
+                horizon_hours = int(raw_horizon)
+                requested_days = max(1, (horizon_hours + 23) // 24)
+
+        days = max(1, min(requested_days, 3))
 
         logger.info(
             'Electricity prediction request user_id=%s location=%s days=%s',
@@ -79,34 +91,12 @@ def register_electricity_routes(
                 'daily_features': daily_weather,
             }
 
-            if hasattr(em, 'predict_for_weather_orchestrated'):
-                result = em.predict_for_weather_orchestrated(
-                    **common_kwargs,
-                    observability_service=obs_service,
-                )
-            else:
-                result = em.predict_for_weather(**common_kwargs)
-
-            default_method = 'electricity_model_primary_orchestrated'
-            if result.get('success'):
-                result['weather_source'] = 'synthetic'
-                model_type = str((result.get('model_info') or {}).get('model_type', '')).lower()
-                result['method'] = (
-                    'electricity_model_rf_primary_orchestrated'
-                    if 'randomforest' in model_type
-                    else 'electricity_model_primary_orchestrated'
-                )
-
-                ledger_entry = persist_forecast_ledger_entry(
-                    result=result,
-                    request_data=data,
-                    default_location=location,
-                    default_method=result.get('method') or default_method,
-                )
-                if ledger_entry:
-                    result.update(ledger_entry)
-
-            return jsonify(result), 200 if result.get('success') else 500
+            # LangGraph is a hard dependency; fail fast if missing
+            result = em.predict_for_weather_orchestrated(
+                **common_kwargs,
+                observability_service=obs_service,
+            )
+            return result
 
         except Exception as e:
             logger.error('Electricity load prediction error: %s', e)
@@ -115,15 +105,10 @@ def register_electricity_routes(
     # --- Routes ---
 
     @api.route('/forecast/electricity-orchestrated', methods=['POST'])
-    @require_auth
-    def forecast_electricity_load_orchestrated():
-        """LangGraph orchestrated forecast — main POC endpoint."""
-        return _predict_electricity_load()
-
     @api.route('/forecast/electricity', methods=['POST'])
     @require_auth
     def forecast_electricity_load():
-        """Alias for orchestrated endpoint (frontend compatibility)."""
+        """LangGraph-orchestrated forecast shared by both forecast route aliases."""
         return _predict_electricity_load()
 
     @api.route('/electricity/model-status', methods=['GET'])

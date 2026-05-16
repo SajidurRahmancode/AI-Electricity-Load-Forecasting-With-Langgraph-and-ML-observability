@@ -76,8 +76,9 @@ class ForecastOrchestrationGraph:
             "trace_id": "",
             "error": None,
         }
-
+        # Note: the graph nodes will mutate the state in-place, so we return the same state dict after execution with added response/error info
         obs_trace = None
+        # Start an observability trace if the service is available and supports it; fail gracefully if not
         if self._observability_service and hasattr(self._observability_service, "start_trace"):
             try:
                 obs_trace = self._observability_service.start_trace(
@@ -88,7 +89,7 @@ class ForecastOrchestrationGraph:
                 state["trace_id"] = getattr(obs_trace, "trace_id", "") or ""
             except Exception as exc:
                 logger.warning("Failed to start observability trace: %s", exc)
-
+        # Execute the LangGraph workflow
         try:
             state = self._graph.invoke(state)
         except Exception as exc:
@@ -100,8 +101,9 @@ class ForecastOrchestrationGraph:
                 "degraded_mode": True,
                 "degraded_reasons": ["orchestration_runtime_exception"],
             }
-
+        # Ensure the final state always contains a well-formed response dict, even in degraded failure modes, to simplify downstream handling
         response = dict(state.get("pipeline_response") or {})
+        # If the pipeline response is missing or malformed, create a standardized degraded response with error info
         if not response:
             response = {
                 "success": False,
@@ -113,8 +115,9 @@ class ForecastOrchestrationGraph:
             "trace_id": state.get("trace_id"),
         }
         state["pipeline_response"] = response
-
+        # Determine success based on the presence of a successful pipeline response; this is a simplification and can be enhanced with more nuanced logic if needed
         success = bool((state.get("pipeline_response") or {}).get("success"))
+        # End the observability trace with success/failure info if the service supports it; fail gracefully if not
         if self._observability_service and obs_trace and hasattr(self._observability_service, "end_trace"):
             try:
                 self._observability_service.end_trace(
@@ -160,5 +163,5 @@ class ForecastOrchestrationGraph:
         state["pipeline_response"] = pipe.run()
         return state
 
-
+# Expose the graph and state types for external use if needed (for type annotations in the service or controllers)
 __all__ = ["ForecastOrchestrationGraph", "ForecastOrchestraState"]

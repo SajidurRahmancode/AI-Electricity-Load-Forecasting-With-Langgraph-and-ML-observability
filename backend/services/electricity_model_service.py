@@ -191,30 +191,6 @@ class ElectricityModelService:
                 **kwargs,
             )
 
-    def predict_for_weather(
-        self,
-        location:     str,
-        days:         int = 7,
-        forecast_temp: float = 20.0,
-        forecast_humidity: float = 65.0,
-        season:       Optional[str] = None,
-        **extra,
-    ) -> dict:
-        """High-level helper called from non-orchestrated prediction routes."""
-        log.info("⚡ predict_for_weather location=%s days=%d temp=%.1f humidity=%.1f", location, days, forecast_temp, forecast_humidity)
-        from backend.services.forecast_pipeline import ForecastPipeline
-
-        pipeline = ForecastPipeline(
-            service=self,
-            location=location,
-            days=days,
-            forecast_temp=forecast_temp,
-            forecast_humidity=forecast_humidity,
-            season=season,
-            **extra,
-        )
-        return pipeline.run()
-
     def predict_for_weather_orchestrated(
         self,
         location: str,
@@ -255,18 +231,8 @@ class ElectricityModelService:
             if "LangGraph is required" in str(exc):
                 log.error("⚡ Orchestrated forecast hard-failed: %s", exc)
                 raise
-            log.warning("⚡ Orchestrated forecast failed, falling back to direct pipeline: %s", exc)
-        except Exception as exc:
-            log.warning("⚡ Orchestrated forecast failed, falling back to direct pipeline: %s", exc)
 
-        return self.predict_for_weather(
-            location=location,
-            days=days,
-            forecast_temp=forecast_temp,
-            forecast_humidity=forecast_humidity,
-            season=season,
-            **extra,
-        )
+        raise RuntimeError("LangGraph orchestration failed irrecoverably")
 
     def get_model_info(self) -> dict:
         """Return model metadata for status/monitoring endpoints."""
