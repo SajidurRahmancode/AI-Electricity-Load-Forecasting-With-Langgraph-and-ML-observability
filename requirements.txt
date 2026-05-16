@@ -26,7 +26,4 @@ APScheduler>=3.11.2
 # Numeric stack dependency pinned to match known-good environment
 scipy==1.13.1
 scikit-learn==1.8.0
-# Production server — gevent replaces eventlet as the async worker.
-gunicorn>=21.2.0
-gevent>=23.9.0
 # Note: Groq cloud fallback uses 'requests' (already a transitive dep above) — no extra package needed

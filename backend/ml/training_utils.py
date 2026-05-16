@@ -10,7 +10,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OrdinalEncoder, StandardScaler
@@ -60,16 +60,6 @@ def build_pipeline(model_type: str = "GradientBoosting", model_params: Optional[
             subsample=model_params.get("subsample", 0.85),
             random_state=42,
             verbose=0,
-        )
-    elif model_type == "RandomForest":
-        regressor = RandomForestRegressor(
-            n_estimators=model_params.get("n_estimators", 200),
-            max_depth=model_params.get("max_depth", 20),
-            min_samples_split=model_params.get("min_samples_split", 4),
-            min_samples_leaf=model_params.get("min_samples_leaf", 1),
-            max_features=model_params.get("max_features", 1.0),
-            n_jobs=-1,
-            random_state=42,
         )
     else:
         raise ValueError(f"Unknown model_type: {model_type!r}")

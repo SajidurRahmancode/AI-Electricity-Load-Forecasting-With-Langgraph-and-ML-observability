@@ -1,7 +1,7 @@
 """Unit tests for ForecastPipeline stage methods.
 
-Tests each pipeline stage independently and validates that the refactored
-predict_for_weather() preserves the same response contract.
+Tests each pipeline stage independently and validates the internal pipeline
+used by the LangGraph-orchestrated forecast path.
 """
 
 from pathlib import Path
@@ -435,15 +435,18 @@ class TestRunEndToEnd:
 
 
 # ---------------------------------------------------------------------------
-# Integration: predict_for_weather delegates to pipeline
+# Integration: direct ForecastPipeline invocation contract
 # ---------------------------------------------------------------------------
 
-class TestPredictForWeatherDelegation:
-    def test_same_contract_via_service(self, tmp_path):
-        """Calling predict_for_weather on the service should produce the
-        same structure as calling pipeline.run() directly."""
+class TestForecastPipelineContract:
+    def test_same_contract_via_pipeline(self, tmp_path):
+        """Calling pipeline.run() directly should return the expected contract."""
         svc = _make_service(tmp_path)
-        out = svc.predict_for_weather(location="Tokyo", days=1)
+        pipe = ForecastPipeline(
+            svc, "Tokyo", days=1,
+            forecast_temp=20.0, forecast_humidity=65.0, season="Spring",
+        )
+        out = pipe.run()
 
         assert out["success"] is True
         assert len(out["hourly_series"]) == 24

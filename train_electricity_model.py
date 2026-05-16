@@ -1,8 +1,8 @@
 """
 train_electricity_model.py
 ==========================
-Trains a GradientBoosting and RandomForest model on the Tokyo electricity load
-data (half-hourly, 365 days) and saves the best one as:
+Trains GradientBoosting model candidates on the Tokyo electricity load
+data (half-hourly, 365 days) and saves the selected winner as:
     data/electricity_load_model_v2.pkl
 
 The saved artifact is a dict:
@@ -13,7 +13,7 @@ The saved artifact is a dict:
         "metrics":        {mae, rmse, r2, mape},
         "feature_importances": {col: importance},
         "trained_at":     ISO timestamp,
-        "model_type":     "GradientBoosting" | "RandomForest",
+        "model_type":     "GradientBoosting",
         "version":        "1.0",
     }
 
@@ -309,13 +309,13 @@ def compare_models(
     train_quantiles: bool = True,
     focus_mae_tuning: bool = False,
 ) -> dict:
-    """Train both models and print comparison; return metrics dict."""
+    """Train candidate GB models and print comparison; return metrics dict."""
     log.info("═══ Comparing candidate models%s ═══", " (focused MAE tuning)" if focus_mae_tuning else "")
     results = {}
     run_errors = {}
     candidate_specs = [
         {"id": "GradientBoosting", "model_type": "GradientBoosting", "model_params": {}},
-        {"id": "RandomForest", "model_type": "RandomForest", "model_params": {}},
+        {"id": "GB_depth4_lr005_n500", "model_type": "GradientBoosting", "model_params": {"n_estimators": 500, "learning_rate": 0.05, "max_depth": 4, "min_samples_split": 4, "subsample": 0.9}},
     ]
 
     if focus_mae_tuning:
@@ -323,8 +323,6 @@ def compare_models(
             {"id": "GB_depth4_lr005_n500", "model_type": "GradientBoosting", "model_params": {"n_estimators": 500, "learning_rate": 0.05, "max_depth": 4, "min_samples_split": 4, "subsample": 0.9}},
             {"id": "GB_depth3_lr004_n700", "model_type": "GradientBoosting", "model_params": {"n_estimators": 700, "learning_rate": 0.04, "max_depth": 3, "min_samples_split": 6, "subsample": 0.9}},
             {"id": "GB_depth3_lr003_n900", "model_type": "GradientBoosting", "model_params": {"n_estimators": 900, "learning_rate": 0.03, "max_depth": 3, "min_samples_split": 8, "subsample": 0.95}},
-            {"id": "RF_n500_depth18", "model_type": "RandomForest", "model_params": {"n_estimators": 500, "max_depth": 18, "min_samples_split": 2, "min_samples_leaf": 1, "max_features": "sqrt"}},
-            {"id": "RF_n700_depth24", "model_type": "RandomForest", "model_params": {"n_estimators": 700, "max_depth": 24, "min_samples_split": 2, "min_samples_leaf": 1, "max_features": 0.7}},
         ]
 
     for spec in candidate_specs:
@@ -439,10 +437,10 @@ def main():
     p.add_argument("--csv",     default=DEFAULT_CSV, help="Path to source CSV")
     p.add_argument("--out",     default=DEFAULT_PKL, help="Where to save .pkl")
     p.add_argument("--model",   default="GradientBoosting",
-                   choices=["GradientBoosting", "RandomForest"],
+                   choices=["GradientBoosting"],
                    help="Model type to train")
     p.add_argument("--compare", action="store_true",
-                   help="Train both models and save the winner")
+                   help="Train multiple GB candidates and save the winner")
     p.add_argument("--test-ratio", type=float, default=0.2)
     p.add_argument("--real-data-path", default=None,
                    help="Optional path to real load labels CSV (preferred over fallback CSV)")

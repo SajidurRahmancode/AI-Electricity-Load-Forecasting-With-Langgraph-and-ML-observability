@@ -26,7 +26,7 @@ def _write_model_artifact(path: Path, value: float = 1100.0):
         "pipeline": ConstantPipeline(value),
         "feature_names": ["hour", "Season"],
         "test_metrics": {"R2": 0.93, "MAE": 15.0, "MAPE_%": 5.5},
-        "model_type": "RandomForest",
+        "model_type": "GradientBoosting",
         "region": "tokyo",
         "trained_at": "2026-04-01T00:00:00",
     }

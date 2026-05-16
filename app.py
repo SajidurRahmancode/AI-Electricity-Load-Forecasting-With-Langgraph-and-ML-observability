@@ -1,9 +1,6 @@
-"""Flask application factory for POC.
-
-Removed: wsgi/gunicorn boot hooks, JWT, auth_api_controller blueprint.
-Kept: session auth, CSRF, DB init, blueprints for core POC features.
+"""Flask application factory 
+session auth, DB init, blueprints for core POC features. (CSRF intentionally omitted — POC scope.)
 """
-
 import os
 import logging
 import secrets

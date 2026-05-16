@@ -7,7 +7,7 @@ This folder stores datasets and model artifacts used by the electricity forecast
 ```text
 data/
 +-- electricity_model_gb.pkl
-+-- electricity_model_rf_quantiles.pkl
++-- electricity_model_gb_quantiles.pkl
 +-- real_training_data.csv
 +-- Generated_electricity_load_japan_past365days.csv
 +-- Generated_electricity_load_japan_past365days_reduced.csv
@@ -23,7 +23,7 @@ data/
 1. electricity_model_gb.pkl
 - Primary trained artifact loaded by backend/ml/artifact_loader.py.
 
-2. electricity_model_rf_quantiles.pkl
+2. electricity_model_gb_quantiles.pkl
 - Quantile pack used for uncertainty bands.
 
 3. real_training_data.csv

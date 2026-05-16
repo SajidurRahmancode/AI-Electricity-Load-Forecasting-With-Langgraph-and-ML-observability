@@ -1,7 +1,7 @@
 """
 backend/forecast_pipeline.py
 ============================
-Staged forecast pipeline extracted from ElectricityModelService.predict_for_weather().
+Staged forecast pipeline used by LangGraph orchestration for electricity forecasts.
 
 Each stage is an independently testable method, making the multi-day
 forecast loop easier to reason about and extend.
@@ -347,8 +347,8 @@ class ForecastPipeline:
                 f"Electricity load forecast generated for {self._location} over the next "
                 f"{self._days} days "
                 f"(average {self._avg:.1f} MW, peak {self._peak:.1f} MW, low {self._low:.1f} MW). "
-                f"Model quality metrics are unavailable for this response because fallback/degraded "
-                f"execution path was used."
+                f"Model quality metrics are unavailable for this response because degraded "
+                f"model conditions were detected."
             )
 
         return {
