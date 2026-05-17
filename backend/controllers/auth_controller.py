@@ -1,4 +1,4 @@
-"""Session-based auth views (HTML pages).
+"""Session-based auth views (HTML ).
 login, signup, logout, dashboard, forecasts.
 - Login: username/email + password, with "Remember Me" option.
 - Signup: username, email, password (with validation).
@@ -13,7 +13,8 @@ import logging
 auth_bp = Blueprint('auth', __name__)
 logger = logging.getLogger(__name__)
 
-
+#after request hook to disable browser caching on auth HTML pages,
+#after logout, the user cannot press “Back” and see a cached dashboard.
 @auth_bp.after_request
 def no_cache_auth_pages(response):
     """Disable browser caching on auth HTML pages."""
