@@ -25,7 +25,7 @@ def client():
 
 def test_global_500_is_sanitized(client, monkeypatch):
     """Unhandled exceptions should return a generic message with trace id."""
-    endpoint_name = "api.health_check"
+    endpoint_name = "api.user.health_check"
     original_view = flask_app.view_functions[endpoint_name]
 
     def _boom():
@@ -51,7 +51,7 @@ def test_global_500_is_sanitized(client, monkeypatch):
 
 def test_global_500_can_include_details_when_flag_enabled(client, monkeypatch):
     """ERROR_INCLUDE_DETAILS=true should expose actionable debug details."""
-    endpoint_name = "api.health_check"
+    endpoint_name = "api.user.health_check"
     original_view = flask_app.view_functions[endpoint_name]
 
     def _boom():

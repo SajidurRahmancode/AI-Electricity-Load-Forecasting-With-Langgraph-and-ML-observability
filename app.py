@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 from backend.infrastructure.logging_config import configure_logging
 
 from backend.models import db
+import backend.models.user
+import backend.models.forecast
 from backend.controllers import api
 from backend.controllers.auth_controller import auth_bp
 from backend.helpers.utils import is_truthy_env as _is_truthy_env
@@ -124,7 +126,7 @@ def create_app():
     @app.context_processor
     def inject_current_user():
         from flask import session
-        from backend.models import User
+        from backend.models.user import User
         current_user = None
         if 'user_id' in session:
             try:

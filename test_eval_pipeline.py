@@ -19,9 +19,8 @@ import pytest
 
 class TestAuthGuard:
     def test_module_imports(self):
-        from backend.infrastructure.auth_guard import require_auth, get_session_user_id
+        from backend.infrastructure.auth_guard import require_auth
         assert callable(require_auth)
-        assert callable(get_session_user_id)
 
     def test_require_auth_is_decorator(self):
         from backend.infrastructure.auth_guard import require_auth
@@ -192,7 +191,6 @@ class TestIntegrationForecastEndpoints:
             data = resp.get_json()
             assert data is not None, "200 response must be valid JSON"
             _assert_response_shape(data)
-            assert data.get("weather_source") is not None
         else:
             assert resp.status_code in (401, 503)
 

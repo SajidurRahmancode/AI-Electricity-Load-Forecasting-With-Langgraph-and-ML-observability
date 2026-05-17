@@ -9,10 +9,6 @@ class _DummyModel:
         self._available = bool(available)
         self.pkl_path = pkl_path
 
-    def is_available(self) -> bool:
-        return self._available
-
-
 def test_primary_source_uses_first_existing_candidate(monkeypatch):
     first = helpers_module._PKL_CANDIDATES[0]
     second = helpers_module._PKL_CANDIDATES[1]
@@ -26,7 +22,7 @@ def test_primary_source_uses_first_existing_candidate(monkeypatch):
         _is_existing,
     )
     monkeypatch.setattr(
-        ems_module,
+        helpers_module,
         "ElectricityModelService",
         lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=True),
     )
@@ -50,7 +46,7 @@ def test_primary_source_falls_to_next_existing_candidate(monkeypatch):
         _is_existing,
     )
     monkeypatch.setattr(
-        ems_module,
+        helpers_module,
         "ElectricityModelService",
         lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=True),
     )
@@ -66,7 +62,7 @@ def test_primary_source_defaults_to_first_candidate_when_none_exist(monkeypatch)
 
     monkeypatch.setattr(helpers_module.Path, "exists", lambda p: False)
     monkeypatch.setattr(
-        ems_module,
+        helpers_module,
         "ElectricityModelService",
         lambda pkl_path=None: _DummyModel(pkl_path=pkl_path, available=False),
     )
@@ -74,4 +70,4 @@ def test_primary_source_defaults_to_first_candidate_when_none_exist(monkeypatch)
     selected = helpers_module.get_primary_electricity_model()
     assert selected is not None
     assert selected.pkl_path == first
-    assert selected.is_available() is False
+    assert selected._available is False

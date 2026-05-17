@@ -337,37 +337,7 @@ body {
     background-color: #ddd;
 }
 
-.confidence-meter {
-    height: 6px;
-    background-color: #e9ecef;
-    border-radius: 3px;
-    overflow: hidden;
-    margin: 0.5rem 0;
-}
 
-.confidence-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #ff6b6b 0%, #feca57 50%, #48dbfb 100%);
-    transition: width 0.8s ease;
-    border-radius: 3px;
-}
-
-.workflow-step {
-    padding: 0.75rem;
-    border-radius: 8px;
-    margin-bottom: 0.5rem;
-    border-left: 3px solid #dee2e6;
-    background: #f8f9fa;
-    transition: all 0.3s ease;
-    font-size: 0.9rem;
-}
-
-.workflow-step.active {
-    background: linear-gradient(135deg, #e8f5e8 0%, #f0f8f0 100%);
-    border-left-color: #00b894;
-    color: #00b894;
-    font-weight: 500;
-}
 
 .btn-langgraph {
     background: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%) !important;
@@ -389,12 +359,7 @@ body {
     color: white !important;
 }
 
-.agent-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-    gap: 1rem;
-    margin: 1rem 0;
-}
+
 
 .navbar .nav-link .badge {
     position: absolute;
@@ -416,17 +381,6 @@ body {
     color: #333;
 }
 
-.system-status-online {
-    background: linear-gradient(135deg, #e8f5e8 0%, #f0f8f0 100%);
-    border: 1px solid #00b894;
-    color: #00b894;
-}
-
-.system-status-offline {
-    background: linear-gradient(135deg, #ffeaa7 0%, #fdcb6e 100%);
-    border: 1px solid #fdcb6e;
-    color: #e17055;
-}
 
 /* Quick status indicator animation */
 #quickStatusIndicator {

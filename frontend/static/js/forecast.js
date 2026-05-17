@@ -240,10 +240,10 @@ async function handleElectricityForecastSubmit(event) {
     event.preventDefault();
 
     const region = document.getElementById('electricity_region').value || 'Tokyo';
-    const horizonHours = parseInt(document.getElementById('electricity_horizon').value || '24', 10);
-    const safeHorizon = Number.isFinite(horizonHours) ? horizonHours : 24;
+    const daysVal = parseInt(document.getElementById('electricity_horizon').value || '1', 10);
+    const safeDays = Number.isFinite(daysVal) ? daysVal : 1;
 
-    const payload = { location: region, region, horizon_hours: safeHorizon };
+    const payload = { location: region, region, days: safeDays };
     const endpoint = '/api/forecast/electricity-orchestrated';
 
     setLoading('electricityLoading', 'electricitySubmitBtn', true);

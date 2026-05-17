@@ -79,14 +79,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    // Edit user inline functionality
-    const editButtons = document.querySelectorAll('.btn-edit');
-    editButtons.forEach(button => {
-        button.addEventListener('click', function() {
-            const userId = this.dataset.userId;
-            toggleEditMode(userId);
-        });
-    });
 
     // Delete confirmation
     const deleteButtons = document.querySelectorAll('.btn-delete');
@@ -142,72 +134,4 @@ function showLoadingState(button) {
         button.textContent = originalText;
     }, 3000);
 }
-
-function toggleEditMode(userId) {
-    const row = document.querySelector(`tr[data-user-id="${userId}"]`);
-    const isEditing = row.classList.contains('editing');
-    
-    if (isEditing) {
-        // Save changes
-        saveUserChanges(userId, row);
-    } else {
-        // Enter edit mode
-        enterEditMode(userId, row);
-    }
-}
-
-function enterEditMode(userId, row) {
-    row.classList.add('editing');
-    
-    // Replace text with input fields
-    const usernameCell = row.querySelector('.username');
-    const emailCell = row.querySelector('.email');
-    const statusCell = row.querySelector('.status');
-    
-    const username = usernameCell.textContent.trim();
-    const email = emailCell.textContent.trim();
-    const isActive = statusCell.textContent.trim() === 'Active';
-    
-    usernameCell.innerHTML = `<input type="text" class="form-control form-control-sm" value="${username}" data-field="username">`;
-    emailCell.innerHTML = `<input type="email" class="form-control form-control-sm" value="${email}" data-field="email">`;
-    statusCell.innerHTML = `
-        <select class="form-select form-select-sm" data-field="is_active">
-            <option value="true" ${isActive ? 'selected' : ''}>Active</option>
-            <option value="false" ${!isActive ? 'selected' : ''}>Inactive</option>
-        </select>
-    `;
-    
-    // Update button
-    const editBtn = row.querySelector('.btn-edit');
-    editBtn.textContent = 'Save';
-    editBtn.classList.replace('btn-edit', 'btn-success');
-}
-
-function saveUserChanges(userId, row) {
-    const formData = new FormData();
-    const inputs = row.querySelectorAll('input, select');
-    
-    inputs.forEach(input => {
-        formData.append(input.dataset.field, input.value);
-    });
-    
-    fetch(`/users/${userId}/edit`, {
-        method: 'POST',
-        body: formData,
-        headers: {
-            'X-Requested-With': 'XMLHttpRequest'
-        }
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            location.reload(); // Reload to show updated data
-        } else {
-            alert('Error updating user: ' + data.message);
-        }
-    })
-    .catch(error => {
-        console.error('Error:', error);
-        alert('An error occurred while updating the user.');
-    });
-}
+
