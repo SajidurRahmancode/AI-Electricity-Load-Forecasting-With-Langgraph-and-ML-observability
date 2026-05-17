@@ -2,22 +2,6 @@
 
 This folder stores datasets and model artifacts used by the electricity forecasting workflow.
 
-## Structure
-
-```text
-data/
-+-- electricity_model_gb.pkl
-+-- electricity_model_gb_quantiles.pkl
-+-- real_training_data.csv
-+-- Generated_electricity_load_japan_past365days.csv
-+-- Generated_electricity_load_japan_past365days_reduced.csv
-+-- Generated_electricity_load_japan_past365days_much_more_reduced.csv
-+-- Generated_electricity_load_japan_synthetic_multiyear.csv
-+-- old_model/
-+-- open_meteo_cache/
-+-- tepco_raw/
-```
-
 ## Key Files
 
 1. electricity_model_gb.pkl
@@ -38,18 +22,3 @@ data/
 - Forecast requests run through electricity service + ForecastPipeline + minimal LangGraph orchestration.
 - Lag feature hydration is handled at inference by backend/ml/lag_hydration.py.
 
-## Artifact Refresh Workflow
-
-```mermaid
-flowchart TD
-    A[Collect/prepare training data] --> B[build_features in backend/ml/feature_engineering.py]
-    B --> C[Train artifact via train_electricity_model.py]
-    C --> D[Write electricity_model_gb.pkl]
-    D --> E[Serve via ElectricityModelService]
-```
-
-## Operational Guidance
-
-- Keep production artifact and quantile pack in sync after retraining.
-- Preserve old_model/ snapshots when replacing production artifacts.
-- If forecasts degrade unexpectedly, verify artifact load status via GET /api/electricity/model-status.
