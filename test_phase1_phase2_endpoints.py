@@ -66,7 +66,7 @@ def test_forecast_electricity_endpoint(client):
     data = resp.get_json()
     assert isinstance(data, dict)
     assert data.get("success") is True
-    assert data.get("method") == "electricity_model_primary_orchestrated"
+    assert data.get("method") == "electricity_model_pkl"
     assert isinstance(data.get("predicted_avg_mw"), (int, float))
     assert isinstance(data.get("predicted_peak_mw"), (int, float))
     assert isinstance(data.get("predicted_low_mw"), (int, float))

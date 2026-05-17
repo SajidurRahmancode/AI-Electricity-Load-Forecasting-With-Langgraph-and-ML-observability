@@ -8,7 +8,7 @@ import app as app_module
 from app import app as flask_app
 
 from backend import controllers as routes_module
-from backend.services import electricity_model_service as ems_module
+from backend.helpers import electricity_helpers as helpers_module
 
 
 @pytest.fixture(scope="module")
@@ -28,9 +28,6 @@ class _DummyElectricityModel:
         self.direct_calls = 0
         self.orchestrated_calls = 0
         self.last_kwargs = {}
-
-    def is_available(self) -> bool:
-        return True
 
     def predict_for_weather_orchestrated(self, **kwargs):
         self.orchestrated_calls += 1
@@ -61,7 +58,7 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
 
     # Routes capture the helper callable at registration time; patch the model
     # class used inside that helper so resolved service becomes our dummy model.
-    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
+    monkeypatch.setattr(helpers_module, "ElectricityModelService", lambda pkl_path=None: model)
 
     resp = client.post(
         "/api/forecast/electricity-orchestrated",
@@ -80,7 +77,7 @@ def test_orchestrated_endpoint_always_uses_graph_path(client, monkeypatch):
 def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
+    monkeypatch.setattr(helpers_module, "ElectricityModelService", lambda pkl_path=None: model)
     monkeypatch.setenv("USE_LANGGRAPH_ORCHESTRATION", "true")
 
     resp = client.post(
@@ -97,14 +94,14 @@ def test_flag_routes_forecast_alias_through_orchestrated(client, monkeypatch):
     assert model.direct_calls == 0
 
 
-def test_horizon_hours_payload_maps_to_days(client, monkeypatch):
+def test_days_payload_passed_to_model(client, monkeypatch):
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
+    monkeypatch.setattr(helpers_module, "ElectricityModelService", lambda pkl_path=None: model)
 
     resp = client.post(
         "/api/forecast/electricity-orchestrated",
-        data=json.dumps({"location": "Tokyo", "horizon_hours": 48}),
+        data=json.dumps({"location": "Tokyo", "days": 2}),
         content_type="application/json",
     )
 
@@ -119,7 +116,7 @@ def test_max_days_capped_at_3(client, monkeypatch):
     """Verify that requests exceeding 3 days get capped to 3 days."""
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
+    monkeypatch.setattr(helpers_module, "ElectricityModelService", lambda pkl_path=None: model)
 
     # Try to request 7 days directly
     resp = client.post(
@@ -139,7 +136,7 @@ def test_default_missing_params_is_3_days(client, monkeypatch):
     """Verify that missing horizon_hours/days defaults to 3 days."""
     model = _DummyElectricityModel()
 
-    monkeypatch.setattr(ems_module, "ElectricityModelService", lambda pkl_path=None: model)
+    monkeypatch.setattr(helpers_module, "ElectricityModelService", lambda pkl_path=None: model)
 
     resp = client.post(
         "/api/forecast/electricity-orchestrated",

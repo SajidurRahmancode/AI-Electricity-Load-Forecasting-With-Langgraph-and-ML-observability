@@ -4,7 +4,8 @@ login, signup, logout, dashboard, forecasts.
 - Signup: username, email, password (with validation).
 - Dashboard: shows user info."""
 from flask import Blueprint, request, render_template, redirect, url_for, flash, session
-from backend.models import db, User
+from backend.models import db
+from backend.models.user import User
 from backend.views.forms import LoginForm, SignupForm
 from backend.infrastructure.auth_guard import page_login_required
 import logging
@@ -28,12 +29,6 @@ def is_logged_in():
     # check if user is logged in
     return 'user_id' in session
 
-
-def get_current_user():
-    # return user if logged in
-    if is_logged_in():
-        return db.session.get(User, session['user_id'])
-    return None
 
 
 @auth_bp.route('/login', methods=['GET', 'POST'])

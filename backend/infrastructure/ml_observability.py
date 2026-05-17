@@ -70,32 +70,6 @@ class PredictionTrace:
         self.end_time   = time.time()
         self.duration_ms = round((self.end_time - self.start_time) * 1000, 2)
 
-    def add_agent(
-        self,
-        name:       str,
-        duration_ms: float,
-        success:    bool,
-        model:      str = "",
-        output_len: int = 0,
-    ) -> None:
-        """Record a sub-agent (LangGraph node) execution within this trace.
-
-        Args:
-            name: Agent/node identifier (e.g. ``"resolve_weather"``).
-            duration_ms: Wall-clock time for the agent step.
-            success: Whether the agent completed without error.
-            model: Model or pipeline name used by the agent.
-            output_len: Character length of the agent's output.
-        """
-        self.agent_traces.append({
-            "agent":       name,
-            "duration_ms": round(duration_ms, 2),
-            "success":     success,
-            "model":       model,
-            "output_chars": output_len,
-            "ts":          datetime.now().isoformat(),
-        })
-
     def to_summary(self) -> Dict:
         """Return a lightweight summary dict for dashboard display and JSONL logging."""
         return {
