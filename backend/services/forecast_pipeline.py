@@ -1,11 +1,5 @@
-"""
-backend/forecast_pipeline.py
-============================
-Staged forecast pipeline used by LangGraph orchestration for electricity forecasts.
-
-Each stage is an independently testable method, making the multi-day
-forecast loop easier to reason about and extend.
-"""
+# We break our multi-day electricity load forecasting process into clear, staged steps here,
+# making the orchestration loop easy to test, monitor, and extend.
 
 from __future__ import annotations
 
@@ -18,6 +12,7 @@ import numpy as np
 from backend.services.model_metrics import (
     confidence_level_for_r2,
     extract_model_metrics,
+    DegradationReason,
 )
 
 if TYPE_CHECKING:
@@ -25,12 +20,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-from backend.services.electricity_model_service import DEFAULTS as _ALL_DEFAULTS
-
-# Fallback values injected when a slot prediction fails
-_DEFAULTS = {
-    "belnder_forecast": _ALL_DEFAULTS["belnder_forecast"],
-}
 
 def _interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> float:
     phase = 2 * np.pi * ((hour - 5) % 24) / 24.0
@@ -40,23 +29,14 @@ def _interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> flo
 
 # Degraded reasons that indicate model failure (not just data-quality notes)
 _HARD_DEGRADED = {
-    "model_artifact_unavailable",
-    "missing_required_features",
-    "runtime_prediction_exception",
+    DegradationReason.ARTIFACT_UNAVAILABLE.value,
+    DegradationReason.MISSING_FEATURES.value,
+    DegradationReason.RUNTIME_EXCEPTION.value,
 }
 
 
 class ForecastPipeline:
-    """Multi-day electricity load forecast with clear stage separation.
-
-    Stages (executed by ``run()``):
-    1. ``_resolve_daily_weather``  — extract per-day weather features from extras
-    2. ``_run_prediction_loop``   — day × hour loop calling service.predict()
-    3. ``_aggregate``             — avg / peak / low from hourly results
-    4. ``_extract_model_metrics`` — R², MAPE, MAE, confidence level
-    5. ``_classify_degradation``  — hard vs soft degraded reasons
-    6. ``_build_response``        — final response dict
-    """
+    # Manages the execution lifecycle of a multi-day electricity load forecast across distinct stages.
 
     def __init__(
         self,
@@ -68,7 +48,7 @@ class ForecastPipeline:
         season: Optional[str] = None,
         **extra: Any,
     ) -> None:
-        """Initialize pipeline inputs; accumulators are populated by stage methods."""
+        # Sets up baseline inputs and prepares empty accumulators for our pipeline stages.
         self._service = service
         self._location = location
         self._days = days
@@ -84,7 +64,6 @@ class ForecastPipeline:
 
         # Daily weather features (set by _resolve_daily_weather)
         self._daily_features: list = []
-        self._predicted_buffer: List[float] = []
 
         # Aggregation results (set by _aggregate)
         self._avg: float = 0.0
@@ -103,12 +82,10 @@ class ForecastPipeline:
         self._degraded_reasons: List[str] = []
         self._data_quality_notes: List[str] = []
 
-    # ------------------------------------------------------------------
     # Public entry point
-    # ------------------------------------------------------------------
 
     def run(self) -> dict:
-        """Execute all pipeline stages and return the response dict."""
+        # Runs through all forecast stages sequentially and returns the final prediction dictionary.
         log.info("Pipeline run: location=%s days=%d", self._location, self._days)
         self._resolve_daily_weather()
         self._run_prediction_loop()
@@ -124,27 +101,19 @@ class ForecastPipeline:
                  self._avg, self._peak, self._low, len(self._results), self._degraded_mode)
         return self._build_response()
 
-    # ------------------------------------------------------------------
     # Stage 1: Daily weather resolution
-    # ------------------------------------------------------------------
 
     def _resolve_daily_weather(self) -> None:
-        """Pop daily weather feature list from extras and init bootstrap buffer."""
+        # Pulls out daily weather feature lists from extra keyword arguments.
         self._daily_features = self._extra.pop("daily_features", None) or []
-        self._predicted_buffer = []
         log.debug("Stage 1: Daily weather features resolved, %d days available", len(self._daily_features))
 
-    # ------------------------------------------------------------------
     # Stage 1b: Per-day weather resolution
-    # ------------------------------------------------------------------
 
     def _resolve_day_weather(
         self, _day_offset: int, day_weather_dict: Optional[dict]
     ) -> dict:
-        """Resolve effective weather parameters for a single forecast day.
-
-        Returns a dict with keys: temp, humidity, cloud, solar, rain, temp_min, temp_max.
-        """
+        # Determines the exact weather conditions for a single forecast day, handling fallbacks cleanly.
         ft = self._forecast_temp
         fh = self._forecast_humidity
 
@@ -169,41 +138,19 @@ class ForecastPipeline:
             "temp_max": temp_max,
         }
 
-    # ------------------------------------------------------------------
     # Stage 1c: Per-slot kwargs builder
-    # ------------------------------------------------------------------
 
     def _build_slot_kwargs(self, day_weather: dict) -> dict:
-        """Build keyword arguments for a single prediction slot."""
-        slot_extra = dict(self._extra)
+        # Assembles the necessary keyword arguments to predict a single half-hour slot.
+        return {
+            **self._extra,
+            **{f"forecast_{k}": day_weather[k] for k in ('cloud', 'solar', 'rain') if day_weather[k] is not None}
+        }
 
-        if day_weather["cloud"] is not None:
-            slot_extra["forecast_cloud"] = day_weather["cloud"]
-        if day_weather["solar"] is not None:
-            slot_extra["forecast_solar"] = day_weather["solar"]
-        if day_weather["rain"] is not None:
-            slot_extra["forecast_rain"] = day_weather["rain"]
-
-        if self._predicted_buffer:
-            lag_key_hours = {
-                "real_used_volume_lag_1h": 1,
-                "real_used_volume_lag_2h": 2,
-                "real_used_volume_lag_4h": 4,
-                "real_used_volume_lag_12h": 12,
-                "real_used_volume_lag_24h": 24,
-            }
-            for key, lag_hours in lag_key_hours.items():
-                if len(self._predicted_buffer) >= lag_hours:
-                    slot_extra[key] = float(self._predicted_buffer[-lag_hours])
-
-        return slot_extra
-
-    # ------------------------------------------------------------------
     # Stage 2: Prediction loop
-    # ------------------------------------------------------------------
 
     def _run_prediction_loop(self) -> None:
-        """Run the day × hour prediction loop, populating accumulators."""
+        # Loops through every hour of the forecast horizon, generating predictions and recording hourly series.
         log.debug("Stage 2: prediction loop start (%d days × 24 hours)", self._days)
         now = datetime.now()
 
@@ -230,8 +177,6 @@ class ForecastPipeline:
 
                 slot_extra = self._build_slot_kwargs(day_weather)
 
-                slot_horizon_hours = day_offset * 24 + hour + 1
-
                 pred = self._service.predict(
                     location=self._location,
                     datetime_str=dt.isoformat(),
@@ -240,50 +185,43 @@ class ForecastPipeline:
                     forecast_temp=hourly_temp,
                     forecast_humidity=day_weather["humidity"],
                     is_weekend=1 if dt.weekday() >= 5 else 0,
-                    horizon_hours=slot_horizon_hours,
                     **slot_extra,
                 )
 
                 if pred["success"]:
                     load_mw = pred["predicted_load_mw"]
                     self._results.append(load_mw)
-                    self._predicted_buffer.append(float(load_mw))
                     self._slot_details.append(pred)
                     self._hourly_series.append({
                         "datetime": dt.isoformat(),
                         "load_mw": round(load_mw, 2),
                     })
 
-    # ------------------------------------------------------------------
     # Stage 3: Aggregation
-    # ------------------------------------------------------------------
 
     def _aggregate(self) -> None:
-        """Compute summary statistics from hourly prediction results."""
+        # Calculates average, peak, and minimum load statistics across all predicted hourly slots.
         self._avg = round(float(np.mean(self._results)), 2)
         self._peak = round(float(np.max(self._results)), 2)
         self._low = round(float(np.min(self._results)), 2)
         log.debug("Stage 3: aggregation avg=%.1f peak=%.1f low=%.1f n=%d", self._avg, self._peak, self._low, len(self._results))
 
-    # ------------------------------------------------------------------
     # Stage 4: Model metrics extraction
-    # ------------------------------------------------------------------
 
     def _extract_model_metrics(self) -> None:
-        """Read test metrics from the model artifact and set confidence level."""
+        # Pulls evaluation metrics from our loaded model artifact to determine the overall confidence score.
         log.debug("Stage 4: extracting model metrics")
         art = self._service._loader.artifact
         m = art.get("test_metrics", {}) if art else {}
 
-        self._r2, self._mape_pct, self._mae_mw, self._metrics_available = extract_model_metrics(m)
+        self._r2, self._mape_pct, self._mae_mw = extract_model_metrics(m)
+        self._metrics_available = all(v is not None for v in (self._r2, self._mape_pct, self._mae_mw))
         self._conf_level = confidence_level_for_r2(self._r2)
 
-    # ------------------------------------------------------------------
     # Stage 5: Degradation classification
-    # ------------------------------------------------------------------
 
     def _classify_degradation(self) -> None:
-        """Split slot degraded reasons into hard (model broken) vs soft (informational)."""
+        # Categorizes any prediction fallback warnings into hard degradation failures versus soft informational notes.
         log.debug("Stage 5: classifying degradation")
         all_degraded_reasons = sorted(
             {
@@ -304,12 +242,10 @@ class ForecastPipeline:
         elif soft_reasons:
             log.debug("Pipeline quality notes: %s", soft_reasons)
 
-    # ------------------------------------------------------------------
     # Stage 6: Response builders
-    # ------------------------------------------------------------------
 
     def _build_empty_response(self) -> dict:
-        """Return failure response when no prediction slots succeeded."""
+        # Generates a standardized error response if none of our hourly prediction slots succeeded.
         log.error("Pipeline empty response — no slots succeeded for %s", self._location)
         return {
             "success": False,
@@ -319,7 +255,7 @@ class ForecastPipeline:
         }
 
     def _build_response(self) -> dict:
-        """Assemble the final success response dict."""
+        # Packages the aggregated forecast results, quality notes, and model metadata into a final success payload.
         art = self._service._loader.artifact
 
         exemplar = self._slot_details[0] if self._slot_details else {}

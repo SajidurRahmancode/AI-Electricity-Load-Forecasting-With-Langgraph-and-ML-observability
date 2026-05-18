@@ -1,24 +1,16 @@
-"""Bulk-import historical TEPCO hourly demand from CSV files.
-
-Reads all ``data/tepco_raw/*.csv`` files (Shift-JIS daily demand CSVs),
-converts units (万kW -> MW), enriches with monthly-average weather fallbacks,
-and writes a training-ready CSV to ``data/real_training_data.csv``.
-
-Usage::
-
-    python -m backend.ml.import_tepco_historical
-"""
+# This script handles the bulk ingestion of raw TEPCO electricity demand CSVs, converting
+# legacy Shift-JIS encoding and Japanese power units into clean, training-ready MW series.
 
 from __future__ import annotations
-
 import argparse
 import csv
 import logging
 import sys
+from dataclasses import dataclass, asdict
 from datetime import date, datetime
 from operator import itemgetter
 from pathlib import Path
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional
 
 from backend.services.electricity_model_service import SEASON_FOR_MONTH as _SEASON_FOR_MONTH
 
@@ -42,21 +34,51 @@ _OUTPUT_COLUMNS = [
     "TEPCO_Forecast_MW", "TEPCO_Supply_MW", "TEPCO_Utilization_Pct",
 ]
 
+
+@dataclass(frozen=True)
+class MonthlyWeatherNormal:
+    temp: float
+    humidity: float
+    solar: float
+    wind: float
+    rain: float
+    cloud: float
+
+
+@dataclass
+class ImportSummaryPayload:
+    success: bool
+    output_path: Optional[str] = None
+    csv_count: int = 0
+    row_count: int = 0
+    duplicates_removed: int = 0
+    date_range: Optional[str] = None
+    demand_min_mw: float = 0.0
+    demand_max_mw: float = 0.0
+    demand_mean_mw: float = 0.0
+    parse_errors: int = 0
+    reason: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
 # Tokyo monthly climatological averages (JMA 1991-2020 normals).
 # Used as fallback weather values when Open-Meteo data is unavailable.
-_TOKYO_MONTHLY_WEATHER: Dict[int, Dict[str, float]] = {
-    1:  {"temp": 5.2,  "humidity": 52, "solar": 3.2, "wind": 3.4, "rain": 1.7, "cloud": 3.8},
-    2:  {"temp": 5.7,  "humidity": 53, "solar": 3.5, "wind": 3.5, "rain": 1.8, "cloud": 4.2},
-    3:  {"temp": 8.7,  "humidity": 56, "solar": 4.0, "wind": 3.8, "rain": 3.5, "cloud": 5.0},
-    4:  {"temp": 13.9, "humidity": 62, "solar": 4.5, "wind": 3.5, "rain": 4.2, "cloud": 5.5},
-    5:  {"temp": 18.2, "humidity": 68, "solar": 5.0, "wind": 3.2, "rain": 4.5, "cloud": 5.8},
-    6:  {"temp": 21.4, "humidity": 75, "solar": 4.0, "wind": 2.8, "rain": 6.5, "cloud": 7.0},
-    7:  {"temp": 25.0, "humidity": 77, "solar": 4.5, "wind": 2.9, "rain": 5.2, "cloud": 6.5},
-    8:  {"temp": 26.4, "humidity": 73, "solar": 5.0, "wind": 2.8, "rain": 4.0, "cloud": 5.5},
-    9:  {"temp": 22.8, "humidity": 69, "solar": 3.8, "wind": 2.7, "rain": 6.2, "cloud": 6.2},
-    10: {"temp": 17.5, "humidity": 65, "solar": 3.5, "wind": 2.8, "rain": 5.5, "cloud": 5.5},
-    11: {"temp": 12.1, "humidity": 60, "solar": 3.2, "wind": 2.9, "rain": 2.8, "cloud": 4.5},
-    12: {"temp": 7.6,  "humidity": 56, "solar": 3.0, "wind": 3.2, "rain": 1.8, "cloud": 3.8},
+_TOKYO_MONTHLY_WEATHER: Dict[int, MonthlyWeatherNormal] = {
+    1:  MonthlyWeatherNormal(5.2,  52.0, 3.2, 3.4, 1.7, 3.8),
+    2:  MonthlyWeatherNormal(5.7,  53.0, 3.5, 3.5, 1.8, 4.2),
+    3:  MonthlyWeatherNormal(8.7,  56.0, 4.0, 3.8, 3.5, 5.0),
+    4:  MonthlyWeatherNormal(13.9, 62.0, 4.5, 3.5, 4.2, 5.5),
+    5:  MonthlyWeatherNormal(18.2, 68.0, 5.0, 3.2, 4.5, 5.8),
+    6:  MonthlyWeatherNormal(21.4, 75.0, 4.0, 2.8, 6.5, 7.0),
+    7:  MonthlyWeatherNormal(25.0, 77.0, 4.5, 2.9, 5.2, 6.5),
+    8:  MonthlyWeatherNormal(26.4, 73.0, 5.0, 2.8, 4.0, 5.5),
+    9:  MonthlyWeatherNormal(22.8, 69.0, 3.8, 2.7, 6.2, 6.2),
+    10: MonthlyWeatherNormal(17.5, 65.0, 3.5, 2.8, 5.5, 5.5),
+    11: MonthlyWeatherNormal(12.1, 60.0, 3.2, 2.9, 2.8, 4.5),
+    12: MonthlyWeatherNormal(7.6,  56.0, 3.0, 3.2, 1.8, 3.8),
 }
 
 # Approximate Japanese public holiday (month, day) ranges.
@@ -128,9 +150,8 @@ def _try_parse_optional(
     multiplier: float = 1.0,
     round_digits: int | None = None,
 ) -> None:
-    """Parse optional numeric column into output row if present and valid.Safely parse optional numeric values from CSV row.
-
-       Some TEPCO files might not contain all columns. So this avoids crashing."""
+    # Safely extracts optional numeric columns from a CSV row, preventing the whole import
+    # from crashing if older TEPCO files happen to be missing certain fields.
     if len(row) <= index:
         return
 
@@ -147,7 +168,7 @@ def _try_parse_optional(
 
 
 def _parse_daily_csv(raw_bytes: bytes) -> List[Dict[str, Any]]:
-    """Parse a single TEPCO daily demand CSV from raw bytes."""
+    # Decodes and parses a single day's demand CSV, matching hourly records with our Tokyo climate normals.
     text = _decode_csv_text(raw_bytes)
     rows: List[Dict[str, Any]] = []
 
@@ -174,12 +195,12 @@ def _parse_daily_csv(raw_bytes: bytes) -> List[Dict[str, Any]]:
             row: Dict[str, Any] = {
                 "Datetime": dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "Real_Used_Volume": round(actual_mw, 1),
-                "Forecast_Temperature(\u00b0C)": weather["temp"],
-                "Forecast_Humidity(%)": weather["humidity"],
-                "Forecast_Solar(kWh/m\u00b2/day)": weather["solar"],
-                "Forecast_WindSpeed(m/s)": weather["wind"],
-                "Forecast_Rainfall(mm)": weather["rain"],
-                "Forecast_CloudCover(0-10)": weather["cloud"],
+                "Forecast_Temperature(\u00b0C)": weather.temp,
+                "Forecast_Humidity(%)": weather.humidity,
+                "Forecast_Solar(kWh/m\u00b2/day)": weather.solar,
+                "Forecast_WindSpeed(m/s)": weather.wind,
+                "Forecast_Rainfall(mm)": weather.rain,
+                "Forecast_CloudCover(0-10)": weather.cloud,
                 "Day_of_Week": _DOW_NAMES[dow],
                 "Is_Holiday": _is_holiday(date(year, month, day)),
                 "Is_Weekend": 1 if dow >= 5 else 0,
@@ -201,7 +222,7 @@ def _parse_daily_csv(raw_bytes: bytes) -> List[Dict[str, Any]]:
 
 
 def _dedupe_by_datetime(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Deduplicate sorted rows by Datetime, keeping first occurrence."""
+    # Cleans up the combined dataset by stripping out any duplicate hourly entries.
     seen: set[str] = set()
     deduped: List[Dict[str, Any]] = []
 
@@ -219,16 +240,16 @@ def import_tepco_historical(
     input_dir: str = DEFAULT_INPUT_DIR,
     output_path: str = DEFAULT_OUTPUT_PATH,
 ) -> Dict[str, Any]:
-    """Scan CSV files, parse all daily demand data, and write training CSV."""
+    # Scans our raw data directory, parses every CSV found, and writes out a unified training file.
     input_path = Path(input_dir)
     if not input_path.exists():
         log.error("Input directory does not exist: %s", input_path)
-        return {"success": False, "reason": f"directory_not_found: {input_path}"}
+        return ImportSummaryPayload(success=False, reason=f"directory_not_found: {input_path}").to_dict()
 
     csv_files = sorted(input_path.glob("*.csv"))
     if not csv_files:
         log.error("No CSV files found in %s", input_path)
-        return {"success": False, "reason": "no_csv_files"}
+        return ImportSummaryPayload(success=False, reason="no_csv_files").to_dict()
 
     log.info("Found %d CSV files in %s", len(csv_files), input_path)
 
@@ -246,7 +267,7 @@ def import_tepco_historical(
 
     if not all_rows:
         log.error("No data rows parsed from %d CSV files", len(csv_files))
-        return {"success": False, "reason": "no_data_parsed"}
+        return ImportSummaryPayload(success=False, reason="no_data_parsed").to_dict()
 
     all_rows.sort(key=itemgetter("Datetime"))
     deduped = _dedupe_by_datetime(all_rows)
@@ -266,29 +287,29 @@ def import_tepco_historical(
     date_range = f"{deduped[0]['Datetime']} to {deduped[-1]['Datetime']}"
     demand_values = [r["Real_Used_Volume"] for r in deduped]
 
-    summary = {
-        "success": True,
-        "output_path": str(out),
-        "csv_count": len(csv_files),
-        "row_count": len(deduped),
-        "duplicates_removed": dupes_removed,
-        "date_range": date_range,
-        "demand_min_mw": min(demand_values),
-        "demand_max_mw": max(demand_values),
-        "demand_mean_mw": round(sum(demand_values) / len(demand_values), 1),
-        "parse_errors": errors,
-    }
+    summary = ImportSummaryPayload(
+        success=True,
+        output_path=str(out),
+        csv_count=len(csv_files),
+        row_count=len(deduped),
+        duplicates_removed=dupes_removed,
+        date_range=date_range,
+        demand_min_mw=min(demand_values),
+        demand_max_mw=max(demand_values),
+        demand_mean_mw=round(sum(demand_values) / len(demand_values), 1),
+        parse_errors=errors,
+    )
 
     log.info(
         "Wrote %d rows to %s (range: %s, demand: %.0f-%.0f MW)",
         len(deduped), out, date_range,
-        summary["demand_min_mw"], summary["demand_max_mw"],
+        summary.demand_min_mw, summary.demand_max_mw,
     )
-    return summary
+    return summary.to_dict()
 
 
 def main() -> None:
-    """CLI entry point: parse args and run the TEPCO historical import pipeline."""
+    # Wires up our command-line interface so administrators can run the import pipeline with custom paths.
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",

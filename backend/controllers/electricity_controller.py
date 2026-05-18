@@ -1,6 +1,5 @@
-"""Electricity/load forecast route registrations.
-Two POST route aliases share one orchestrated forecast implementation and one GET status route.
-"""
+# We register our electricity load forecasting routes here, connecting incoming API requests
+# directly to our LangGraph orchestration engine and model status monitoring endpoints.
 
 from __future__ import annotations
 
@@ -20,7 +19,7 @@ electricity_bp = Blueprint('electricity', __name__)
 @electricity_bp.route('/forecast/electricity', methods=['POST'])
 @require_auth
 def forecast_electricity_load():
-    """LangGraph-orchestrated forecast shared by both forecast route aliases."""
+    # Triggers our LangGraph-orchestrated electricity load forecasting workflow for the requested location and days.
     data = request.get_json(silent=True) or {}
     location = data.get('location', 'Tokyo')
     # Validate and sanitize 'days' parameter, defaulting to 3 and capping at 3 to prevent excessive load
@@ -62,7 +61,7 @@ def forecast_electricity_load():
 @electricity_bp.route('/electricity/model-status', methods=['GET'])
 @require_auth
 def electricity_model_status():
-    """Model availability and metadata."""
+    # Returns current health status, availability, and training metadata for our electricity forecasting model.
     try:
         primary = ElectricityModelService()
     except Exception as exc:

@@ -1,6 +1,5 @@
-"""Session login JSON endpoint and health check.
-- POST /api/auth/login-json: accepts JSON {username/email, password}, sets Flask session.
-- GET /api/health: lightweight health check endpoint."""
+# We handle user session logins and lightweight system health checks here,
+# keeping our JSON API responses clean and standardized.
 
 from __future__ import annotations
 
@@ -8,7 +7,7 @@ import logging
 
 from flask import Blueprint, jsonify, request, session
 
-from backend.models.user import User
+from backend.services.auth_service import AuthService
 
 logger = logging.getLogger(__name__)
 
@@ -16,31 +15,27 @@ user_bp = Blueprint('user', __name__)
 
 @user_bp.route('/auth/login-json', methods=['POST'])
 def api_session_login():
-    """POST /api/auth/login-json — JSON login that sets the Flask session."""
+    # Authenticates user credentials via JSON and establishes a secure Flask session.
     data = request.get_json(silent=True) or {}
     # Support both 'username' and 'email' fields for login, prioritizing 'username' if both are provided
     username_or_email = str(data.get('username') or data.get('email') or '').strip()
     password = data.get('password') or ''
 
-    if not username_or_email or not password:
-        return jsonify({'message': 'Username/email and password are required'}), 400
+    success, user, err_msg, err_code = AuthService.authenticate_user(username_or_email, password)
 
-    user = User.query.filter(
-        (User.username == username_or_email) | (User.email == username_or_email)
-    ).first()
+    if not success:
+        status_code = 400 if err_code == "missing_fields" else 401
+        return jsonify({'message': err_msg or 'Invalid credentials'}), status_code
 
-    if not user or not user.check_password(password):
-        return jsonify({'message': 'Invalid credentials'}), 401
+    if user:
+        session['user_id'] = user.id
+        logger.info('JSON login success user_id=%s', user.id)
+        return jsonify({'message': 'Login successful', 'user': user.to_dict_safe()}), 200
 
-    if not user.is_active:
-        return jsonify({'message': 'Account is deactivated'}), 401
-
-    session['user_id'] = user.id
-    logger.info('JSON login success user_id=%s', user.id)
-    return jsonify({'message': 'Login successful', 'user': user.to_dict_safe()}), 200
+    return jsonify({'message': 'An unexpected error occurred'}), 500
 
 
 @user_bp.route('/health', methods=['GET'])
 def health_check():
-    """GET /api/health — lightweight health check."""
+    # Verifies that our API is up and running correctly.
     return jsonify({'status': 'healthy', 'message': 'Flask API is running'}), 200

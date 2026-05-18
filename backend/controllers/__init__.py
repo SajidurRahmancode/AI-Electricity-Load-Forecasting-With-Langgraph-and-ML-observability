@@ -1,4 +1,4 @@
-"""API blueprint assembly — registers all route sub-controllers."""
+# We gather and register all our API route blueprints here to keep our routing structure organized.
 
 import logging
 

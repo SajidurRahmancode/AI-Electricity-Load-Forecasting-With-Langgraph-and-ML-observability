@@ -1,4 +1,5 @@
-"""Simple event flags used as exogenous load drivers."""
+# We define our exogenous event detection rules here, identifying major public holidays
+# and city-specific celebrations that significantly alter electricity demand.
 
 from __future__ import annotations
 
@@ -23,18 +24,7 @@ _LOCATION_EVENT_DATES = {
 
 
 def is_major_event(day: date, location: str | None = None) -> bool:
-    """Return True for coarse major-event dates and national holiday windows.
-
-    Combines national public-holiday windows (from ``holiday_calendar``) with
-    city-specific event dates defined in ``_LOCATION_EVENT_DATES``.
-
-    Args:
-        day: Date to check.
-        location: Optional city name (e.g. ``"Tokyo"``). Case-insensitive.
-
-    Returns:
-        ``True`` if *day* falls in a holiday window or city event date.
-    """
+    # Checks if a given date coincides with a major national holiday window or a localized city event.
 
     if is_major_public_holiday_window(day):
         return True

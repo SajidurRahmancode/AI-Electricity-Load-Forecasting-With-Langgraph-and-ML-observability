@@ -1,10 +1,12 @@
-"""Reusable training utilities: feature selection, pipeline construction, metrics, and quantile models."""
+# We collect our core machine learning training utilities here, managing feature
+# selection, scikit-learn pipeline construction, metric calculations, and quantile modeling.
 
 import json
 import logging
+from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 import joblib
 import numpy as np
@@ -21,8 +23,36 @@ TARGET = "Real_Used_Volume"
 SEASON_ORDER = ["Spring", "Summer", "Autumn", "Winter"]
 
 
+@dataclass
+class RegressionMetricsPayload:
+    mae: float
+    rmse: float
+    r2: float
+    mape_pct: float
+
+    def to_dict(self) -> dict:
+        return {
+            "MAE": self.mae,
+            "RMSE": self.rmse,
+            "R2": self.r2,
+            "MAPE_%": self.mape_pct,
+        }
+
+
+@dataclass
+class QuantileArtifactPayload:
+    pipelines: Dict[str, Pipeline]
+    quantiles: Dict[str, float]
+    trained_at: str
+    source_model_path: str
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
 def get_feature_columns(df: pd.DataFrame) -> tuple[list, list, str]:
-    """Returns (numeric_features, categorical_features, target)."""
+    # Separates our DataFrame columns into distinct lists for numerical features, categorical features, and the target variable.
     exclude = {TARGET}
     cat_cols = ["Season"]
     num_cols = [
@@ -33,7 +63,7 @@ def get_feature_columns(df: pd.DataFrame) -> tuple[list, list, str]:
 
 
 def build_pipeline(model_type: str = "GradientBoosting", model_params: Optional[dict] = None) -> Pipeline:
-    """ColumnTransformer (StandardScaler + OrdinalEncoder) + chosen regressor."""
+    # Assembles a scikit-learn Pipeline combining our data preprocessors with the chosen Gradient Boosting regressor.
     numeric_transformer = StandardScaler()
     season_transformer = OrdinalEncoder(
         categories=[SEASON_ORDER],
@@ -76,7 +106,7 @@ def train_quantile_pack(
     num_cols: list[str],
     out_path: str,
 ) -> str:
-    """Train and persist quantile models (P10/P50/P90) for uncertainty bands."""
+    # Fits and saves separate quantile models (P10, P50, P90) to provide confidence intervals around our predictions.
 
     quantiles = {"p10": 0.10, "p50": 0.50, "p90": 0.90}
     models = {}
@@ -105,16 +135,13 @@ def train_quantile_pack(
 
     quantile_path = str(Path(out_path).with_name(f"{Path(out_path).stem}_quantiles.pkl"))
     Path(quantile_path).parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(
-        {
-            "pipelines": models,
-            "quantiles": quantiles,
-            "trained_at": datetime.now().isoformat(),
-            "source_model_path": out_path,
-        },
-        quantile_path,
-        compress=3,
+    payload = QuantileArtifactPayload(
+        pipelines=models,
+        quantiles=quantiles,
+        trained_at=datetime.now().isoformat(),
+        source_model_path=out_path,
     )
+    joblib.dump(payload.to_dict(), quantile_path, compress=3)
     return quantile_path
 
 
@@ -124,10 +151,11 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     r2 = r2_score(y_true, y_pred)
     nonzero = y_true != 0
     mape = np.mean(np.abs((y_true[nonzero] - y_pred[nonzero]) / y_true[nonzero])) * 100
-    return {
-        "MAE":    round(float(mae), 3),
-        "RMSE":   round(float(rmse), 3),
-        "R2":     round(float(r2), 5),
-        "MAPE_%": round(float(mape), 3),
-    }
+    payload = RegressionMetricsPayload(
+        mae=round(float(mae), 3),
+        rmse=round(float(rmse), 3),
+        r2=round(float(r2), 5),
+        mape_pct=round(float(mape), 3),
+    )
+    return payload.to_dict()
 

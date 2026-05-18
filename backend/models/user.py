@@ -1,4 +1,4 @@
-"""Application user model with PBKDF2 password hashing."""
+# We define our core user database model here, utilizing secure PBKDF2 password hashing.
 
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime
@@ -6,7 +6,7 @@ from backend.models import db
 
 
 class User(db.Model):
-    """Registered application user with hashed credentials."""
+    # Represents an active user account complete with unique contact details and encrypted credentials.
 
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
@@ -16,15 +16,15 @@ class User(db.Model):
     is_active = db.Column(db.Boolean, default=True)
 
     def set_password(self, password):
-        """Hash *password* with PBKDF2-SHA256 and store the result."""
+        # Encrypts a plaintext password using salted PBKDF2-SHA256 before storing it.
         self.password_hash = generate_password_hash(password, method='pbkdf2:sha256')
 
     def check_password(self, password):
-        """Return True if *password* matches the stored hash."""
+        # Verifies that an incoming password matches our stored hash securely.
         return check_password_hash(self.password_hash, password)
 
     def to_dict(self):
-        """Serialise to dict including timestamps and active status."""
+        # Packages the user profile into a complete dictionary, including account status and creation timestamps.
         return {
             'id': self.id,
             'username': self.username,
@@ -34,7 +34,7 @@ class User(db.Model):
         }
 
     def to_dict_safe(self):
-        """Serialise to a public-safe subset (id, username, email only)."""
+        # Strips out internal metadata to return a clean, public-safe profile dictionary.
         return {
             'id': self.id,
             'username': self.username,

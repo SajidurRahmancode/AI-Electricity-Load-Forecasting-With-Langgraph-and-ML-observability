@@ -1,9 +1,5 @@
-"""Centralized logging configuration for app/runtime modules.
-
-Behaviour controlled by the ``ENV`` environment variable:
-    ENV=dev   → DEBUG to console + file in logs/app.log
-    ENV=<any> → WARNING to console only (file logging disabled)
-"""
+# We set up our central application logging here, automatically switching between verbose
+# debug output during development and streamlined console warnings for production.
 
 from __future__ import annotations
 
@@ -21,16 +17,12 @@ _DATE_FMT = "%Y-%m-%d %H:%M:%S"
 
 
 def _is_dev() -> bool:
-    """Return True when ENV is explicitly set to 'dev'."""
+    # Checks if our environment is explicitly set to development mode.
     return os.getenv("ENV", "").strip().lower() == "dev"
 
 
 def configure_logging() -> None:
-    """Configure root logging once in an idempotent, thread-safe way.
-
-    Call this as early as possible (before any ``getLogger`` usage).
-    Subsequent calls are no-ops.
-    """
+    # Configures our root loggers safely and idempotently so we never get duplicate log entries.
     global _LOGGING_CONFIGURED
 
     with _LOGGING_LOCK:
@@ -46,13 +38,13 @@ def configure_logging() -> None:
         root.handlers.clear()
         root.setLevel(root_level)
 
-        # ── Console handler (always) ──────────────────────────────────
+        # ── Console handler (always) 
         console = logging.StreamHandler()
         console.setLevel(root_level)
         console.setFormatter(fmt)
         root.addHandler(console)
 
-        # ── File handler (only in dev) ────────────────────────────────
+        # ── File handler (only in dev) 
         if dev_mode:
             os.makedirs(_LOG_DIR, exist_ok=True)
             file_handler = logging.FileHandler(
@@ -63,7 +55,7 @@ def configure_logging() -> None:
             file_handler.setFormatter(fmt)
             root.addHandler(file_handler)
 
-        # ── Reduce noisy third-party libraries ────────────────────────
+        #Reduce noisy third-party libraries 
         noisy_default = os.getenv("LOG_NOISY_LIB_LEVEL", "WARNING").strip().upper()
         noisy_level = getattr(logging, noisy_default, logging.WARNING)
         for noisy in ("sqlalchemy", "werkzeug", "urllib3", "apscheduler"):

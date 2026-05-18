@@ -1,4 +1,5 @@
-"""Feature engineering utilities for electricity load forecasting."""
+# We transform raw electricity demand data into rich mathematical features here, extracting
+# cyclical time waves, calendar events, and weather indicators for our machine learning models.
 
 from __future__ import annotations
 
@@ -41,9 +42,7 @@ DROP_COLS = [
 ]
 
 def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFrame:
-    """Extract and enrich predictive features from raw half-hourly rows.
-    Simplified to only use time, calendar, and base weather features (stateless).
-    """
+    # Enriches our baseline dataset with cyclical time harmonics, school breaks, and major event flags.
     log.debug("build_features called: rows=%d cols=%d keep_datetime=%s", len(df), len(df.columns), keep_datetime)
     
     df = df.copy()

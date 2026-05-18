@@ -1,22 +1,5 @@
-"""
-ml_observability.py — MLOps prediction tracing and metrics.
-
-Writes structured JSONL traces to logs/ml_predictions.jsonl.
-Maintains a rolling 1 000-entry in-memory metrics window for the
-monitoring dashboard.
-
-Usage:
-    from backend.infrastructure.ml_observability import observability
-
-    trace = observability.start_trace(location, days, "ensemble")
-    try:
-        result = do_prediction(...)
-        observability.end_trace(trace, success=True, result=result)
-    except Exception as e:
-        trace.errors.append(str(e))
-        observability.end_trace(trace, success=False)
-        raise
-"""
+# We handle machine learning prediction tracing and performance monitoring here. Every forecast
+# is logged to structured JSONL files while an in-memory window tracks real-time dashboard metrics.
 
 import collections
 import os
@@ -27,6 +10,7 @@ import logging
 import threading
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
+from enum import Enum
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -35,10 +19,82 @@ LOG_DIR  = "logs"
 LOG_FILE = os.path.join(LOG_DIR, "ml_predictions.jsonl")
 
 
-# ---------------------------------------------------------------------------
-# Trace dataclass
-# ---------------------------------------------------------------------------
+class ConfidenceScoreMapping(float, Enum):
+    VERY_HIGH = 0.95
+    HIGH = 0.80
+    MEDIUM = 0.60
+    LOW = 0.40
+    VERY_LOW = 0.20
 
+
+@dataclass
+class TraceSummaryPayload:
+    trace_id: str
+    location: str
+    days: int
+    method: str
+    duration_ms: float
+    model: str
+    confidence: float
+    agents_run: int
+    errors: int
+    fallbacks: int
+    success: bool
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
+@dataclass
+class WindowMetricEntry:
+    duration_ms: Optional[float]
+    confidence: float
+    success: bool
+    method: str
+    ts: str
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
+@dataclass
+class DashboardSummaryMetrics:
+    total_predictions: int = 0
+    success_rate_pct: float = 0.0
+    active_traces: int = 0
+
+
+@dataclass
+class DashboardLatencyMetrics:
+    avg_ms: float = 0.0
+    p50_ms: float = 0.0
+    p95_ms: float = 0.0
+    p99_ms: float = 0.0
+
+
+@dataclass
+class DashboardQualityMetrics:
+    avg_confidence: float = 0.0
+    high_conf_rate_pct: float = 0.0
+
+
+@dataclass
+class DashboardMetricsResponse:
+    summary: DashboardSummaryMetrics = field(default_factory=DashboardSummaryMetrics)
+    latency: DashboardLatencyMetrics = field(default_factory=DashboardLatencyMetrics)
+    quality: DashboardQualityMetrics = field(default_factory=DashboardQualityMetrics)
+    methods: Dict[str, int] = field(default_factory=dict)
+    window_size: int = 0
+    generated_at: str = field(default_factory=lambda: datetime.now().isoformat())
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
+# Trace dataclass
 @dataclass
 class PredictionTrace:
     """Full trace for one prediction request."""
@@ -72,24 +128,24 @@ class PredictionTrace:
 
     def to_summary(self) -> Dict:
         """Return a lightweight summary dict for dashboard display and JSONL logging."""
-        return {
-            "trace_id":      self.trace_id,
-            "location":      self.location,
-            "days":          self.days,
-            "method":        self.method,
-            "duration_ms":   round(self.duration_ms or 0, 2),
-            "model":         self.model_used,
-            "confidence":    round(self.confidence_score, 3),
-            "agents_run":    len(self.agent_traces),
-            "errors":        len(self.errors),
-            "fallbacks":     len(self.fallbacks_used),
-            "success":       len(self.errors) == 0,
-        }
+        payload = TraceSummaryPayload(
+            trace_id=self.trace_id,
+            location=self.location,
+            days=self.days,
+            method=self.method,
+            duration_ms=round(self.duration_ms or 0, 2),
+            model=self.model_used,
+            confidence=round(self.confidence_score, 3),
+            agents_run=len(self.agent_traces),
+            errors=len(self.errors),
+            fallbacks=len(self.fallbacks_used),
+            success=len(self.errors) == 0,
+        )
+        return payload.to_dict()
 
 
-# ---------------------------------------------------------------------------
+
 # Observability service
-# ---------------------------------------------------------------------------
 
 class MLObservabilityService:
     """
@@ -119,26 +175,14 @@ class MLObservabilityService:
 
         logger.info("📊 MLObservabilityService ready → %s", log_file)
 
-    # ------------------------------------------------------------------
     # Tracing
-    # ------------------------------------------------------------------
-
     def start_trace(
         self,
         location: str,
         days:     int,
         method:   str,
     ) -> PredictionTrace:
-        """Create and register a new in-flight prediction trace.
-
-        Args:
-            location: Target region for the forecast.
-            days: Forecast horizon in days.
-            method: Prediction method label (e.g. ``"ensemble"``).
-
-        Returns:
-            A new ``PredictionTrace`` instance tracked in ``_active``.
-        """
+        # Generates a unique tracking ID and registers a new prediction trace before execution starts.
         trace_id = hashlib.md5(
             f"{location}{days}{method}{time.time()}".encode()
         ).hexdigest()[:12]
@@ -177,11 +221,14 @@ class MLObservabilityService:
         if result:
             conf = result.get("confidence_level") or result.get("confidence_score")
             if isinstance(conf, str):
-                trace.confidence_score = {
-                    "very high": 0.95, "high": 0.80,
-                    "medium":    0.60, "low":  0.40,
-                    "very low":  0.20,
-                }.get(conf.lower(), 0.5)
+                conf_map = {
+                    "very high": ConfidenceScoreMapping.VERY_HIGH.value,
+                    "high": ConfidenceScoreMapping.HIGH.value,
+                    "medium": ConfidenceScoreMapping.MEDIUM.value,
+                    "low": ConfidenceScoreMapping.LOW.value,
+                    "very low": ConfidenceScoreMapping.VERY_LOW.value,
+                }
+                trace.confidence_score = conf_map.get(conf.lower(), 0.5)
             elif isinstance(conf, (int, float)):
                 trace.confidence_score = float(conf)
 
@@ -192,13 +239,14 @@ class MLObservabilityService:
         self._write_log(log_entry)
 
         with self._lock:
-            self._window.append({
-                "duration_ms": trace.duration_ms,
-                "confidence":  trace.confidence_score,
-                "success":     success,
-                "method":      trace.method,
-                "ts":          datetime.now().isoformat(),
-            })
+            entry = WindowMetricEntry(
+                duration_ms=trace.duration_ms,
+                confidence=trace.confidence_score,
+                success=success,
+                method=trace.method,
+                ts=datetime.now().isoformat(),
+            )
+            self._window.append(entry.to_dict())
 
             self._active.pop(trace.trace_id, None)
 
@@ -212,31 +260,17 @@ class MLObservabilityService:
         )
         return trace
 
-    # ------------------------------------------------------------------
     # Dashboard
-    # ------------------------------------------------------------------
-
     def get_dashboard_metrics(self) -> Dict:
-        """Compute aggregate metrics from the rolling in-memory window.
-
-        Returns:
-            Dict with ``summary`` (total, success rate, active traces),
-            ``latency`` (avg, p50, p95, p99), ``quality`` (avg confidence,
-            high-confidence rate), and ``methods`` (per-method counts).
-        """
+        # Aggregates latency percentiles, success rates, and confidence scores from our rolling metrics window.
         with self._lock:
             window = list(self._window)
             active_count = len(self._active)
 
         if not window:
-            return {
-                "summary":  {"total_predictions": 0, "active_traces": active_count},
-                "latency":  {},
-                "quality":  {},
-                "methods":  {},
-                "window_size": 0,
-                "generated_at": datetime.now().isoformat(),
-            }
+            return DashboardMetricsResponse(
+                summary=DashboardSummaryMetrics(total_predictions=0, active_traces=active_count),
+            ).to_dict()
 
         total     = len(window)
         successes = [m for m in window if m["success"]]
@@ -258,38 +292,37 @@ class MLObservabilityService:
             key = m.get("method", "unknown")
             method_counts[key] = method_counts.get(key, 0) + 1
 
-        return {
-            "summary": {
-                "total_predictions": total,
-                "success_rate_pct":  pct(len(successes)),
-                "active_traces":     active_count,
-            },
-            "latency": {
-                "avg_ms": round(sum(durations) / len(durations), 1) if durations else 0,
-                "p50_ms": percentile(durations, 50),
-                "p95_ms": percentile(durations, 95),
-                "p99_ms": percentile(durations, 99),
-            },
-            "quality": {
-                "avg_confidence": round(
+        res = DashboardMetricsResponse(
+            summary=DashboardSummaryMetrics(
+                total_predictions=total,
+                success_rate_pct=pct(len(successes)),
+                active_traces=active_count,
+            ),
+            latency=DashboardLatencyMetrics(
+                avg_ms=round(sum(durations) / len(durations), 1) if durations else 0,
+                p50_ms=percentile(durations, 50),
+                p95_ms=percentile(durations, 95),
+                p99_ms=percentile(durations, 99),
+            ),
+            quality=DashboardQualityMetrics(
+                avg_confidence=round(
                     sum(confidences) / len(confidences), 3
                 ) if confidences else 0,
-                "high_conf_rate_pct": round(
+                high_conf_rate_pct=round(
                     len([c for c in confidences if c >= 0.8]) /
                     len(confidences) * 100, 1
                 ) if confidences else 0,
-            },
-            "methods":     method_counts,
-            "window_size": total,
-            "generated_at": datetime.now().isoformat(),
-        }
+            ),
+            methods=method_counts,
+            window_size=total,
+            generated_at=datetime.now().isoformat(),
+        )
+        return res.to_dict()
 
-    # ------------------------------------------------------------------
     # Internal
-    # ------------------------------------------------------------------
 
     def _write_log(self, entry: Dict) -> None:
-        """Append a single JSON line to the trace log file."""
+        # Appends a completed prediction trace as a single line of JSON to our persistent log file.
         try:
             with open(self._log_file, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, default=str) + "\n")
@@ -297,6 +330,5 @@ class MLObservabilityService:
             logger.error("Failed to write trace log: %s", exc)
 
 
-# ---------------------------------------------------------------------------
 # Global singleton
 observability = MLObservabilityService()

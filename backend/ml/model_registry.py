@@ -1,4 +1,4 @@
-"""Model artifact path resolution utilities."""
+# We manage model artifact path resolution and location string formatting here.
 
 from __future__ import annotations
 
@@ -6,17 +6,7 @@ import re
 
 
 def normalize_region_slug(region: str | None) -> str:
-    """Normalize free-text region/location names into a lowercase URL-safe slug.
-
-    Replaces any non-alphanumeric character sequences with ``_`` and strips
-    leading/trailing underscores.  Returns ``"default"`` for empty input.
-
-    Args:
-        region: Free-text location string (e.g. ``"Tokyo, Japan"``).
-
-    Returns:
-        Slug string (e.g. ``"tokyo_japan"``) or ``"default"``.
-    """
+    # Converts messy region strings into clean, lowercase slugs suitable for filenames or database keys.
 
     raw = (region or "").strip().lower()
     if not raw:

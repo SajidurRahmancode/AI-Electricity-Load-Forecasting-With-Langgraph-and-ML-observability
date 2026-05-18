@@ -87,23 +87,15 @@ Open:
 
 ## Testing
 
-Targeted orchestration and pipeline checks:
+Execute the standalone custom test runner to verify structural integrity and core functionality:
 
-```bash
-python -m pytest test_forecast_orchestration_graph.py test_forecast_orchestration_routes.py -q
-python -m pytest test_electricity_lag_hydration.py test_feature_engineering_lag_rolling.py test_forecast_pipeline.py -q
-```
-
-Full regression suite:
-
-```bash
-python -m pytest -q
+```powershell
+python run_poc_tests.py
 ```
 
 Latest verified status in this workspace:
 
-- 101 passed
-- 32 skipped
+- STATUS: SUCCESS (All POC checks operating as expected)
 
 ## Documentation Index
 

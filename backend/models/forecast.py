@@ -1,11 +1,11 @@
-"""Electricity load forecast and audit trail SQLAlchemy models."""
+# We define our database models here for storing electricity load predictions and their full audit trails.
 
 from datetime import datetime
 from backend.models import db
 
 
 class LoadForecast(db.Model):
-    """Single-slot predicted electricity load record."""
+    # Stores a single predicted electricity load value for a specific location and timeframe.
     __tablename__ = 'load_forecast'
 
     id = db.Column(db.Integer, primary_key=True)
@@ -17,7 +17,7 @@ class LoadForecast(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
-        """Serialise for API responses."""
+        # Packages the forecast record into a standard dictionary for our JSON API responses.
         return {
             'id': self.id,
             'location': self.location,
@@ -30,7 +30,7 @@ class LoadForecast(db.Model):
 
 
 class LoadForecastAudit(db.Model):
-    """Audit trail linking a forecast to its model version, features hash, and actor."""
+    # Maintains an immutable audit log linking every forecast back to the exact model version and user that ran it.
 
     __tablename__ = 'load_forecast_audit'
 
@@ -46,7 +46,7 @@ class LoadForecastAudit(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
-        """Serialise for API responses."""
+        # Packages the audit record into a clean dictionary for compliance and monitoring dashboards.
         return {
             'id': self.id,
             'forecast_id': self.forecast_id,

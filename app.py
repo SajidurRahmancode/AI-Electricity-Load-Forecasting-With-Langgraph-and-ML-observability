@@ -1,6 +1,5 @@
-"""Flask application factory 
-session auth, DB init, blueprints for core features.
-"""
+# We set up the main Flask application here, wiring up session authentication,
+# database connections, and core feature blueprints so everything runs smoothly.
 import os
 import logging
 import secrets
