@@ -89,6 +89,12 @@ def forecasts_dashboard(current_user):
     return render_template('forecast_dashboard.html', current_user=current_user)
 
 
+@auth_bp.route('/observability')
+@page_login_required
+def observability_dashboard(current_user):
+    return render_template('observability_dashboard.html', current_user=current_user)
+
+
 @auth_bp.route('/logout')
 def logout():
     user_id = session.get('user_id')
