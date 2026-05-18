@@ -14,7 +14,7 @@ from backend.infrastructure.holiday_calendar import is_school_break
 log = logging.getLogger(__name__)
 
 
-# Forward-forecast feature set (Simplified to Tier A only for LangGraph POC)
+# Forward-forecast feature set (Simplified to Tier A only for LangGraph)
 FORWARD_FORECAST_FEATURES = [
     # Cyclical features
     "hour", "hour_sin", "hour_cos",

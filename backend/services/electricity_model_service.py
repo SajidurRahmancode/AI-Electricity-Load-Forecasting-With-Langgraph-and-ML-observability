@@ -103,7 +103,7 @@ class ElectricityModelService:
     
     # Internal functions 
     def _build_raw_df(self, **kwargs) -> pd.DataFrame:
-        # Assembles a single-row DataFrame from raw request parameters to feed into our feature engineering pipeline.
+        # Assembles a single-row DataFrame from raw request parameters to feed into our feature engineering pipeline,
         # gets the datetime string from the request and converts it to a datetime object
         dt_str = kwargs.get("datetime_str") or datetime.now().isoformat()
         dt = pd.to_datetime(dt_str)
