@@ -39,12 +39,14 @@ def login():
     # handle login form submission
     form = LoginForm(request.form)
     if request.method == 'POST' and form.validate():
+        # strip whitespace from username/email input
         username_or_email = form.username_or_email.data.strip()
         password = form.password.data
         # Check if username or email exists
         user = User.query.filter(
             (User.username == username_or_email) |
             (User.email == username_or_email)
+        # use filter with OR condition to check both username and email fields
         ).first()
 
         # Check if password is correct and user is active

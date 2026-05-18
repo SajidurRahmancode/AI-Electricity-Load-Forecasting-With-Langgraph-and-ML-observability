@@ -14,11 +14,11 @@ logger = logging.getLogger(__name__)
 
 user_bp = Blueprint('user', __name__)
 
-
 @user_bp.route('/auth/login-json', methods=['POST'])
 def api_session_login():
     """POST /api/auth/login-json — JSON login that sets the Flask session."""
     data = request.get_json(silent=True) or {}
+    # Support both 'username' and 'email' fields for login, prioritizing 'username' if both are provided
     username_or_email = str(data.get('username') or data.get('email') or '').strip()
     password = data.get('password') or ''
 

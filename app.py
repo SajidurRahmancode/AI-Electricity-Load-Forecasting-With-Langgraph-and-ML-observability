@@ -1,15 +1,15 @@
 """Flask application factory 
-session auth, DB init, blueprints for core POC features. (CSRF intentionally omitted — POC scope.)
+session auth, DB init, blueprints for core features.
 """
 import os
 import logging
 import secrets
 import time
-import traceback
 import uuid
 from datetime import timedelta
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, session, redirect, url_for, make_response
 from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
 from dotenv import load_dotenv
 from backend.infrastructure.logging_config import configure_logging
 
@@ -18,7 +18,6 @@ import backend.models.user
 import backend.models.forecast
 from backend.controllers import api
 from backend.controllers.auth_controller import auth_bp
-from backend.helpers.utils import is_truthy_env as _is_truthy_env
 
 IS_DB_READY = False
 DB_INIT_ERROR = None
@@ -35,13 +34,6 @@ def _request_prefers_json() -> bool:
         or request.is_json
         or 'application/json' in accept
     )
-
-
-def _error_details_enabled() -> bool:
-    """Check ERROR_INCLUDE_DETAILS env vars to decide if tracebacks are shown."""
-    if _is_truthy_env('ERROR_INCLUDE_DETAILS', 'false'):
-        return True
-    return _is_truthy_env('ERROR_INCLUDE_DETAILS_IN_DEV', 'false') and os.getenv('APP_ENV', os.getenv('FLASK_ENV', 'development')).strip().lower() == 'development'
 
 
 def create_app():
@@ -125,7 +117,6 @@ def create_app():
     # Context processors
     @app.context_processor
     def inject_current_user():
-        from flask import session
         from backend.models.user import User
         current_user = None
         if 'user_id' in session:
@@ -135,14 +126,12 @@ def create_app():
                 pass
         return dict(current_user=current_user)
 
-
     # Blueprints
     app.register_blueprint(api, url_prefix='/api')
     app.register_blueprint(auth_bp, url_prefix='/auth')
 
     @app.route('/')
     def index():
-        from flask import session, redirect, url_for
         if 'user_id' in session:
             return redirect(url_for('auth.dashboard'))
         return redirect(url_for('auth.login'))
@@ -152,16 +141,12 @@ def create_app():
         favicon_path = os.path.join(app.static_folder, 'favicon.ico')
         if os.path.exists(favicon_path):
             return app.send_static_file('favicon.ico')
-        from flask import make_response
         return make_response('', 204)
-
 
     @app.errorhandler(Exception)
     def handle_exception(e):
-        from werkzeug.exceptions import HTTPException
         trace_id = uuid.uuid4().hex
         wants_json = _request_prefers_json()
-        include_details = _error_details_enabled()
 
         if isinstance(e, HTTPException):
             status_code = int(e.code or 500)
@@ -178,27 +163,15 @@ def create_app():
 
         logger.error("GLOBAL 500 trace_id=%s: %s", trace_id, str(e), exc_info=True)
 
-        if include_details:
-            payload = {
-                "error": "Internal Server Error",
-                "message": str(e),
-                "trace_id": trace_id,
-                "exception_type": type(e).__name__,
-                "exception_message": str(e),
-                "traceback": traceback.format_exc(),
-            }
-        else:
-            payload = {
-                "error": "Internal Server Error",
-                "message": "An unexpected server error occurred.",
-                "trace_id": trace_id,
-            }
+        payload = {
+            "error": "Internal Server Error",
+            "message": "An unexpected server error occurred.",
+            "trace_id": trace_id,
+        }
 
         if wants_json:
             return jsonify(payload), 500
 
-        if include_details:
-            return f"<h1>500 Internal Server Error</h1><p>{str(e)}</p><p>trace_id: {trace_id}</p>", 500
         return f"<h1>500 Internal Server Error</h1><p>An unexpected server error occurred.</p><p>trace_id: {trace_id}</p>", 500
 
     @app.before_request
@@ -233,7 +206,8 @@ def create_app():
 app = create_app()
 
 if __name__ == '__main__':
-    debug_mode = _is_truthy_env('APP_DEBUG', os.getenv('FLASK_DEBUG', 'true'))
+    debug_val = os.getenv('APP_DEBUG', os.getenv('FLASK_DEBUG', 'true'))
+    debug_mode = str(debug_val).strip().lower() in {'1', 'true', 'yes', 'on'}
 
     logger.info("Starting AI Electricity Load Forecasting POC")
     logger.info("Web:      http://localhost:5000")
