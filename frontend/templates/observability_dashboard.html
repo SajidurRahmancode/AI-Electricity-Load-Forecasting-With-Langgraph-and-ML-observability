@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+
+{% block title %}ML Observability & Model Health – Tokyo AI Electricity Load Forecasting{% endblock %}
+
+{% block extra_css %}
+<style>
+    .obs-header {
+        background: linear-gradient(135deg, #2d3436 0%, #00b894 100%);
+        color: white;
+        border-radius: 15px;
+        padding: 2rem;
+        margin-bottom: 2rem;
+    }
+    .obs-card {
+        background: white;
+        border-radius: 15px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        padding: 1.5rem;
+        margin-bottom: 1.5rem;
+        height: 100%;
+    }
+    .metric-val {
+        font-size: 2.2rem;
+        font-weight: 700;
+    }
+    .feature-bar-container {
+        background: #f1f2f6;
+        border-radius: 8px;
+        height: 24px;
+        width: 100%;
+        overflow: hidden;
+    }
+    .feature-bar {
+        background: linear-gradient(90deg, #00b894, #00cec9);
+        height: 100%;
+        transition: width 0.5s ease;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="obs-header mb-4">
+        <h1 class="display-6 mb-2">
+            <i class="fas fa-chart-line me-2"></i>ML Observability & Model Health
+        </h1>
+        <p class="mb-0">
+            Real-time MLOps telemetry monitoring rolling latency percentiles (p50/p95/p99), LangGraph orchestration execution breakdown, and active model artifact inspection.
+        </p>
+    </div>
+
+    <div class="row g-4 mb-4">
+        <!-- System Health Summary -->
+        <div class="col-lg-4">
+            <div class="obs-card border-top border-4 border-success">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-heartbeat me-2 text-success"></i>System Health</h5>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="text-muted">Total Predictions</span>
+                    <span class="metric-val text-dark" id="totPred">--</span>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="text-muted">Success Rate</span>
+                    <span class="metric-val text-success" id="succRate">--%</span>
+                </div>
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted">Active Traces</span>
+                    <span class="metric-val text-info" id="actTraces">--</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Rolling Latency Percentiles -->
+        <div class="col-lg-4">
+            <div class="obs-card border-top border-4 border-warning">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-tachometer-alt me-2 text-warning"></i>Rolling Latency (ms)</h5>
+                <div class="row g-2 text-center">
+                    <div class="col-6">
+                        <div class="p-3 bg-light rounded">
+                            <div class="small text-muted mb-1">Average</div>
+                            <div class="fw-bold fs-4 text-dark" id="latAvg">--</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-3 bg-light rounded">
+                            <div class="small text-muted mb-1">p50 (Median)</div>
+                            <div class="fw-bold fs-4 text-success" id="latP50">--</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-3 bg-light rounded">
+                            <div class="small text-muted mb-1">p95</div>
+                            <div class="fw-bold fs-4 text-warning" id="latP95">--</div>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="p-3 bg-light rounded">
+                            <div class="small text-muted mb-1">p99</div>
+                            <div class="fw-bold fs-4 text-danger" id="latP99">--</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quality & Execution Methods -->
+        <div class="col-lg-4">
+            <div class="obs-card border-top border-4 border-info">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-route me-2 text-info"></i>Quality & Routing</h5>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="text-muted">Avg Confidence Score</span>
+                    <span class="fw-bold fs-4 text-primary" id="avgConf">--</span>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <span class="text-muted">High Confidence Rate</span>
+                    <span class="fw-bold fs-4 text-success" id="highConfRate">--%</span>
+                </div>
+                <hr>
+                <div class="small text-muted mb-2 fw-bold">Execution Method Breakdown</div>
+                <div id="methodsContainer" class="d-flex flex-column gap-2">
+                    <div class="text-muted small">Loading methods...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Active Model Artifact & Feature Inspection -->
+    <div class="row">
+        <div class="col-12">
+            <div class="obs-card border-top border-4 border-primary">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <h5 class="mb-0 text-secondary"><i class="fas fa-microchip me-2 text-primary"></i>Model Artifact Inspection</h5>
+                    <span class="badge bg-primary fs-6" id="modelTypeBadge">Loading...</span>
+                </div>
+                <div class="row g-4">
+                    <div class="col-md-4">
+                        <div class="mb-3">
+                            <label class="form-label text-muted small fw-bold">Pickle Path</label>
+                            <div class="fw-bold text-break font-monospace" id="pklPath">--</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small fw-bold">Trained At</label>
+                            <div class="fw-bold" id="trainedAt">--</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label text-muted small fw-bold">Evaluation Metrics (Held-out Test Set)</label>
+                            <div class="d-flex flex-column gap-2 mt-1" id="evalMetricsContainer">
+                                <span class="text-muted small">Loading metrics...</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-8">
+                        <label class="form-label text-muted small fw-bold mb-3">Top Feature Importances (Gain)</label>
+                        <div id="topFeaturesContainer" class="d-flex flex-column gap-3">
+                            <div class="text-muted small">Loading top features...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/observability.js') }}"></script>
+{% endblock %}

@@ -76,3 +76,12 @@ def electricity_model_status():
         },
     }
     return jsonify(payload), 200
+
+
+@electricity_bp.route('/observability/metrics', methods=['GET'])
+@require_auth
+def ml_observability_metrics():
+    # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
+    from backend.infrastructure.ml_observability import observability
+    return jsonify(observability.get_dashboard_metrics()), 200
+
