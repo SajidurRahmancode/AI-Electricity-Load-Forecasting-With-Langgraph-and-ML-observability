@@ -141,6 +141,13 @@ class ForecastOrchestrationGraph:
 
     def _node_run_pipeline(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
         # Spins up a ForecastPipeline instance with the current state parameters and saves the results back to state.
+        kwargs = dict(state.get("extra_kwargs") or {})
+        kwargs.pop("forecast_temp", None)
+        kwargs.pop("forecast_humidity", None)
+        kwargs.pop("location", None)
+        kwargs.pop("days", None)
+        kwargs.pop("season", None)
+
         pipe = ForecastPipeline(
             service=self._service,
             location=state["location"],
@@ -148,7 +155,7 @@ class ForecastOrchestrationGraph:
             forecast_temp=state["forecast_temp"],
             forecast_humidity=state["forecast_humidity"],
             season=state.get("season"),
-            **(state.get("extra_kwargs") or {}),
+            **kwargs,
         )
         state["pipeline_response"] = pipe.run()
         return state
