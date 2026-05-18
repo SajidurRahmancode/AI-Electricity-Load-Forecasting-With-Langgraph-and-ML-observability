@@ -9,7 +9,7 @@ import logging
 from flask import Blueprint, jsonify, session, request
 
 from backend.infrastructure.auth_guard import require_auth
-from backend.helpers.electricity_helpers import get_primary_electricity_model
+from backend.services.electricity_model_service import ElectricityModelService
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ def forecast_electricity_load():
     """LangGraph-orchestrated forecast shared by both forecast route aliases."""
     data = request.get_json(silent=True) or {}
     location = data.get('location', 'Tokyo')
-
+    # Validate and sanitize 'days' parameter, defaulting to 3 and capping at 3 to prevent excessive load
     try:
         days = max(1, min(int(data.get('days', 3)), 3))
     except (ValueError, TypeError):
@@ -33,8 +33,13 @@ def forecast_electricity_load():
         'Electricity prediction request user_id=%s location=%s days=%s',
         session.get('user_id'), location, days,
     )
-    # Loading the model from the helper function, which uses the path search logic
-    em = get_primary_electricity_model()
+    # Instantiate the model service directly
+    try:
+        em = ElectricityModelService()
+    except Exception as exc:
+        logger.error('Could not load electricity model service: %s', exc)
+        em = None
+
     if em is None:
         return jsonify({
             'success': False,
@@ -58,7 +63,12 @@ def forecast_electricity_load():
 @require_auth
 def electricity_model_status():
     """Model availability and metadata."""
-    primary = get_primary_electricity_model()
+    try:
+        primary = ElectricityModelService()
+    except Exception as exc:
+        logger.error('Could not load electricity model service: %s', exc)
+        primary = None
+
     payload = {
         'success': True,
         'primary': primary.get_model_info() if primary is not None else {
