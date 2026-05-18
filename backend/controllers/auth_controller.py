@@ -1,14 +1,10 @@
-"""Session-based auth views (HTML ).
-login, signup, logout, dashboard, forecasts.
-- Login: username/email + password, with "Remember Me" option.
-- Signup: username, email, password (with validation).
-- Dashboard: shows user info."""
+# We handle all our frontend HTML authentication views here—including user login,
+# signup, logout, and rendering the main user and forecasting dashboards.
+import logging
 from flask import Blueprint, request, render_template, redirect, url_for, flash, session
-from backend.models import db
-from backend.models.user import User
 from backend.views.forms import LoginForm, SignupForm
 from backend.infrastructure.auth_guard import page_login_required
-import logging
+from backend.services.auth_service import AuthService
 
 auth_bp = Blueprint('auth', __name__)
 logger = logging.getLogger(__name__)
@@ -17,7 +13,7 @@ logger = logging.getLogger(__name__)
 #after logout, the user cannot press “Back” and see a cached dashboard.
 @auth_bp.after_request
 def no_cache_auth_pages(response):
-    """Disable browser caching on auth HTML pages."""
+    # Prevents browsers from caching sensitive account pages so logged-out users can't press 'Back' to view them.
     is_auth_page = request.endpoint and request.endpoint.startswith('auth.')
     is_html = response.content_type and 'text/html' in response.content_type
     if is_auth_page and is_html:
@@ -42,24 +38,15 @@ def login():
         # strip whitespace from username/email input
         username_or_email = form.username_or_email.data.strip()
         password = form.password.data
-        # Check if username or email exists
-        user = User.query.filter(
-            (User.username == username_or_email) |
-            (User.email == username_or_email)
-        # use filter with OR condition to check both username and email fields
-        ).first()
-
-        # Check if password is correct and user is active
-        if user and user.check_password(password):
-            if user.is_active:
-                session['user_id'] = user.id
-                session.permanent = form.remember_me.data
-                flash('Login successful!', 'success')
-                return redirect(url_for('auth.dashboard'))
-            else:
-                flash('Account is deactivated.', 'error')
+        
+        success, user, err_msg, err_code = AuthService.authenticate_user(username_or_email, password)
+        if success and user:
+            session['user_id'] = user.id
+            session.permanent = form.remember_me.data
+            flash('Login successful!', 'success')
+            return redirect(url_for('auth.dashboard'))
         else:
-            flash('Invalid username/email or password.', 'error')
+            flash(err_msg or 'Invalid username/email or password.', 'error')
     elif request.method == 'POST':
         flash('Please check your form data and try again.', 'error')
 
@@ -73,30 +60,17 @@ def signup():
 
     form = SignupForm(request.form)
     if request.method == 'POST' and form.validate():
-        # Check if username or email already exists
-        if User.query.filter_by(username=form.username.data).first():
-            flash('Username already exists.', 'error')
-            return render_template('signup.html', form=form)
-        
-        # Check if email already exists
-        if User.query.filter_by(email=form.email.data).first():
-            flash('Email already registered.', 'error')
-            return render_template('signup.html', form=form)
-
-        # create new user and login
-        try:
-            new_user = User(username=form.username.data, email=form.email.data)
-            new_user.set_password(form.password.data)
-            db.session.add(new_user)
-            db.session.commit()
+        success, new_user, err_msg, err_code = AuthService.register_user(
+            username=form.username.data,
+            email=form.email.data,
+            password=form.password.data
+        )
+        if success and new_user:
             session['user_id'] = new_user.id
             flash('Account created successfully! Welcome!', 'success')
             return redirect(url_for('auth.dashboard'))
-        except Exception as e:
-            #rollback and log the error
-            db.session.rollback()
-            logger.error("Signup DB error: %s", e, exc_info=True)
-            flash('Error creating account. Please try again.', 'error')
+        else:
+            flash(err_msg or 'Error creating account. Please try again.', 'error')
     elif request.method == 'POST':
         flash('Please check your form data and try again.', 'error')
 

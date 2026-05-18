@@ -1,14 +1,12 @@
-"""WTForms form classes for POC auth pages.
-Uses plain wtforms Form — CSRF intentionally omitted (POC scope, not production-ready).
-LoginForm, SignupForm.
-"""
+# We define our frontend authentication forms here using WTForms, keeping validation
+# rules clear and straightforward for user login and account registration.
 
 from wtforms import Form, StringField, PasswordField, EmailField, BooleanField, SubmitField
 from wtforms.validators import DataRequired, Length, Email, EqualTo, Optional
 
 
 class LoginForm(Form):
-    """Login form: username/email, password, remember-me."""
+    # Captures user credentials for signing in, supporting both usernames and email addresses.
 
     username_or_email = StringField(
         'Username or Email',
@@ -25,7 +23,7 @@ class LoginForm(Form):
 
 
 class SignupForm(Form):
-    """Registration form."""
+    # Collects profile details for new account creation, enforcing strong password confirmation and terms acceptance.
 
     username = StringField(
         'Username',

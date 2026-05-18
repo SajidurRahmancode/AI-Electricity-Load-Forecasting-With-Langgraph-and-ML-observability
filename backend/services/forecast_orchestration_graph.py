@@ -1,4 +1,5 @@
-"""LangGraph orchestration wrapper for numerical electricity forecasting."""
+# We wrap our core numerical forecasting pipeline in a LangGraph state machine here
+# to provide clear execution steps and structured observability tracking.
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class ForecastOrchestraState(TypedDict, total=False):
-    """Typed state dict returned by the orchestration wrapper."""
+    # Defines the exact structure of the data flowing through our LangGraph orchestration nodes.
 
     location: str
     days: int
@@ -35,7 +36,7 @@ class ForecastOrchestraState(TypedDict, total=False):
 
 
 class ForecastOrchestrationGraph:
-    """Minimal 2-node LangGraph orchestration around ForecastPipeline."""
+    # Manages the execution flow of our forecast pipeline using LangGraph, ensuring every run is tracked.
 
     def __init__(
         self,
@@ -43,7 +44,7 @@ class ForecastOrchestrationGraph:
         service,
         observability_service: Any = None,
     ) -> None:
-        """Store dependencies and compile a minimal LangGraph workflow."""
+        # Wires up our model and observability services, failing immediately if LangGraph isn't installed.
         self._service = service
         self._observability_service = observability_service
         # Validate that LangGraph is available at initialization time to fail fast if not properly configured
@@ -63,7 +64,7 @@ class ForecastOrchestrationGraph:
         season: Optional[str],
         extra_kwargs: Optional[Dict[str, Any]] = None,
     ) -> ForecastOrchestraState:
-        """Execute a 2-node LangGraph flow and return a stable state payload."""
+        # Triggers the LangGraph workflow, handling observability traces and catching any unexpected runtime errors.
 
         state: ForecastOrchestraState = {
             "location": location,
@@ -116,7 +117,7 @@ class ForecastOrchestrationGraph:
         }
         state["pipeline_response"] = response
         # Determine success based on the presence of a successful pipeline response; this is a simplification and can be enhanced with more nuanced logic if needed
-        success = bool((state.get("pipeline_response") or {}).get("success"))
+        success = bool(response.get("success"))
         # End the observability trace with success/failure info if the service supports it; fail gracefully if not
         if self._observability_service and obs_trace and hasattr(self._observability_service, "end_trace"):
             try:
@@ -131,26 +132,15 @@ class ForecastOrchestrationGraph:
         return state
 
     def _create_graph(self):
-        """Build a minimal two-node graph: prepare_inputs -> run_pipeline."""
+        # Assembles our simple LangGraph execution graph, pointing it directly at the pipeline run node.
         workflow = StateGraph(ForecastOrchestraState)
-        workflow.add_node("prepare_inputs", self._node_prepare_inputs)
         workflow.add_node("run_pipeline", self._node_run_pipeline)
-        workflow.set_entry_point("prepare_inputs")
-        workflow.add_edge("prepare_inputs", "run_pipeline")
+        workflow.set_entry_point("run_pipeline")
         workflow.add_edge("run_pipeline", END)
         return workflow.compile()
 
-    @staticmethod
-    def _node_prepare_inputs(state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Normalize request inputs before the pipeline run node executes."""
-        state["days"] = int(state.get("days", 1))
-        state["forecast_temp"] = float(state.get("forecast_temp", 20.0))
-        state["forecast_humidity"] = float(state.get("forecast_humidity", 65.0))
-        state["extra_kwargs"] = dict(state.get("extra_kwargs") or {})
-        return state
-
     def _node_run_pipeline(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
-        """Run ForecastPipeline and store the final response in graph state."""
+        # Spins up a ForecastPipeline instance with the current state parameters and saves the results back to state.
         pipe = ForecastPipeline(
             service=self._service,
             location=state["location"],

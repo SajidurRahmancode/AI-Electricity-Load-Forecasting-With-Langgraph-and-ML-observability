@@ -1,31 +1,5 @@
-"""
-train_electricity_model.py
-==========================
-Trains GradientBoosting model candidates on the Tokyo electricity load
-data (half-hourly, 365 days) and saves the selected winner as:
-    data/electricity_load_model_v2.pkl
-
-The saved artifact is a dict:
-    {
-        "pipeline":       sklearn Pipeline (ColumnTransformer + model),
-        "feature_names":  list[str]  — exact column names fed to the pipeline,
-        "target":         "Real_Used_Volume",
-        "metrics":        {mae, rmse, r2, mape},
-        "feature_importances": {col: importance},
-        "trained_at":     ISO timestamp,
-        "model_type":     "GradientBoosting",
-        "version":        "1.0",
-    }
-
-Once saved, the Flask app can load this pkl and predict without the CSV.
-
-Usage:
-    .\.venv\Scripts\python.exe train_electricity_model.py
-            [--csv  data/Generated_electricity_load_japan_past365days.csv]
-            [--out  data/electricity_load_model_v2.pkl]
-            [--compare]     # compare both models
-            [--no-plot]     # skip feature importance plot
-"""
+# This script trains and compares Gradient Boosting model candidates on our electricity demand data,
+# saving the best-performing model as a standalone artifact that the Flask API can load directly.
 
 import argparse
 import json
@@ -64,8 +38,7 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-# ─── Constants ────────────────────────────────────────────────────────────────
-
+# Default paths
 DEFAULT_CSV = "data/Generated_electricity_load_japan_past365days.csv"
 DEFAULT_PKL = "data/electricity_model_gb.pkl"
 
@@ -75,13 +48,7 @@ def _check_artifact_pin(
     new_metrics: dict,
     promotion_metric: str = "MAE",
 ) -> None:
-    """Refuse to overwrite a promoted artifact with a worse model.
-
-    Loads the existing pkl at *out_path* and compares *new_metrics* against
-    its stored test metrics on *promotion_metric* (lower-is-better).  If the
-    existing artifact passed its promotion gate and the new model is worse,
-    raises ``RuntimeError`` so the caller can decide to ``--force-overwrite``.
-    """
+    # Protects our active production models by refusing to overwrite a promoted artifact if a newly trained candidate performs worse on key test metrics.
     path = Path(out_path)
     if not path.exists():
         return
@@ -134,10 +101,7 @@ def train(
     forward_features_only: bool = False,
     force_overwrite: bool = False,
 ) -> dict:
-    """
-    Full pipeline: load → engineer → split → train → evaluate → save.
-    Returns the metrics dict.
-    """
+    # Runs the complete end-to-end training pipeline—from data loading and feature engineering to model fitting, evaluation, and saving.
     log.info("── Loading training data (real-first policy)")
     raw, data_source = load_training_dataframe(
         fallback_csv_path=csv_path,
@@ -293,7 +257,7 @@ def train(
     return artifact
 
 
-# ─── Comparison mode ─────────────────────────────────────────────────────────
+# Comparison mode 
 
 def compare_models(
     csv_path: str,
@@ -309,7 +273,7 @@ def compare_models(
     train_quantiles: bool = True,
     focus_mae_tuning: bool = False,
 ) -> dict:
-    """Train candidate GB models and print comparison; return metrics dict."""
+    # Trains multiple Gradient Boosting model configurations side-by-side to find the optimal hyperparameters.
     log.info("═══ Comparing candidate models%s ═══", " (focused MAE tuning)" if focus_mae_tuning else "")
     results = {}
     run_errors = {}
@@ -385,53 +349,7 @@ def compare_models(
 
     return results, winner
 
-
-def run_retrain_from_policy(
-    region: str = "Tokyo",
-    real_data_path: Optional[str] = None,
-    csv_path: str = DEFAULT_CSV,
-    out_path: Optional[str] = None,
-    model_type: str = "GradientBoosting",
-    forward_features_only: bool = True,
-) -> dict:
-    """Programmatic retraining entrypoint used by observability policy jobs."""
-
-    region_slug = normalize_region_slug(region)
-    target_out = out_path
-    if not target_out:
-        if region_slug == "tokyo":
-            target_out = DEFAULT_PKL
-        else:
-            target_out = str(Path(DEFAULT_PKL).with_name(f"electricity_load_model_{region_slug}.pkl"))
-
-    log.info(
-        "── Policy-triggered retrain start region=%s out=%s real_data=%s forward_features=%s",
-        region,
-        target_out,
-        bool(real_data_path),
-        forward_features_only,
-    )
-
-    return train(
-        csv_path=csv_path,
-        out_path=target_out,
-        model_type=model_type,
-        real_data_path=real_data_path,
-        allow_synthetic_fallback=True,
-        enable_quality_gates=True,
-        enable_backtesting=True,
-        enforce_promotion_gate=True,
-        min_train_months=3,
-        min_train_seasons=2,
-        promotion_metric="MAE",
-        region=region,
-        train_quantiles=True,
-        forward_features_only=forward_features_only,
-    )
-
-
-# ─── CLI ──────────────────────────────────────────────────────────────────────
-
+# function to parse command-line arguments and kick off training or comparison runs based on user input flags.
 def main():
     p = argparse.ArgumentParser(description="Train electricity load forecasting model")
     p.add_argument("--csv",     default=DEFAULT_CSV, help="Path to source CSV")
@@ -548,7 +466,7 @@ def main():
 
     log.info("")
     log.info("✅  Model ready at: %s", out_path)
-    log.info("    Run:  python test_electricity_model.py  to verify predictions")
+    log.info("    Run:  python run_poc_tests.py  to verify predictions")
 
 
 if __name__ == "__main__":

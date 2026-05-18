@@ -1,7 +1,5 @@
-"""Shared authentication helpers for API routes.
-- Keep a single, testable implementation of access checks.
-- Enforce classic session-based auth consistently across API routes.
-"""
+# We maintain our core authentication decorators here, keeping session access checks
+# consistent and centralized across both our JSON APIs and frontend HTML pages.
 
 import logging
 from functools import wraps
@@ -13,11 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 def require_auth(f):
-    """Decorator that enforces authentication.
-
-    Requires a Flask session containing ``user_id``.
-    If absent, returns a 401 JSON response.
-    """
+    # Secures our JSON API endpoints by verifying that the incoming request has a valid active session.
 
     @wraps(f)
     def decorated(*args, **kwargs):
@@ -31,12 +25,7 @@ def require_auth(f):
 
 
 def page_login_required(f):
-    """Decorator for HTML page routes.
-
-    Redirects unauthenticated requests to the login page (instead of
-    returning a JSON 401).  Clears stale sessions and injects
-    ``current_user`` as a keyword argument to the wrapped view.
-    """
+    # Protects our frontend HTML pages by redirecting unauthenticated visitors directly to the login screen.
 
     @wraps(f)
     def decorated(*args, **kwargs):
