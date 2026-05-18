@@ -11,6 +11,7 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class ModelMetadataInfo:
+    # A structured container for machine learning model metadata, ensuring consistent information about model availability, evaluation metrics, and feature importances.
     available: bool
     pkl_path: str
     error: Optional[str] = None
