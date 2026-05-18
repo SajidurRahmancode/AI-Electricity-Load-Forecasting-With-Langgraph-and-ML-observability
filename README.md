@@ -19,12 +19,10 @@ The orchestrated forecast path is intentionally minimal and stable:
 
 ```mermaid
 flowchart TD
-  A[prepare_inputs] --> B[run_pipeline]
-  B --> C[END]
+  A[run_pipeline] --> B[END]
 ```
 
-- **Node 1**: `prepare_inputs`
-- **Node 2**: `run_pipeline` (delegates to `ForecastPipeline.run()`)
+- **Node 1**: `run_pipeline` (delegates to `ForecastPipeline.run()`)
 - **Public Trace Contract**: `orchestration_trace.trace_id`
 - **Fail-Hard Behavior**: Orchestrated path raises explicit errors when LangGraph dependencies are unconfigured
 
