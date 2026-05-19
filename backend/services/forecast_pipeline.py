@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, List, Optional, TYPE_CHECKING
 
@@ -12,7 +13,6 @@ import numpy as np
 from backend.services.model_metrics import (
     confidence_level_for_r2,
     extract_model_metrics,
-    DegradationReason,
 )
 
 if TYPE_CHECKING:
@@ -21,18 +21,37 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _interpolate_hourly_temp(hour: int, temp_min: float, temp_max: float) -> float:
-    phase = 2 * np.pi * ((hour - 5) % 24) / 24.0
-    mid = (temp_min + temp_max) / 2.0
-    amp = (temp_max - temp_min) / 2.0
-    return float(mid - amp * np.cos(phase))
+# PipelineState groups all stage outputs in one typed object.
+# This separates "inputs given to __init__" from "outputs produced by each stage",
+# so you can tell at a glance what each stage produces.
+@dataclass
+class PipelineState:
+    # Stage 1 / 2 outputs
+    daily_features: list = field(default_factory=list)
+    results: List[float] = field(default_factory=list)
+    slot_details: List[dict] = field(default_factory=list)
+    hourly_series: List[dict] = field(default_factory=list)
 
-# Degraded reasons that indicate model failure (not just data-quality notes)
-_HARD_DEGRADED = {
-    DegradationReason.ARTIFACT_UNAVAILABLE.value,
-    DegradationReason.MISSING_FEATURES.value,
-    DegradationReason.RUNTIME_EXCEPTION.value,
-}
+    # Stage 3 outputs — aggregation
+    avg: float = 0.0
+    peak: float = 0.0
+    low: float = 0.0
+
+    # Stage 4 outputs — model metrics
+    r2: Optional[float] = None
+    mape_pct: Optional[float] = None
+    mae_mw: Optional[float] = None
+    metrics_available: bool = False
+    conf_level: str = "Low"
+
+
+@dataclass
+class DayWeather:
+    temp: float
+    humidity: float
+    cloud: Optional[float]
+    solar: Optional[float]
+    rain: Optional[float]
 
 
 class ForecastPipeline:
@@ -40,7 +59,7 @@ class ForecastPipeline:
 
     def __init__(
         self,
-        service: ElectricityModelService,
+        service: "ElectricityModelService",
         location: str,
         days: int = 7,
         forecast_temp: float = 20.0,
@@ -48,7 +67,7 @@ class ForecastPipeline:
         season: Optional[str] = None,
         **extra: Any,
     ) -> None:
-        # Sets up baseline inputs and prepares empty accumulators for our pipeline stages.
+        # Input params live directly on self; all stage outputs live in self._state.
         self._service = service
         self._location = location
         self._days = days
@@ -57,32 +76,10 @@ class ForecastPipeline:
         self._season = season
         self._extra = extra
 
-        # Accumulators (populated by stages)
-        self._results: List[float] = []
-        self._slot_details: List[dict] = []
-        self._hourly_series: List[dict] = []
+        # One place for all accumulated stage results
+        self._state = PipelineState()
 
-        # Daily weather features (set by _resolve_daily_weather)
-        self._daily_features: list = []
-
-        # Aggregation results (set by _aggregate)
-        self._avg: float = 0.0
-        self._peak: float = 0.0
-        self._low: float = 0.0
-
-        # Model metrics (set by _extract_model_metrics)
-        self._r2: Optional[float] = None
-        self._mape_pct: Optional[float] = None
-        self._mae_mw: Optional[float] = None
-        self._metrics_available: bool = False
-        self._conf_level: str = "Low"
-
-        # Degradation classification (set by _classify_degradation)
-        self._degraded_mode: bool = False
-        self._degraded_reasons: List[str] = []
-        self._data_quality_notes: List[str] = []
-
-    # Public entry point
+    # --- Public entry point ---
 
     def run(self) -> dict:
         # Runs through all forecast stages sequentially and returns the final prediction dictionary.
@@ -90,64 +87,66 @@ class ForecastPipeline:
         self._resolve_daily_weather()
         self._run_prediction_loop()
 
-        if not self._results:
-            log.warning("Pipeline produced no results for %s", self._location)
-            return self._build_empty_response()
+        if not self._state.results:
+            raise RuntimeError(f"Pipeline produced no prediction slots for {self._location}")
 
         self._aggregate()
         self._extract_model_metrics()
-        self._classify_degradation()
-        log.info("Pipeline complete: avg=%.1f peak=%.1f low=%.1f slots=%d degraded=%s",
-                 self._avg, self._peak, self._low, len(self._results), self._degraded_mode)
+        log.info(
+            "Pipeline complete: avg=%.1f peak=%.1f low=%.1f slots=%d",
+            self._state.avg, self._state.peak, self._state.low,
+            len(self._state.results),
+        )
         return self._build_response()
 
-    # Stage 1: Daily weather resolution
+    # --- Stage 1: Daily weather resolution ---
 
     def _resolve_daily_weather(self) -> None:
         # Pulls out daily weather feature lists from extra keyword arguments.
-        self._daily_features = self._extra.pop("daily_features", None) or []
-        log.debug("Stage 1: Daily weather features resolved, %d days available", len(self._daily_features))
+        self._state.daily_features = self._extra.pop("daily_features", None) or []
+        log.debug(
+            "Stage 1: Daily weather features resolved, %d days available",
+            len(self._state.daily_features),
+        )
 
-    # Stage 1b: Per-day weather resolution
+    # --- Stage 1b: Per-day weather resolution ---
 
-    def _resolve_day_weather(
-        self, _day_offset: int, day_weather_dict: Optional[dict]
-    ) -> dict:
-        # Determines the exact weather conditions for a single forecast day, handling fallbacks cleanly.
-        ft = self._forecast_temp
-        fh = self._forecast_humidity
+    def _resolve_weather_value(self, key: str, day_source: dict, default: Any = None) -> Any:
+        # Single helper for the weather priority chain — day dict first, extra kwargs second.
+        if key in day_source:
+            return day_source[key]
+        return self._extra.get(key, default)
 
+    def _resolve_day_weather(self, day_weather_dict: Optional[dict]) -> DayWeather:
+        # Determines the exact weather conditions for a single forecast day.
         source = day_weather_dict or {}
-        day_temp = source.get("forecast_temp", ft)
-        day_humidity = source.get("forecast_humidity", fh)
+        day_temp     = self._resolve_weather_value("forecast_temp",     source, self._forecast_temp)
+        day_humidity = self._resolve_weather_value("forecast_humidity", source, self._forecast_humidity)
+        day_cloud    = self._resolve_weather_value("forecast_cloud",    source)
+        day_solar    = self._resolve_weather_value("forecast_solar",    source)
+        day_rain     = self._resolve_weather_value("forecast_rain",     source)
+        return DayWeather(
+            temp=float(day_temp),
+            humidity=float(day_humidity),
+            cloud=float(day_cloud) if day_cloud is not None else None,
+            solar=float(day_solar) if day_solar is not None else None,
+            rain=float(day_rain) if day_rain is not None else None,
+        )
 
-        day_cloud = source.get("forecast_cloud", self._extra.get("forecast_cloud"))
-        day_solar = source.get("forecast_solar", self._extra.get("forecast_solar"))
-        day_rain = source.get("forecast_rain", self._extra.get("forecast_rain"))
+    # --- Stage 1c: Per-slot kwargs builder ---
 
-        temp_min = source.get("_temp_min", day_temp - 4.0)
-        temp_max = source.get("_temp_max", day_temp + 4.0)
-
-        return {
-            "temp": day_temp,
-            "humidity": day_humidity,
-            "cloud": day_cloud,
-            "solar": day_solar,
-            "rain": day_rain,
-            "temp_min": temp_min,
-            "temp_max": temp_max,
-        }
-
-    # Stage 1c: Per-slot kwargs builder
-
-    def _build_slot_kwargs(self, day_weather: dict) -> dict:
+    def _build_slot_kwargs(self, day_weather: DayWeather) -> dict:
         # Assembles the necessary keyword arguments to predict a single half-hour slot.
-        return {
-            **self._extra,
-            **{f"forecast_{k}": day_weather[k] for k in ('cloud', 'solar', 'rain') if day_weather[k] is not None}
-        }
+        slot_kwargs = dict(self._extra)
+        if day_weather.cloud is not None:
+            slot_kwargs["forecast_cloud"] = day_weather.cloud
+        if day_weather.solar is not None:
+            slot_kwargs["forecast_solar"] = day_weather.solar
+        if day_weather.rain is not None:
+            slot_kwargs["forecast_rain"] = day_weather.rain
+        return slot_kwargs
 
-    # Stage 2: Prediction loop
+    # --- Stage 2: Prediction loop ---
 
     def _run_prediction_loop(self) -> None:
         # Loops through every hour of the forecast horizon, generating predictions and recording hourly series.
@@ -158,23 +157,22 @@ class ForecastPipeline:
             day_dt = now + timedelta(days=day_offset)
 
             day_features = (
-                self._daily_features[day_offset]
-                if day_offset < len(self._daily_features)
-                and self._daily_features[day_offset]
+                self._state.daily_features[day_offset]
+                if day_offset < len(self._state.daily_features)
+                and self._state.daily_features[day_offset]
                 else None
             )
 
-            day_weather = self._resolve_day_weather(day_offset, day_features)
-            log.debug("  Day %d/%d: temp=%.1f humidity=%.1f weather=%s",
-                       day_offset + 1, self._days, day_weather["temp"], day_weather["humidity"], bool(day_features))
+            day_weather = self._resolve_day_weather(day_features)
+            log.debug(
+                "  Day %d/%d: temp=%.1f humidity=%.1f weather=%s",
+                day_offset + 1, self._days,
+                day_weather.temp, day_weather.humidity, bool(day_features),
+            )
 
             for hour in range(24):
                 dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
-
-                hourly_temp = _interpolate_hourly_temp(
-                    hour, day_weather["temp_min"], day_weather["temp_max"]
-                )
-
+                hourly_temp = day_weather.temp
                 slot_extra = self._build_slot_kwargs(day_weather)
 
                 pred = self._service.predict(
@@ -183,30 +181,33 @@ class ForecastPipeline:
                     season=self._season,
                     day_of_week=dt.strftime("%A"),
                     forecast_temp=hourly_temp,
-                    forecast_humidity=day_weather["humidity"],
+                    forecast_humidity=day_weather.humidity,
                     is_weekend=1 if dt.weekday() >= 5 else 0,
                     **slot_extra,
                 )
 
                 if pred["success"]:
                     load_mw = pred["predicted_load_mw"]
-                    self._results.append(load_mw)
-                    self._slot_details.append(pred)
-                    self._hourly_series.append({
+                    self._state.results.append(load_mw)
+                    self._state.slot_details.append(pred)
+                    self._state.hourly_series.append({
                         "datetime": dt.isoformat(),
-                        "load_mw": round(load_mw, 2),
+                        "load_mw":  round(load_mw, 2),
                     })
 
-    # Stage 3: Aggregation
+    # --- Stage 3: Aggregation ---
 
     def _aggregate(self) -> None:
         # Calculates average, peak, and minimum load statistics across all predicted hourly slots.
-        self._avg = round(float(np.mean(self._results)), 2)
-        self._peak = round(float(np.max(self._results)), 2)
-        self._low = round(float(np.min(self._results)), 2)
-        log.debug("Stage 3: aggregation avg=%.1f peak=%.1f low=%.1f n=%d", self._avg, self._peak, self._low, len(self._results))
+        self._state.avg  = round(float(np.mean(self._state.results)), 2)
+        self._state.peak = round(float(np.max(self._state.results)), 2)
+        self._state.low  = round(float(np.min(self._state.results)), 2)
+        log.debug(
+            "Stage 3: aggregation avg=%.1f peak=%.1f low=%.1f n=%d",
+            self._state.avg, self._state.peak, self._state.low, len(self._state.results),
+        )
 
-    # Stage 4: Model metrics extraction
+    # --- Stage 4: Model metrics extraction ---
 
     def _extract_model_metrics(self) -> None:
         # Pulls evaluation metrics from our loaded model artifact to determine the overall confidence score.
@@ -214,106 +215,68 @@ class ForecastPipeline:
         art = self._service._loader.artifact
         m = art.get("test_metrics", {}) if art else {}
 
-        self._r2, self._mape_pct, self._mae_mw = extract_model_metrics(m)
-        self._metrics_available = all(v is not None for v in (self._r2, self._mape_pct, self._mae_mw))
-        self._conf_level = confidence_level_for_r2(self._r2)
-
-    # Stage 5: Degradation classification
-
-    def _classify_degradation(self) -> None:
-        # Categorizes any prediction fallback warnings into hard degradation failures versus soft informational notes.
-        log.debug("Stage 5: classifying degradation")
-        all_degraded_reasons = sorted(
-            {
-                reason
-                for item in self._slot_details
-                for reason in (item.get("degraded_reasons") or [])
-            }
+        self._state.r2, self._state.mape_pct, self._state.mae_mw = extract_model_metrics(m)
+        self._state.metrics_available = all(
+            v is not None for v in (self._state.r2, self._state.mape_pct, self._state.mae_mw)
         )
+        self._state.conf_level = confidence_level_for_r2(self._state.r2)
 
-        hard_reasons = [r for r in all_degraded_reasons if r in _HARD_DEGRADED]
-        soft_reasons = [r for r in all_degraded_reasons if r not in _HARD_DEGRADED]
-
-        self._degraded_mode = len(hard_reasons) > 0
-        self._degraded_reasons = hard_reasons if self._degraded_mode else []
-        self._data_quality_notes = soft_reasons
-        if self._degraded_mode:
-            log.warning("Pipeline degraded: hard_reasons=%s", hard_reasons)
-        elif soft_reasons:
-            log.debug("Pipeline quality notes: %s", soft_reasons)
-
-    # Stage 6: Response builders
-
-    def _build_empty_response(self) -> dict:
-        # Generates a standardized error response if none of our hourly prediction slots succeeded.
-        log.error("Pipeline empty response — no slots succeeded for %s", self._location)
-        return {
-            "success": False,
-            "error": "No predictions generated",
-            "degraded_mode": True,
-            "degraded_reasons": ["no_prediction_slots_succeeded"],
-        }
+    # --- Stage 5: Response builders ---
 
     def _build_response(self) -> dict:
         # Packages the aggregated forecast results, quality notes, and model metadata into a final success payload.
         art = self._service._loader.artifact
+        s = self._state  # short alias — avoids repeating self._state.* everywhere below
 
-        exemplar = self._slot_details[0] if self._slot_details else {}
+        exemplar = s.slot_details[0] if s.slot_details else {}
         model_type = (
             art.get("model_type", "unknown")
             if art
-            else exemplar.get("model_type", "heuristic_fallback")
+            else exemplar.get("model_type", "unknown")
         )
 
-        if self._degraded_mode and not art:
-            self._conf_level = "Low"
-
-        if self._metrics_available and not self._degraded_mode:
-            prediction_text = (
-                f"Based on the trained {(art or {}).get('model_type', 'ML')} model "
-                f"(R\u00b2={float(self._r2):.3f}, "
-                f"MAPE={float(self._mape_pct):.2f}%), the predicted electricity load for "
-                f"{self._location} over the next {self._days} days averages {self._avg:.1f} MW "
-                f"(peak {self._peak:.1f} MW, low {self._low:.1f} MW). "
-                f"The model was trained on real TEPCO demand data and captures "
-                f"seasonal, weather, and demand patterns."
-            )
-        else:
-            prediction_text = (
-                f"Electricity load forecast generated for {self._location} over the next "
-                f"{self._days} days "
-                f"(average {self._avg:.1f} MW, peak {self._peak:.1f} MW, low {self._low:.1f} MW). "
-                f"Model quality metrics are unavailable for this response because degraded "
-                f"model conditions were detected."
-            )
+        prediction_text = self._build_prediction_text(model_type)
 
         return {
             "success":            True,
             "method":             "electricity_model_pkl",
             "location":           self._location,
             "prediction_days":    self._days,
-            "predicted_avg_mw":   self._avg,
-            "predicted_peak_mw":  self._peak,
-            "predicted_low_mw":   self._low,
-            "confidence_level":   self._conf_level,
+            "predicted_avg_mw":   s.avg,
+            "predicted_peak_mw":  s.peak,
+            "predicted_low_mw":   s.low,
+            "confidence_level":   s.conf_level,
             "prediction":         prediction_text,
-            "degraded_mode":      self._degraded_mode,
-            "degraded_reasons":   self._degraded_reasons,
-            "data_quality_notes": self._data_quality_notes,
             "model_info": {
-                "model_type":   model_type,
-                "r2_score":     float(self._r2) if isinstance(self._r2, (int, float)) else None,
-                "mape_pct":     float(self._mape_pct) if isinstance(self._mape_pct, (int, float)) else None,
-                "mae_mw":       float(self._mae_mw) if isinstance(self._mae_mw, (int, float)) else None,
-                "model_metrics_available": self._metrics_available and not self._degraded_mode,
-                "metrics_status": (
-                    "available"
-                    if (self._metrics_available and not self._degraded_mode)
-                    else "unavailable"
-                ),
-                "trained_at":   str((art or {}).get("trained_at", "unknown"))[:19],
-                "version":      (art or {}).get("version", "1.0"),
+                "model_type":              model_type,
+                "r2_score":                float(s.r2) if isinstance(s.r2, (int, float)) else None,
+                "mape_pct":                float(s.mape_pct) if isinstance(s.mape_pct, (int, float)) else None,
+                "mae_mw":                  float(s.mae_mw) if isinstance(s.mae_mw, (int, float)) else None,
+                "model_metrics_available": s.metrics_available,
+                "metrics_status":          "available" if s.metrics_available else "unavailable",
+                "trained_at":              str((art or {}).get("trained_at", "unknown"))[:19],
+                "version":                 (art or {}).get("version", "1.0"),
             },
-            "hourly_series": self._hourly_series,
-            "error": None,
+            "hourly_series": s.hourly_series,
+            "error":         None,
         }
+
+    def _build_prediction_text(self, model_type: str) -> str:
+        # Isolated here so _build_response stays focused on dict assembly.
+        s = self._state
+        if s.metrics_available:
+            return (
+                f"Based on the trained {model_type} model "
+                f"(R\u00b2={float(s.r2):.3f}, MAPE={float(s.mape_pct):.2f}%), "
+                f"the predicted electricity load for {self._location} over the next "
+                f"{self._days} days averages {s.avg:.1f} MW "
+                f"(peak {s.peak:.1f} MW, low {s.low:.1f} MW). "
+                f"The model was trained on real TEPCO demand data and captures "
+                f"seasonal, weather, and demand patterns."
+            )
+        return (
+            f"Electricity load forecast generated for {self._location} over the next "
+            f"{self._days} days "
+            f"(average {s.avg:.1f} MW, peak {s.peak:.1f} MW, low {s.low:.1f} MW). "
+            f"Model quality metrics are unavailable for this response."
+        )

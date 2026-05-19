@@ -4,20 +4,15 @@
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Any, Dict, Optional, TypedDict
 
 from backend.services.forecast_pipeline import ForecastPipeline
 
-try:
-    from langgraph.graph import END, StateGraph
-except (ModuleNotFoundError, ImportError) as exc:
-    END = None
-    StateGraph = None
-    _LANGGRAPH_IMPORT_ERROR = exc
-else:
-    _LANGGRAPH_IMPORT_ERROR = None
-
 logger = logging.getLogger(__name__)
+
+# to avoid passing duplicates into ForecastPipeline.
+_GRAPH_STATE_KEYS = ("location", "days", "forecast_temp", "forecast_humidity", "season")
 
 
 class ForecastOrchestraState(TypedDict, total=False):
@@ -47,12 +42,24 @@ class ForecastOrchestrationGraph:
         # Wires up our model and observability services, failing immediately if LangGraph isn't installed.
         self._service = service
         self._observability_service = observability_service
-        # Validate that LangGraph is available at initialization time to fail fast if not properly configured
-        if StateGraph is None or END is None:
-            raise RuntimeError(
-                "LangGraph is required for orchestration and no fallback is configured"
-            ) from _LANGGRAPH_IMPORT_ERROR
+        self._state_graph_cls = None
+        self._end_token = None
+        self._resolve_langgraph_runtime()
         self._graph = self._create_graph()
+
+    def _resolve_langgraph_runtime(self) -> None:
+        # Resolve LangGraph inside the live process to avoid stale module-level import state.
+        try:
+            from langgraph.graph import END as end_token, StateGraph as state_graph_cls
+        except (ModuleNotFoundError, ImportError) as exc:
+            raise RuntimeError(
+                "LangGraph is required for orchestration"
+                f" | interpreter={sys.executable}"
+                f" | import_error={type(exc).__name__}: {exc}"
+            ) from exc
+
+        self._state_graph_cls = state_graph_cls
+        self._end_token = end_token
 
     def run(
         self,
@@ -64,7 +71,7 @@ class ForecastOrchestrationGraph:
         season: Optional[str],
         extra_kwargs: Optional[Dict[str, Any]] = None,
     ) -> ForecastOrchestraState:
-        # Triggers the LangGraph workflow, handling observability traces and catching any unexpected runtime errors.
+        # Triggers the LangGraph workflow with strict hard-fail semantics.
 
         state: ForecastOrchestraState = {
             "location": location,
@@ -79,7 +86,7 @@ class ForecastOrchestrationGraph:
         }
         # Note: the graph nodes will mutate the state in-place, so we return the same state dict after execution with added response/error info
         obs_trace = None
-        # Start an observability trace if the service is available and supports it; fail gracefully if not
+        # Start an observability trace if the service is available.
         if self._observability_service and hasattr(self._observability_service, "start_trace"):
             try:
                 obs_trace = self._observability_service.start_trace(
@@ -90,63 +97,54 @@ class ForecastOrchestrationGraph:
                 state["trace_id"] = getattr(obs_trace, "trace_id", "") or ""
             except Exception as exc:
                 logger.warning("Failed to start observability trace: %s", exc)
-        # Execute the LangGraph workflow
+
         try:
             state = self._graph.invoke(state)
+
+            response = dict(state.get("pipeline_response") or {})
+            if not response:
+                raise RuntimeError("Orchestration completed without a pipeline response")
+
+            response["orchestration_trace"] = {
+                "trace_id": state.get("trace_id"),
+            }
+            state["pipeline_response"] = response
+
+            if not bool(response.get("success")):
+                raise RuntimeError(response.get("error") or "Pipeline returned unsuccessful response")
+
+            return state
         except Exception as exc:
             logger.error("Forecast orchestration failed: %s", exc, exc_info=True)
             state["error"] = str(exc)
-            state["pipeline_response"] = {
-                "success": False,
-                "error": f"Orchestration failed: {exc}",
-                "degraded_mode": True,
-                "degraded_reasons": ["orchestration_runtime_exception"],
-            }
-        # Ensure the final state always contains a well-formed response dict, even in degraded failure modes, to simplify downstream handling
-        response = dict(state.get("pipeline_response") or {})
-        # If the pipeline response is missing or malformed, create a standardized degraded response with error info
-        if not response:
-            response = {
-                "success": False,
-                "error": "Orchestration completed without a pipeline response",
-                "degraded_mode": True,
-                "degraded_reasons": ["missing_pipeline_response"],
-            }
-        response["orchestration_trace"] = {
-            "trace_id": state.get("trace_id"),
-        }
-        state["pipeline_response"] = response
-        # Determine success based on the presence of a successful pipeline response; this is a simplification and can be enhanced with more nuanced logic if needed
-        success = bool(response.get("success"))
-        # End the observability trace with success/failure info if the service supports it; fail gracefully if not
-        if self._observability_service and obs_trace and hasattr(self._observability_service, "end_trace"):
-            try:
-                self._observability_service.end_trace(
-                    obs_trace,
-                    success=success,
-                    result=state.get("pipeline_response"),
-                )
-            except Exception as exc:
-                logger.warning("Failed to end observability trace: %s", exc)
-
-        return state
+            raise RuntimeError(f"Orchestration failed: {exc}") from exc
+        finally:
+            if self._observability_service and obs_trace and hasattr(self._observability_service, "end_trace"):
+                try:
+                    result = state.get("pipeline_response") or {"error": state.get("error")}
+                    success = bool((state.get("pipeline_response") or {}).get("success"))
+                    self._observability_service.end_trace(
+                        obs_trace,
+                        success=success,
+                        result=result,
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to end observability trace: %s", exc)
 
     def _create_graph(self):
         # Assembles our simple LangGraph execution graph, pointing it directly at the pipeline run node.
-        workflow = StateGraph(ForecastOrchestraState)
+        workflow = self._state_graph_cls(ForecastOrchestraState)
         workflow.add_node("run_pipeline", self._node_run_pipeline)
         workflow.set_entry_point("run_pipeline")
-        workflow.add_edge("run_pipeline", END)
+        workflow.add_edge("run_pipeline", self._end_token)
         return workflow.compile()
 
     def _node_run_pipeline(self, state: ForecastOrchestraState) -> ForecastOrchestraState:
         # Spins up a ForecastPipeline instance with the current state parameters and saves the results back to state.
         kwargs = dict(state.get("extra_kwargs") or {})
-        kwargs.pop("forecast_temp", None)
-        kwargs.pop("forecast_humidity", None)
-        kwargs.pop("location", None)
-        kwargs.pop("days", None)
-        kwargs.pop("season", None)
+        # Remove keys the graph already tracks to avoid passing duplicates into ForecastPipeline
+        for key in _GRAPH_STATE_KEYS:
+            kwargs.pop(key, None)
 
         pipe = ForecastPipeline(
             service=self._service,
