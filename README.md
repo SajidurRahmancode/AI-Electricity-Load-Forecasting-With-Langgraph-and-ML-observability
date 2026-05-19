@@ -32,7 +32,7 @@ flowchart TD
 
 ### Authentication & Health
 - `POST /api/auth/login-json`
-- `GET  /api/health`
+- `GET  /health`
 
 ### Electricity Forecasting & MLOps
 - `POST /api/forecast/electricity`
@@ -70,15 +70,15 @@ backend/
   controllers/    # Thin HTTP route handlers & auth guards
   services/       # Business domain logic & orchestration
   ml/             # Artifact loading & feature engineering
+  scripts/        # Data import and synthetic weather utilities
   infrastructure/ # MLOps observability, logging, & DB config
   models/         # SQLAlchemy ORM entities
-  helpers/        # Shared utility functions
   views/          # WTForms definitions
 frontend/
   static/         # Vanilla JS, CSS, & Chart.js configurations
   templates/      # Jinja2 Bootstrap 5 HTML views
 data/             # Real TEPCO CSVs & serialized .pkl artifacts
-docs/             # Architectural documentation & guides
+Overleaf tex/     # Thesis/report source files retained for traceability
 ```
 
 ---
@@ -140,13 +140,11 @@ python run_poc_tests.py
 - **LangGraph Architecture**: `LangGraph_overview.md`
 - **Startup & Smoke Checks**: `STARTUP_GUIDE.md`
 - **cURL API Checks**: `CURL_TESTS.md`
-- **ML Module Summary**: `ML_FOLDER_EXPLAINED.md`
 - **Data Inventory**: `data/README.md`
 - **Frontend Notes**: `frontend/README.md`
-- **Docs Index**: `docs/README.md`
 
 ---
 
 ## Notes
 
-Some files in `docs/archive/`, `Overleaf tex/`, and historical planning reports are intentionally retained for traceability and may describe previous phases. Use this `README.md` and `LangGraph_overview.md` as the definitive source-of-truth for active runtime behavior.
+Some files in `Overleaf tex/` and historical planning reports are intentionally retained for traceability and may describe previous phases. Use this `README.md` and `LangGraph_overview.md` as the definitive source-of-truth for active runtime behavior.
