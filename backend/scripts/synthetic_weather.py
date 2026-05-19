@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -57,30 +56,20 @@ _JAPAN_CLIMATE: Dict[int, MonthlyClimateNormal] = {
 
 
 def generate_day_features(month: int, day_offset: int) -> Dict[str, float]:
-    # Generates a single day's weather profile using smooth mathematical waves. This ensures adjacent days
-    # have natural temperature and humidity shifts while staying perfectly predictable for our automated tests.
+    # Generates a strict monthly-mean weather profile.
+    # day_offset is intentionally ignored to keep multi-day forecasts deterministic.
     norm = _JAPAN_CLIMATE[month]
-
-    # Sinusoidal variation — different frequencies per feature to avoid
-    # all features peaking/troughing on the same day.
-    temp_var  = math.sin(day_offset * 1.7) * norm.spread * 0.3
-    hum_var   = math.cos(day_offset * 1.1) * 5.0
-    sol_var   = math.sin(day_offset * 0.8) * 0.8
-    wind_var  = math.cos(day_offset * 1.2) * 1.5
-    rain_var  = math.sin(day_offset * 2.1) * 2.0
-    cloud_var = math.sin(day_offset * 0.9) * 1.5
-
-    day_temp = round(norm.avg_temp + temp_var, 1)
+    day_temp = round(norm.avg_temp, 1)
 
     res = SyntheticDayWeather(
         forecast_temp=day_temp,
         _temp_min=round(day_temp - norm.spread / 2.0, 1),
         _temp_max=round(day_temp + norm.spread / 2.0, 1),
-        forecast_humidity=round(max(30.0, min(95.0, norm.humidity + hum_var)),  1),
-        forecast_solar=round(max(0.5,  norm.solar  + sol_var),            1),
-        forecast_wind=round(max(1.0,  norm.wind + wind_var),           1),
-        forecast_rain=round(max(0.0,  norm.rain + rain_var),           1),
-        forecast_cloud=round(max(0.0,  min(10.0, norm.cloud + cloud_var)), 1),
+        forecast_humidity=round(norm.humidity, 1),
+        forecast_solar=round(norm.solar, 1),
+        forecast_wind=round(norm.wind, 1),
+        forecast_rain=round(norm.rain, 1),
+        forecast_cloud=round(norm.cloud, 1),
     )
     return res.to_dict()
 
