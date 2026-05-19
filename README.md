@@ -5,7 +5,7 @@ Production-focused Flask web application for electricity load forecasting featur
 ## Current Architecture Snapshot
 
 - **Backend Framework**: Flask (Strict MVC-style modular structure)
-- **Forecast Orchestration**: LangGraph StateGraph (Minimal 2-node workflow)
+- **Forecast Orchestration**: LangGraph StateGraph (Minimal 1-node workflow)
 - **Pipeline Execution**: `ForecastPipeline`
 - **Model Service Layer**: `ElectricityModelService`
 - **MLOps Observability**: `MLObservabilityService` with `trace_id` correlation, JSONL audit logs, and rolling window percentiles
