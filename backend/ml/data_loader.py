@@ -1,5 +1,5 @@
-# We manage training data ingestion here, enforcing a strict real-first fallback policy
-# so our model artifacts always record exactly where their training labels originated.
+# We manage training data ingestion here with a lean, deterministic source policy:
+# use an explicit real dataset when provided, otherwise use the configured CSV path.
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ class DataSourceMetadata:
   
     source_type: str
     source_path: str
-    used_fallback: bool
     row_count: int
     column_count: int
 
@@ -28,65 +27,55 @@ class DataSourceMetadata:
         return {
             "source_type": self.source_type,
             "source_path": self.source_path,
-            "used_fallback": self.used_fallback,
             "row_count": self.row_count,
             "column_count": self.column_count,
         }
 
 
 def _pick_data_path(
+    csv_path: str,
     real_data_path: Optional[str],
-    fallback_csv_path: str,
-    allow_synthetic_fallback: bool,
-) -> tuple[Path, str, bool]:
-    # Determines the optimal data file to load, prioritizing real historical demand over synthetic fallbacks.
-    log.debug("_pick_data_path: real=%s fallback=%s allow_fallback=%s", real_data_path, fallback_csv_path, allow_synthetic_fallback)
+)-> tuple[Path, str]:
+    # Selects the training source path with explicit precedence: real_data_path, then csv_path.
+    log.debug("_pick_data_path: real=%s csv=%s", real_data_path, csv_path)
 
     if real_data_path:
         real_path = Path(real_data_path)
-        if real_path.exists():
-            log.info("Using real training data: %s", real_path)
-            return real_path, "real", False
+        if not real_path.exists():
+            log.error("Real data path does not exist: %s", real_data_path)
+            raise FileNotFoundError(f"Real data path does not exist: {real_data_path}")
+        log.info("Using real training data: %s", real_path)
+        return real_path, "real"
 
-    fallback_path = Path(fallback_csv_path)
-    if allow_synthetic_fallback and fallback_path.exists():
-        log.warning("Using synthetic fallback data: %s", fallback_path)
-        return fallback_path, "synthetic_fallback", True
+    default_path = Path(csv_path)
+    if default_path.exists():
+        log.info("Using training CSV: %s", default_path)
+        return default_path, "default_csv"
 
-    if real_data_path and not Path(real_data_path).exists():
-        log.error("Real data path does not exist: %s", real_data_path)
-        raise FileNotFoundError(
-            f"Real data path does not exist: {real_data_path}"
-        )
-
-    log.error("No usable training data found")
+    log.error("No usable training data found at csv path: %s", csv_path)
     raise FileNotFoundError(
-        "No usable training data found. Provide a valid real dataset path "
-        "or enable synthetic fallback with an existing fallback CSV."
+        f"No usable training data found: {csv_path}"
     )
 
 
 def load_training_dataframe(
-    fallback_csv_path: str,
+    csv_path: str,
     real_data_path: Optional[str] = None,
-    allow_synthetic_fallback: bool = True,
 ) -> tuple[pd.DataFrame, DataSourceMetadata]:
     # Ingests our training CSV and returns the populated DataFrame alongside its full provenance metadata.
     # Determine which data source to use based on availability 
-    selected_path, source_type, used_fallback = _pick_data_path(
+    selected_path, source_type = _pick_data_path(
+        csv_path=csv_path,
         real_data_path=real_data_path,
-        fallback_csv_path=fallback_csv_path,
-        allow_synthetic_fallback=allow_synthetic_fallback,
     )
 
     log.info("Loading training data from %s (source=%s)", selected_path, source_type)
     df = pd.read_csv(selected_path)
     log.info("Loaded %d rows x %d columns from %s", len(df), len(df.columns), selected_path)
-    # metadata includes source type, path, fallback usage, and dataframe shape for traceability
+    # metadata includes source type, path, and dataframe shape for traceability
     metadata = DataSourceMetadata(
         source_type=source_type,
         source_path=str(selected_path),
-        used_fallback=used_fallback,
         row_count=len(df),
         column_count=len(df.columns),
     )

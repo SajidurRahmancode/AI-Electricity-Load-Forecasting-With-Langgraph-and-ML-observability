@@ -65,7 +65,7 @@ class ImportSummaryPayload:
 
 
 # Tokyo monthly climatological averages (JMA 1991-2020 normals).
-# Used as fallback weather values when Open-Meteo data is unavailable.
+# Used as default weather values for imported TEPCO rows.
 _TOKYO_MONTHLY_WEATHER: Dict[int, MonthlyWeatherNormal] = {
     1:  MonthlyWeatherNormal(5.2,  52.0, 3.2, 3.4, 1.7, 3.8),
     2:  MonthlyWeatherNormal(5.7,  53.0, 3.5, 3.5, 1.8, 4.2),
@@ -114,7 +114,7 @@ def _is_holiday(d: date) -> int:
 
 
 def _decode_csv_text(raw_bytes: bytes) -> str:
-    """Decode bytes using Shift-JIS first, then UTF-8 fallback.(TEPCO CSV files are usually encoded with Shift-JIS (Japanese encoding).) """
+    """Decode bytes using Shift-JIS first, then UTF-8 as a secondary path."""
     for encoding in ("shift_jis", "utf-8"):
         try:
             return raw_bytes.decode(encoding)
