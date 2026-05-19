@@ -319,12 +319,12 @@ def main() -> None:
         description="Bulk import historical TEPCO demand data from CSV files",
     )
     parser.add_argument(
-        "--input",
+        "input",
         default=DEFAULT_INPUT_DIR,
         help=f"Directory containing TEPCO CSV files (default: {DEFAULT_INPUT_DIR})",
     )
     parser.add_argument(
-        "--output",
+        "output",
         default=DEFAULT_OUTPUT_PATH,
         help=f"Output CSV path (default: {DEFAULT_OUTPUT_PATH})",
     )
