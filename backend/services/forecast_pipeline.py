@@ -79,7 +79,7 @@ class ForecastPipeline:
         # One place for all accumulated stage results
         self._state = PipelineState()
 
-    # --- Public entry point ---
+    #  Public entry point 
 
     def run(self) -> dict:
         # Runs through all forecast stages sequentially and returns the final prediction dictionary.
@@ -99,7 +99,7 @@ class ForecastPipeline:
         )
         return self._build_response()
 
-    # --- Stage 1: Daily weather resolution ---
+    #  Stage 1: Daily weather resolution 
 
     def _resolve_daily_weather(self) -> None:
         # Pulls out daily weather feature lists from extra keyword arguments.
@@ -109,7 +109,7 @@ class ForecastPipeline:
             len(self._state.daily_features),
         )
 
-    # --- Stage 1b: Per-day weather resolution ---
+    #  Stage 1b: Per-day weather resolution 
 
     def _resolve_weather_value(self, key: str, day_source: dict, default: Any = None) -> Any:
         # Single helper for the weather priority chain — day dict first, extra kwargs second.
@@ -133,7 +133,7 @@ class ForecastPipeline:
             rain=float(day_rain) if day_rain is not None else None,
         )
 
-    # --- Stage 1c: Per-slot kwargs builder ---
+    #  Stage 1c: Per-slot kwargs builder 
 
     def _build_slot_kwargs(self, day_weather: DayWeather) -> dict:
         # Assembles the necessary keyword arguments to predict a single half-hour slot.
@@ -146,7 +146,7 @@ class ForecastPipeline:
             slot_kwargs["forecast_rain"] = day_weather.rain
         return slot_kwargs
 
-    # --- Stage 2: Prediction loop ---
+    #  Stage 2: Prediction loop 
 
     def _run_prediction_loop(self) -> None:
         # Loops through every hour of the forecast horizon, generating predictions and recording hourly series.
@@ -195,7 +195,7 @@ class ForecastPipeline:
                         "load_mw":  round(load_mw, 2),
                     })
 
-    # --- Stage 3: Aggregation ---
+    #  Stage 3: Aggregation 
 
     def _aggregate(self) -> None:
         # Calculates average, peak, and minimum load statistics across all predicted hourly slots.
@@ -207,7 +207,7 @@ class ForecastPipeline:
             self._state.avg, self._state.peak, self._state.low, len(self._state.results),
         )
 
-    # --- Stage 4: Model metrics extraction ---
+    #  Stage 4: Model metrics extraction 
 
     def _extract_model_metrics(self) -> None:
         # Pulls evaluation metrics from our loaded model artifact to determine the overall confidence score.
@@ -221,7 +221,7 @@ class ForecastPipeline:
         )
         self._state.conf_level = confidence_level_for_r2(self._state.r2)
 
-    # --- Stage 5: Response builders ---
+    #  Stage 5: Response builders 
 
     def _build_response(self) -> dict:
         # Packages the aggregated forecast results, quality notes, and model metadata into a final success payload.

@@ -4,7 +4,7 @@
 import logging
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
@@ -33,7 +33,7 @@ WEATHER_OVERRIDE_KEYS = (
 )
 
 
-# --- Response dataclasses ---
+#  Response dataclasses 
 
 @dataclass
 class ModelMetricsPayload:
@@ -60,18 +60,20 @@ class UncertaintyBandPayload:
     method: str = "mape_band"
 
 
+# PredictionResponse is standardized output format for all prediction calls, ensuring consistent API responses and easy extension in the future.
+# It includes the predicted load, confidence intervals, model evaluation metrics, and artifact metadata, all wrapped in a success/error structure.
 @dataclass
 class PredictionResponse:
     success: bool
     predicted_load_mw: Optional[float] = None
-    confidence_band: Optional[List[float]] = None
     uncertainty_band: Optional[UncertaintyBandPayload] = None
     metrics: ModelMetricsPayload = field(default_factory=ModelMetricsPayload)
     artifact_info: ArtifactInfoPayload = field(default_factory=ArtifactInfoPayload)
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
-        # Translates our structured dataclass responses into standard dictionaries for API serialization.
+        # Translates our structured dataclass responses into standard dictionaries for API serialization because Flask's 
+        # jsonify can handle nested dicts but not dataclasses directly.
         return asdict(self)
 
 
@@ -80,54 +82,57 @@ class PredictionResponse:
 class RequestParams:
     # Temporal / location
     datetime_str: str = ""
-    location: str = "Tokyo"
+    location: str = "Tokyo" #
     day_of_week: str = ""
     season: str = ""
-    is_holiday: int = 0
-    is_weekend: int = -1        # -1 means auto-detect from the datetime
+    is_holiday: int = 0 # 0 or 1, where 1 means it's a holiday. Defaults to 0 (not a holiday) if not provided.
+    is_weekend: int = -1        # 1 means it's a weekend, 0 means it's a weekday, -1 means auto-detect from the datetime because we want to support both explicit overrides and implicit detection based on the date.
 
     # Plant simulation defaults
-    plant_number: float = 5.0
-    gen_capacity_mw: float = 200.0
-    planned_outage_mw: float = 0.0
-    belnder_forecast: float = 1076.5
-    bidding_volume: float = 1056.1
-    real_buying_volume: float = 1067.5
-    user_amount: int = 18481
-    weather_var_idx: float = 0.0
+    plant_number: float = 5.0 # Number of plants
+    gen_capacity_mw: float = 200.0 # Generation capacity in MW
+    planned_outage_mw: float = 0.0 # Planned outage in MW
+    belnder_forecast: float = 1076.5 # Belnder forecast
+    bidding_volume: float = 1056.1 # Bidding volume
+    real_buying_volume: float = 1067.5 # Real buying volume
+    user_amount: int = 18481 # Number of users
+    weather_var_idx: float = 0.0 # Weather variability index, a synthetic feature that captures overall weather volatility for the day, 
+    #calculated from the variance of the daily weather features. This is a custom feature we engineered to help the model understand how "stable" or "volatile" the weather conditions are on a given day, which can impact load forecasting accuracy. It defaults to 0.0 if not provided, indicating no variability, but in practice it would be calculated from the generated daily weather series for each day in the forecast horizon.
 
     # Weather / climatological defaults
-    forecast_temp: float = 20.0
-    forecast_humidity: float = 65.0
-    forecast_solar: float = 4.5
-    forecast_wind: float = 6.0
-    forecast_rain: float = 4.8
-    forecast_cloud: float = 3.3
+    forecast_temp: float = 20.0 # Average temperature in °C, used as a baseline if daily weather data is not provided. 
+    forecast_humidity: float = 65.0 # Average humidity in %, used as a baseline if daily weather data is not provided.
+    forecast_solar: float = 4.5 # Average solar radiation in kWh/m², used as a baseline if daily weather data is not provided.
+    forecast_wind: float = 6.0 # Average wind speed in m/s, used as a baseline if daily weather data is not provided.
+    forecast_rain: float = 4.8 # Average rainfall in mm, used as a baseline if daily weather data is not provided.
+    forecast_cloud: float = 3.3 # Average cloud cover in oktas, used as a baseline if daily weather data is not provided.
 
     @classmethod
     def from_kwargs(cls, **kwargs) -> "RequestParams":
-        # Single factory: pulls each field from raw kwargs, using the dataclass default if absent.
+        # Single factory: pulls each field from raw kwargs.
+        # Fallback values come from the dataclass field defaults above — no duplication.
+        base = DEFAULT_PARAMS
         return cls(
-            datetime_str=str(kwargs.get("datetime_str") or ""),
-            location=str(kwargs.get("location") or "Tokyo"),
-            day_of_week=str(kwargs.get("day_of_week") or ""),
-            season=str(kwargs.get("season") or ""),
-            is_holiday=int(kwargs.get("is_holiday", 0)),
-            is_weekend=int(kwargs.get("is_weekend", -1)),
-            plant_number=float(kwargs.get("plant_number", 5.0)),
-            gen_capacity_mw=float(kwargs.get("gen_capacity_mw", 200.0)),
-            planned_outage_mw=float(kwargs.get("planned_outage_mw", 0.0)),
-            belnder_forecast=float(kwargs.get("belnder_forecast", 1076.5)),
-            bidding_volume=float(kwargs.get("bidding_volume", 1056.1)),
-            real_buying_volume=float(kwargs.get("real_buying_volume", 1067.5)),
-            user_amount=int(kwargs.get("user_amount", 18481)),
-            weather_var_idx=float(kwargs.get("weather_var_idx", 0.0)),
-            forecast_temp=float(kwargs.get("forecast_temp", 20.0)),
-            forecast_humidity=float(kwargs.get("forecast_humidity", 65.0)),
-            forecast_solar=float(kwargs.get("forecast_solar", 4.5)),
-            forecast_wind=float(kwargs.get("forecast_wind", 6.0)),
-            forecast_rain=float(kwargs.get("forecast_rain", 4.8)),
-            forecast_cloud=float(kwargs.get("forecast_cloud", 3.3)),
+            datetime_str=str(kwargs.get("datetime_str") or base.datetime_str),
+            location=str(kwargs.get("location") or base.location),
+            day_of_week=str(kwargs.get("day_of_week") or base.day_of_week),
+            season=str(kwargs.get("season") or base.season),
+            is_holiday=int(kwargs.get("is_holiday", base.is_holiday)),
+            is_weekend=int(kwargs.get("is_weekend", base.is_weekend)),
+            plant_number=float(kwargs.get("plant_number", base.plant_number)),
+            gen_capacity_mw=float(kwargs.get("gen_capacity_mw", base.gen_capacity_mw)),
+            planned_outage_mw=float(kwargs.get("planned_outage_mw", base.planned_outage_mw)),
+            belnder_forecast=float(kwargs.get("belnder_forecast", base.belnder_forecast)),
+            bidding_volume=float(kwargs.get("bidding_volume", base.bidding_volume)),
+            real_buying_volume=float(kwargs.get("real_buying_volume", base.real_buying_volume)),
+            user_amount=int(kwargs.get("user_amount", base.user_amount)),
+            weather_var_idx=float(kwargs.get("weather_var_idx", base.weather_var_idx)),
+            forecast_temp=float(kwargs.get("forecast_temp", base.forecast_temp)),
+            forecast_humidity=float(kwargs.get("forecast_humidity", base.forecast_humidity)),
+            forecast_solar=float(kwargs.get("forecast_solar", base.forecast_solar)),
+            forecast_wind=float(kwargs.get("forecast_wind", base.forecast_wind)),
+            forecast_rain=float(kwargs.get("forecast_rain", base.forecast_rain)),
+            forecast_cloud=float(kwargs.get("forecast_cloud", base.forecast_cloud)),
         )
 
 
@@ -141,6 +146,13 @@ class WeatherFeaturesPayload:
     forecast_cloud: float
 
 
+# Shared defaults instance — avoids creating a throwaway RequestParams() every time we need a fallback value.
+DEFAULT_PARAMS = RequestParams()
+
+# Fallback MAPE assumed when model test metrics are unavailable (8% is a conservative industry estimate).
+DEFAULT_MAPE_PCT: float = 8.0
+
+
 class ElectricityModelService:
     # A thread-safe wrapper that loads our trained machine learning model into memory
     # the first time it's needed, keeping startup fast and memory usage efficient.
@@ -152,10 +164,9 @@ class ElectricityModelService:
         self._loader = ModelArtifactLoader(pkl_path=pkl_path or self.PKL_PATH)
 
     # Internal helpers 
-
     def _build_raw_df(self, params: RequestParams) -> pd.DataFrame:
         # Builds a single-row DataFrame from a typed RequestParams object.
-        dt = pd.to_datetime(params.datetime_str or datetime.now().isoformat())
+        dt = pd.to_datetime(params.datetime_str or datetime.now().isoformat()) 
         month = dt.month
 
         # Auto-detect weekend and day-of-week if not explicitly provided
@@ -189,20 +200,16 @@ class ElectricityModelService:
 
     # Weather resolution helpers 
 
-    def _resolve_weather_features(
-        self,
-        day0: dict,
-    ) -> WeatherFeaturesPayload:
+    def _resolve_weather_features(self, day0: dict) -> WeatherFeaturesPayload:
         # Strict mean policy: weather comes from generated daily means only,
-        # then falls back to baseline RequestParams defaults if daily data is absent.
-        base = RequestParams()  # holds climatological defaults
+        # then falls back to climatological defaults if daily data is absent.
         return WeatherFeaturesPayload(
-            forecast_temp=float(day0.get("forecast_temp", base.forecast_temp)),
-            forecast_humidity=float(day0.get("forecast_humidity", base.forecast_humidity)),
-            forecast_solar=float(day0.get("forecast_solar", base.forecast_solar)),
-            forecast_wind=float(day0.get("forecast_wind", base.forecast_wind)),
-            forecast_rain=float(day0.get("forecast_rain", base.forecast_rain)),
-            forecast_cloud=float(day0.get("forecast_cloud", base.forecast_cloud)),
+            forecast_temp=float(day0.get("forecast_temp", DEFAULT_PARAMS.forecast_temp)),
+            forecast_humidity=float(day0.get("forecast_humidity", DEFAULT_PARAMS.forecast_humidity)),
+            forecast_solar=float(day0.get("forecast_solar", DEFAULT_PARAMS.forecast_solar)),
+            forecast_wind=float(day0.get("forecast_wind", DEFAULT_PARAMS.forecast_wind)),
+            forecast_rain=float(day0.get("forecast_rain", DEFAULT_PARAMS.forecast_rain)),
+            forecast_cloud=float(day0.get("forecast_cloud", DEFAULT_PARAMS.forecast_cloud)),
         )
 
     def _drop_weather_overrides(self, extra: dict) -> dict:
@@ -231,10 +238,9 @@ class ElectricityModelService:
         extra: dict,
     ) -> dict:
         # Merges all optional overrides into a single flat dict for the graph run.
-        base = RequestParams()
-        is_holiday = int(request_data.get("is_holiday", extra.get("is_holiday", 0)))
+        is_holiday = int(request_data.get("is_holiday", extra.get("is_holiday", DEFAULT_PARAMS.is_holiday)))
         belnder_val = float(
-            request_data.get("belnder_forecast", extra.get("belnder_forecast", base.belnder_forecast))
+            request_data.get("belnder_forecast", extra.get("belnder_forecast", DEFAULT_PARAMS.belnder_forecast))
         )
         cleaned_extra = self._drop_weather_overrides(extra)
         return {
@@ -251,7 +257,6 @@ class ElectricityModelService:
         }
 
     #Public API 
-
     def predict(self, **kwargs) -> dict:
         # Generates a load prediction for a single half-hour window.
         model_path = self._loader.pkl_path
@@ -282,7 +287,7 @@ class ElectricityModelService:
             r2, mape_pct, mae_mw = extract_model_metrics(metrics_payload)
             metrics_available = all(v is not None for v in (r2, mape_pct, mae_mw))
 
-            mape = (mape_pct if mape_pct is not None else 8.0) / 100
+            mape = (mape_pct if mape_pct is not None else DEFAULT_MAPE_PCT) / 100
             band_pct = max(mape * 3, 0.08)
             lower = round(pred * (1 - band_pct), 1)
             upper = round(pred * (1 + band_pct), 1)
@@ -290,7 +295,6 @@ class ElectricityModelService:
             res = PredictionResponse(
                 success=True,
                 predicted_load_mw=round(pred, 2),
-                confidence_band=[lower, upper],
                 uncertainty_band=UncertaintyBandPayload(
                     p10=lower,
                     p50=round(pred, 2),
@@ -322,18 +326,14 @@ class ElectricityModelService:
         self,
         location: str,
         days: int = 7,
-        forecast_temp: Optional[float] = None,
-        forecast_humidity: Optional[float] = None,
         season: Optional[str] = None,
         observability_service: Any = None,
         request_data: Optional[Dict[str, Any]] = None,
         **extra,
     ) -> dict:
         # Orchestrates multi-day forecasting via LangGraph.
-        log.info(
-            "⚡ predict_for_weather_orchestrated location=%s days=%d temp=%s humidity=%s",
-            location, days, forecast_temp, forecast_humidity,
-        )
+        # Weather is always resolved from the generated daily series — callers do not pass weather directly.
+        log.info("⚡ predict_for_weather_orchestrated location=%s days=%d", location, days)
         req = request_data or {}
 
         # Step 1: resolve daily weather series

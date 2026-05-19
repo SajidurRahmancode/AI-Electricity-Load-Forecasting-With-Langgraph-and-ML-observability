@@ -36,7 +36,7 @@ function renderPlaceholderError(targetId, message) {
     `;
 }
 
-// ---------------- Electricity rendering -----------------
+//  Electricity rendering 
 
 function renderElectricityForecast(targetId, data) {
     const el = document.getElementById(targetId);
@@ -123,7 +123,7 @@ function renderElectricityForecast(targetId, data) {
     _initHourlyLoadChart('hourlyLoadChart', data.hourly_series, avg);
 }
 
-// ---------- Chart.js hourly load chart ----------
+//  Chart.js hourly load chart 
 
 let _hourlyChartInstance = null;
 
