@@ -1,10 +1,9 @@
-# This script trains and compares Gradient Boosting model candidates on our electricity demand data,
-# saving the best-performing model as a standalone artifact that the Flask API can load directly.
+# This script trains the production Gradient Boosting model on our electricity demand data,
+# then saves a single artifact that the Flask API can load directly.
 
 import argparse
 import json
 import logging
-import sys
 import time
 import warnings
 from datetime import datetime
@@ -12,9 +11,6 @@ from pathlib import Path
 from typing import Optional
 
 import joblib
-import numpy as np
-import pandas as pd
-from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from backend.ml.data_loader import load_training_dataframe
@@ -88,36 +84,25 @@ def train(
     model_type: str = "GradientBoosting",
     test_ratio: float = 0.2,
     real_data_path: Optional[str] = None,
-    allow_synthetic_fallback: bool = True,
-    enable_quality_gates: bool = True,
-    enable_backtesting: bool = True,
-    enforce_promotion_gate: bool = True,
-    min_train_months: int = 3,
-    min_train_seasons: int = 2,
     promotion_metric: str = "MAE",
     region: str = "Tokyo",
     train_quantiles: bool = True,
     model_params: Optional[dict] = None,
-    forward_features_only: bool = False,
+    forward_features_only: bool = True,
     force_overwrite: bool = False,
 ) -> dict:
     # Runs the complete end-to-end training pipeline—from data loading and feature engineering to model fitting, evaluation, and saving.
-    log.info("── Loading training data (real-first policy)")
+    log.info("── Loading training data")
     raw, data_source = load_training_dataframe(
-        fallback_csv_path=csv_path,
+        csv_path=csv_path,
         real_data_path=real_data_path,
-        allow_synthetic_fallback=allow_synthetic_fallback,
     )
     log.info("   Loaded %d rows × %d cols", *raw.shape)
     log.info(
-        "   Source=%s path=%s fallback=%s",
+        "   Source=%s path=%s",
         data_source.source_type,
         data_source.source_path,
-        data_source.used_fallback,
     )
-
-    quality_report = None
-    log.info("── Data quality gates are disabled for this POC run")
 
     log.info("── Engineering features …")
     df_with_time = build_features(raw, keep_datetime=True)
@@ -198,10 +183,6 @@ def train(
     log.info("── Train metrics: %s", json.dumps(train_metrics))
     log.info("── Test  metrics: %s", json.dumps(test_metrics))
 
-    backtest_report = None
-    promotion_gate = None
-    log.warning("── Walk-forward backtesting is disabled for this POC run")
-
     # Feature importances (from regressor)
     regressor = pipe.named_steps["regressor"]
     # After ColumnTransformer: num_cols come first, then season ordinal
@@ -237,9 +218,9 @@ def train(
         "region":               normalize_region_slug(region),
         "csv_source":           str(csv_path),
         "data_source":          data_source.to_dict(),
-        "quality_gates":        quality_report,
-        "backtest_report":      backtest_report,
-        "promotion_gate":       promotion_gate,
+        "quality_gates":        None,
+        "backtest_report":      None,
+        "promotion_gate":       None,
         "quantile_pack_path":   quantile_pack_path,
         "season_order":         SEASON_ORDER,
     }
@@ -257,99 +238,7 @@ def train(
     return artifact
 
 
-# Comparison mode 
-
-def compare_models(
-    csv_path: str,
-    real_data_path: Optional[str] = None,
-    allow_synthetic_fallback: bool = True,
-    enable_quality_gates: bool = True,
-    enable_backtesting: bool = True,
-    enforce_promotion_gate: bool = True,
-    min_train_months: int = 3,
-    min_train_seasons: int = 2,
-    promotion_metric: str = "MAE",
-    region: str = "Tokyo",
-    train_quantiles: bool = True,
-    focus_mae_tuning: bool = False,
-) -> dict:
-    # Trains multiple Gradient Boosting model configurations side-by-side to find the optimal hyperparameters.
-    log.info("═══ Comparing candidate models%s ═══", " (focused MAE tuning)" if focus_mae_tuning else "")
-    results = {}
-    run_errors = {}
-    candidate_specs = [
-        {"id": "GradientBoosting", "model_type": "GradientBoosting", "model_params": {}},
-        {"id": "GB_depth4_lr005_n500", "model_type": "GradientBoosting", "model_params": {"n_estimators": 500, "learning_rate": 0.05, "max_depth": 4, "min_samples_split": 4, "subsample": 0.9}},
-    ]
-
-    if focus_mae_tuning:
-        candidate_specs = [
-            {"id": "GB_depth4_lr005_n500", "model_type": "GradientBoosting", "model_params": {"n_estimators": 500, "learning_rate": 0.05, "max_depth": 4, "min_samples_split": 4, "subsample": 0.9}},
-            {"id": "GB_depth3_lr004_n700", "model_type": "GradientBoosting", "model_params": {"n_estimators": 700, "learning_rate": 0.04, "max_depth": 3, "min_samples_split": 6, "subsample": 0.9}},
-            {"id": "GB_depth3_lr003_n900", "model_type": "GradientBoosting", "model_params": {"n_estimators": 900, "learning_rate": 0.03, "max_depth": 3, "min_samples_split": 8, "subsample": 0.95}},
-        ]
-
-    for spec in candidate_specs:
-        candidate_id = spec["id"]
-        mtype = spec["model_type"]
-        model_params = spec["model_params"]
-        log.info("")
-        log.info(">>> %s (%s)", candidate_id, mtype)
-        if model_params:
-            log.info("    params=%s", model_params)
-        tmp_path = str(Path("data") / ".tmp_models" / f"{candidate_id}.tmp.pkl")
-        try:
-            artifact = train(
-                csv_path,
-                tmp_path,
-                model_type=mtype,
-                real_data_path=real_data_path,
-                allow_synthetic_fallback=allow_synthetic_fallback,
-                enable_quality_gates=enable_quality_gates,
-                enable_backtesting=enable_backtesting,
-                enforce_promotion_gate=enforce_promotion_gate,
-                min_train_months=min_train_months,
-                min_train_seasons=min_train_seasons,
-                promotion_metric=promotion_metric,
-                region=region,
-                train_quantiles=train_quantiles,
-                model_params=model_params,
-            )
-            results[candidate_id] = {
-                "test_metrics": artifact["test_metrics"],
-                "model_type": mtype,
-                "model_params": model_params,
-            }
-        except Exception as exc:
-            run_errors[candidate_id] = str(exc)
-            log.error("%s failed comparison run: %s", candidate_id, exc)
-
-    log.info("")
-    log.info("═══ Comparison summary ═══")
-    for candidate_id, item in results.items():
-        m = item["test_metrics"]
-        log.info("  %-20s  MAE=%.2f  RMSE=%.2f  R²=%.4f  MAPE=%.2f%%",
-                 candidate_id, m["MAE"], m["RMSE"], m["R2"], m["MAPE_%"])
-
-    if not results:
-        raise RuntimeError(
-            "No candidate model passed comparison. Errors: "
-            + json.dumps(run_errors)
-        )
-
-    if focus_mae_tuning:
-        winner = min(
-            results,
-            key=lambda k: (results[k]["test_metrics"]["MAE"], -results[k]["test_metrics"]["R2"]),
-        )
-        log.info("  Winner by MAE: %s", winner)
-    else:
-        winner = max(results, key=lambda k: results[k]["test_metrics"]["R2"])
-        log.info("  Winner by R²: %s", winner)
-
-    return results, winner
-
-# function to parse command-line arguments and kick off training or comparison runs based on user input flags.
+# Parses command-line arguments and runs one supported training path.
 def main():
     p = argparse.ArgumentParser(description="Train electricity load forecasting model")
     p.add_argument("--csv",     default=DEFAULT_CSV, help="Path to source CSV")
@@ -357,44 +246,17 @@ def main():
     p.add_argument("--model",   default="GradientBoosting",
                    choices=["GradientBoosting"],
                    help="Model type to train")
-    p.add_argument("--compare", action="store_true",
-                   help="Train multiple GB candidates and save the winner")
     p.add_argument("--test-ratio", type=float, default=0.2)
     p.add_argument("--real-data-path", default=None,
-                   help="Optional path to real load labels CSV (preferred over fallback CSV)")
-    p.add_argument("--no-synthetic-fallback", action="store_true",
-                   help="Disable synthetic fallback if real data is unavailable")
-    p.add_argument("--skip-quality-gates", action="store_true",
-                   help="Skip pre-training data quality checks")
-    p.add_argument("--skip-backtesting", action="store_true",
-                   help="Skip walk-forward monthly/seasonal backtesting")
-    p.add_argument("--disable-promotion-gate", action="store_true",
-                   help="Do not fail training when candidate does not beat baselines")
-    p.add_argument("--min-train-months", type=int, default=3,
-                   help="Minimum number of months required before starting monthly backtests")
-    p.add_argument("--min-train-seasons", type=int, default=2,
-                   help="Minimum number of seasons required before starting seasonal backtests")
-    p.add_argument("--promotion-metric", default="MAE",
-                   choices=["MAPE_%", "MAE", "RMSE"],
-                   help="Metric used for baseline promotion gate (lower is better)")
+                   help="Optional path to real load labels CSV")
     p.add_argument("--region", default="Tokyo",
                    help="Region/location label used for artifact metadata and routing")
     p.add_argument("--skip-quantiles", action="store_true",
                    help="Skip quantile model pack (P10/P50/P90) training")
-    p.add_argument("--focus-mae", action="store_true",
-                   help="Evaluate an expanded hyperparameter set and pick winner by MAE")
-    p.add_argument("--forward-features", action="store_true",
-                   help="Train with forward-forecast-aware features only (Tier A + B)")
-    p.add_argument("--horizon", default=None, choices=["short", "medium", "long"],
-                   help="Train a horizon-specific model (short=1-12h, medium=12-48h, long=48h+)")
     p.add_argument("--force-overwrite", action="store_true",
                    help="Overwrite existing promoted artifact even if new model is worse")
     args = p.parse_args()
 
-    allow_synthetic_fallback = not args.no_synthetic_fallback
-    enable_quality_gates = not args.skip_quality_gates
-    enable_backtesting = not args.skip_backtesting
-    enforce_promotion_gate = not args.disable_promotion_gate
     train_quantiles = not args.skip_quantiles
 
     out_path = args.out
@@ -402,67 +264,17 @@ def main():
         slug = normalize_region_slug(args.region)
         out_path = str(Path(DEFAULT_PKL).with_name(f"electricity_load_model_{slug}.pkl"))
 
-    # Horizon-specific output path: append _short/_medium/_long suffix
-    if args.horizon:
-        p_out = Path(out_path)
-        out_path = str(p_out.with_name(f"{p_out.stem}_{args.horizon}{p_out.suffix}"))
-        log.info("── Horizon-specific output: %s", out_path)
-
-    if args.compare:
-        results, winner = compare_models(
-            args.csv,
-            real_data_path=args.real_data_path,
-            allow_synthetic_fallback=allow_synthetic_fallback,
-            enable_quality_gates=enable_quality_gates,
-            enable_backtesting=enable_backtesting,
-            enforce_promotion_gate=enforce_promotion_gate,
-            min_train_months=args.min_train_months,
-            min_train_seasons=args.min_train_seasons,
-            promotion_metric=args.promotion_metric,
-            region=args.region,
-            train_quantiles=train_quantiles,
-            focus_mae_tuning=args.focus_mae,
-        )
-        winner_spec = results[winner]
-        log.info("")
-        log.info("Training winner (%s) and saving to %s …", winner, out_path)
-        train(
-            args.csv,
-            out_path,
-            model_type=winner_spec["model_type"],
-            test_ratio=args.test_ratio,
-            real_data_path=args.real_data_path,
-            allow_synthetic_fallback=allow_synthetic_fallback,
-            enable_quality_gates=enable_quality_gates,
-            enable_backtesting=enable_backtesting,
-            enforce_promotion_gate=enforce_promotion_gate,
-            min_train_months=args.min_train_months,
-            min_train_seasons=args.min_train_seasons,
-            promotion_metric=args.promotion_metric,
-            region=args.region,
-            train_quantiles=train_quantiles,
-            model_params=winner_spec["model_params"],
-            force_overwrite=args.force_overwrite,
-        )
-    else:
-        train(
-            args.csv,
-            out_path,
-            model_type=args.model,
-            test_ratio=args.test_ratio,
-            real_data_path=args.real_data_path,
-            allow_synthetic_fallback=allow_synthetic_fallback,
-            enable_quality_gates=enable_quality_gates,
-            enable_backtesting=enable_backtesting,
-            enforce_promotion_gate=enforce_promotion_gate,
-            min_train_months=args.min_train_months,
-            min_train_seasons=args.min_train_seasons,
-            promotion_metric=args.promotion_metric,
-            region=args.region,
-            train_quantiles=train_quantiles,
-            forward_features_only=args.forward_features,
-            force_overwrite=args.force_overwrite,
-        )
+    train(
+        args.csv,
+        out_path,
+        model_type=args.model,
+        test_ratio=args.test_ratio,
+        real_data_path=args.real_data_path,
+        region=args.region,
+        train_quantiles=train_quantiles,
+        forward_features_only=True,
+        force_overwrite=args.force_overwrite,
+    )
 
     log.info("")
     log.info("✅  Model ready at: %s", out_path)

@@ -14,7 +14,7 @@ This folder stores datasets and model artifacts used by the electricity forecast
 - Main training dataset (real TEPCO demand joined with weather features).
 
 4. Generated_* CSV files
-- Synthetic fallback datasets for constrained environments and testing.
+- Synthetic datasets for constrained environments and testing.
 
 ## Current Runtime Notes
 

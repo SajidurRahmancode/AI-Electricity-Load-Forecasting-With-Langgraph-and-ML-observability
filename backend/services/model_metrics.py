@@ -2,15 +2,7 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Any, Optional, Tuple
-
-
-class DegradationReason(str, Enum):
-    # Defines exact error reasons when our forecasting system operates in a degraded fallback mode.
-    ARTIFACT_UNAVAILABLE = "model_artifact_unavailable"
-    MISSING_FEATURES = "missing_required_features"
-    RUNTIME_EXCEPTION = "runtime_prediction_exception"
 
 
 def extract_model_metrics(metrics: Any) -> Tuple[Optional[float], Optional[float], Optional[float]]:

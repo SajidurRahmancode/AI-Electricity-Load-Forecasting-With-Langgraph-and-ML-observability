@@ -57,7 +57,7 @@ A typical successful forecast API response includes:
 
 - `artifact_loader.py`: Thread-safe, lazy-loading scikit-learn artifact caching
 - `feature_engineering.py`: Lag and rolling mean feature generation with causal target windows
-- `lag_hydration.py`: Inference-time lag/rolling hydration with synthetic fallback behavior
+- `lag_hydration.py`: Inference-time lag/rolling hydration for causal feature continuity
 - `electricity_feature_rows.py`: Single-row inference dataframe builder
 - `ml_observability.py`: In-memory `collections.deque(maxlen=1000)` ring buffer calculating rolling p50/p95/p99 latency percentiles
 
@@ -94,7 +94,7 @@ python -m backend.scripts.import_tepco_historical
 ### 2. Train GradientBoosting Model
 Trains the core scikit-learn regressor pipeline using the specified dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
 ```powershell
-python train_electricity_model.py --csv data/Generated_electricity_load_japan_past365days.csv
+python train_electricity_model.py --real-data-path data/real_training_data.csv
 ```
 
 ### 3. Run Standalone Test Runner

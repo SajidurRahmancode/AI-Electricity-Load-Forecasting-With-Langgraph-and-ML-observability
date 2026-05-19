@@ -38,7 +38,6 @@ class TraceSummaryPayload:
     confidence: float
     agents_run: int
     errors: int
-    fallbacks: int
     success: bool
 
     def to_dict(self) -> dict:
@@ -116,7 +115,6 @@ class PredictionTrace:
     # Diagnostics
     errors:        List[str] = field(default_factory=list)
     warnings:      List[str] = field(default_factory=list)
-    fallbacks_used: List[str] = field(default_factory=list)
 
     # Per-agent traces (LangGraph)
     agent_traces: List[Dict] = field(default_factory=list)
@@ -138,7 +136,6 @@ class PredictionTrace:
             confidence=round(self.confidence_score, 3),
             agents_run=len(self.agent_traces),
             errors=len(self.errors),
-            fallbacks=len(self.fallbacks_used),
             success=len(self.errors) == 0,
         )
         return payload.to_dict()
