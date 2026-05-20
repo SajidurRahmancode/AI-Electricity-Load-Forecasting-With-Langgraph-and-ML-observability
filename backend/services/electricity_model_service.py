@@ -10,7 +10,6 @@ import pandas as pd
 
 from backend.ml.artifact_loader import ModelArtifactLoader
 from backend.ml.feature_engineering import build_features
-from backend.ml.model_registry import normalize_region_slug
 from backend.scripts.synthetic_weather import generate_daily_series
 from backend.services.model_metrics import extract_model_metrics, confidence_level_for_r2
 
@@ -260,11 +259,10 @@ class ElectricityModelService:
     def predict(self, **kwargs) -> dict:
         # Generates a load prediction for a single half-hour window.
         model_path = self._loader.pkl_path
-        location = kwargs.get("location")
 
         if not self._loader.load():
             raise RuntimeError(
-                f"Model artifact unavailable: path={model_path} location={normalize_region_slug(location)}"
+                f"Model artifact unavailable: path={model_path} location={DEFAULT_PARAMS.location}"
             )
         art = self._loader.artifact
 
@@ -311,7 +309,7 @@ class ElectricityModelService:
                 ),
                 artifact_info=ArtifactInfoPayload(
                     model_type=art.get("model_type", "unknown"),
-                    model_region=art.get("region", normalize_region_slug(location)),
+                    model_region=art.get("region", DEFAULT_PARAMS.location),
                     model_path=model_path,
                 ),
                 error=None,

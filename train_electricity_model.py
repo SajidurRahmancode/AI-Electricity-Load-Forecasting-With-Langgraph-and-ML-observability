@@ -15,7 +15,6 @@ from sklearn.preprocessing import StandardScaler
 
 from backend.ml.data_loader import load_training_dataframe
 from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
-from backend.ml.model_registry import normalize_region_slug
 from backend.ml.training_utils import (
     get_feature_columns,
     build_pipeline,
@@ -85,7 +84,6 @@ def train(
     test_ratio: float = 0.2,
     real_data_path: Optional[str] = None,
     promotion_metric: str = "MAE",
-    region: str = "Tokyo",
     train_quantiles: bool = True,
     model_params: Optional[dict] = None,
     forward_features_only: bool = True,
@@ -215,7 +213,7 @@ def train(
         "version":              "2.0",
         "artifact_schema_version": "2.0",
         "feature_contract_version": "2.0",
-        "region":               normalize_region_slug(region),
+        "region":               "Tokyo",
         "csv_source":           str(csv_path),
         "data_source":          data_source.to_dict(),
         "quality_gates":        None,
@@ -249,8 +247,6 @@ def main():
     p.add_argument("--test-ratio", type=float, default=0.2)
     p.add_argument("--real-data-path", default=None,
                    help="Optional path to real load labels CSV")
-    p.add_argument("--region", default="Tokyo",
-                   help="Region/location label used for artifact metadata and routing")
     p.add_argument("--skip-quantiles", action="store_true",
                    help="Skip quantile model pack (P10/P50/P90) training")
     p.add_argument("--force-overwrite", action="store_true",
@@ -260,9 +256,6 @@ def main():
     train_quantiles = not args.skip_quantiles
 
     out_path = args.out
-    if out_path == DEFAULT_PKL and args.region and args.region.lower() != "tokyo":
-        slug = normalize_region_slug(args.region)
-        out_path = str(Path(DEFAULT_PKL).with_name(f"electricity_load_model_{slug}.pkl"))
 
     train(
         args.csv,
@@ -270,7 +263,6 @@ def main():
         model_type=args.model,
         test_ratio=args.test_ratio,
         real_data_path=args.real_data_path,
-        region=args.region,
         train_quantiles=train_quantiles,
         forward_features_only=True,
         force_overwrite=args.force_overwrite,
