@@ -91,7 +91,7 @@ class RequestParams:
     plant_number: float = 5.0 # Number of plants
     gen_capacity_mw: float = 200.0 # Generation capacity in MW
     planned_outage_mw: float = 0.0 # Planned outage in MW
-    belnder_forecast: float = 1076.5 # Belnder forecast
+    blender_forecast: float = 1076.5 # Blender forecast
     bidding_volume: float = 1056.1 # Bidding volume
     real_buying_volume: float = 1067.5 # Real buying volume
     user_amount: int = 18481 # Number of users
@@ -121,7 +121,7 @@ class RequestParams:
             plant_number=float(kwargs.get("plant_number", base.plant_number)),
             gen_capacity_mw=float(kwargs.get("gen_capacity_mw", base.gen_capacity_mw)),
             planned_outage_mw=float(kwargs.get("planned_outage_mw", base.planned_outage_mw)),
-            belnder_forecast=float(kwargs.get("belnder_forecast", base.belnder_forecast)),
+            blender_forecast=float(kwargs.get("blender_forecast", base.blender_forecast)),
             bidding_volume=float(kwargs.get("bidding_volume", base.bidding_volume)),
             real_buying_volume=float(kwargs.get("real_buying_volume", base.real_buying_volume)),
             user_amount=int(kwargs.get("user_amount", base.user_amount)),
@@ -180,7 +180,7 @@ class ElectricityModelService:
             "Plant_Number":                    params.plant_number,
             "Gen_Capacity(MW)":                params.gen_capacity_mw,
             "Planned_Outage(MW)":              params.planned_outage_mw,
-            "BELNDER_Forecast_Volume":         params.belnder_forecast,
+            "BELNDER_Forecast_Volume":         params.blender_forecast,
             "Bidding_Volume":                  params.bidding_volume,
             "Real_Buying_Volume":              params.real_buying_volume,
             "Forecast_Temperature(°C)":        params.forecast_temp,
@@ -211,14 +211,6 @@ class ElectricityModelService:
             forecast_cloud=float(day0.get("forecast_cloud", DEFAULT_PARAMS.forecast_cloud)),
         )
 
-    def _drop_weather_overrides(self, extra: dict) -> dict:
-        # Prevent runtime payload overrides from bypassing strict mean weather policy.
-        cleaned: dict = {}
-        for key, value in extra.items():
-            if key not in WEATHER_OVERRIDE_KEYS:
-                cleaned[key] = value
-        return cleaned
-
     def _load_observability_service(self, observability_service: Any) -> Any:
         # Returns the provided service, or lazily imports the global singleton when omitted.
         if observability_service is not None:
@@ -238,13 +230,13 @@ class ElectricityModelService:
     ) -> dict:
         # Merges all optional overrides into a single flat dict for the graph run.
         is_holiday = int(request_data.get("is_holiday", extra.get("is_holiday", DEFAULT_PARAMS.is_holiday)))
-        belnder_val = float(
-            request_data.get("belnder_forecast", extra.get("belnder_forecast", DEFAULT_PARAMS.belnder_forecast))
+        blender_val = float(
+            request_data.get("blender_forecast", extra.get("blender_forecast", DEFAULT_PARAMS.blender_forecast))
         )
-        cleaned_extra = self._drop_weather_overrides(extra)
-        return {
+        cleaned_extra = {k: v for k, v in extra.items() if k not in WEATHER_OVERRIDE_KEYS}
+        extra_kwargs = {
             "is_holiday":      is_holiday,
-            "belnder_forecast": belnder_val,
+            "blender_forecast": blender_val,
             "daily_features":  daily_weather,
             "forecast_temp": weather_features.forecast_temp,
             "forecast_humidity": weather_features.forecast_humidity,
@@ -252,8 +244,9 @@ class ElectricityModelService:
             "forecast_wind": weather_features.forecast_wind,
             "forecast_rain": weather_features.forecast_rain,
             "forecast_cloud": weather_features.forecast_cloud,
-            **cleaned_extra,
         }
+        extra_kwargs.update(cleaned_extra)
+        return extra_kwargs
 
     #Public API 
     def predict(self, **kwargs) -> dict:
@@ -368,8 +361,16 @@ class ElectricityModelService:
             if "LangGraph is required" in str(exc):
                 log.error("⚡ Orchestrated forecast hard-failed: %s", exc)
                 raise
+            log.error("⚡ Orchestrated forecast runtime error: %s", exc, exc_info=True)
+            raise RuntimeError(f"LangGraph orchestration failed irrecoverably: {exc}") from exc
 
-        raise RuntimeError("LangGraph orchestration failed irrecoverably")
+        except Exception as exc:
+            log.error("⚡ Orchestrated forecast unexpected error: %s", exc, exc_info=True)
+            raise RuntimeError(f"LangGraph orchestration failed irrecoverably: {exc}") from exc
+
+    def get_loaded_artifact(self) -> Optional[Dict[str, Any]]:
+        # Exposes loaded artifact metadata to sibling services without exposing loader internals.
+        return self._loader.artifact
 
     def get_model_info(self) -> dict:
         # Returns model metadata for status/monitoring endpoints.
