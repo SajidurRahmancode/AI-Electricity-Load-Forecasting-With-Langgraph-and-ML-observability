@@ -169,31 +169,33 @@ class ForecastPipeline:
                 day_offset + 1, self._days,
                 day_weather.temp, day_weather.humidity, bool(day_features),
             )
+            self._predict_hourly_slots(day_dt, day_weather)
 
-            for hour in range(24):
-                dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
-                hourly_temp = day_weather.temp
-                slot_extra = self._build_slot_kwargs(day_weather)
+    def _predict_hourly_slots(self, day_dt: datetime, day_weather: DayWeather) -> None:
+        # Predicts all 24 hourly slots for a single day and appends successful outputs.
+        for hour in range(24):
+            dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
+            slot_extra = self._build_slot_kwargs(day_weather)
 
-                pred = self._service.predict(
-                    location=self._location,
-                    datetime_str=dt.isoformat(),
-                    season=self._season,
-                    day_of_week=dt.strftime("%A"),
-                    forecast_temp=hourly_temp,
-                    forecast_humidity=day_weather.humidity,
-                    is_weekend=1 if dt.weekday() >= 5 else 0,
-                    **slot_extra,
-                )
+            pred = self._service.predict(
+                location=self._location,
+                datetime_str=dt.isoformat(),
+                season=self._season,
+                day_of_week=dt.strftime("%A"),
+                forecast_temp=day_weather.temp,
+                forecast_humidity=day_weather.humidity,
+                is_weekend=1 if dt.weekday() >= 5 else 0,
+                **slot_extra,
+            )
 
-                if pred["success"]:
-                    load_mw = pred["predicted_load_mw"]
-                    self._state.results.append(load_mw)
-                    self._state.slot_details.append(pred)
-                    self._state.hourly_series.append({
-                        "datetime": dt.isoformat(),
-                        "load_mw":  round(load_mw, 2),
-                    })
+            if pred["success"]:
+                load_mw = pred["predicted_load_mw"]
+                self._state.results.append(load_mw)
+                self._state.slot_details.append(pred)
+                self._state.hourly_series.append({
+                    "datetime": dt.isoformat(),
+                    "load_mw":  round(load_mw, 2),
+                })
 
     #  Stage 3: Aggregation 
 
@@ -212,7 +214,7 @@ class ForecastPipeline:
     def _extract_model_metrics(self) -> None:
         # Pulls evaluation metrics from our loaded model artifact to determine the overall confidence score.
         log.debug("Stage 4: extracting model metrics")
-        art = self._service._loader.artifact
+        art = self._service.get_loaded_artifact()
         m = art.get("test_metrics", {}) if art else {}
 
         self._state.r2, self._state.mape_pct, self._state.mae_mw = extract_model_metrics(m)
@@ -225,7 +227,7 @@ class ForecastPipeline:
 
     def _build_response(self) -> dict:
         # Packages the aggregated forecast results, quality notes, and model metadata into a final success payload.
-        art = self._service._loader.artifact
+        art = self._service.get_loaded_artifact()
         s = self._state  # short alias — avoids repeating self._state.* everywhere below
 
         exemplar = s.slot_details[0] if s.slot_details else {}
