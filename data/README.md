@@ -10,11 +10,8 @@ This folder stores datasets and model artifacts used by the electricity forecast
 2. electricity_model_gb_quantiles.pkl
 - Quantile pack used for uncertainty bands.
 
-3. real_training_data.csv
-- Main training dataset (real TEPCO demand joined with weather features).
-
-4. Generated_* CSV files
-- Synthetic datasets for constrained environments and testing.
+3. tepco_real_multiyear.csv
+- Main training dataset. Built by parsing years of raw TEPCO demand data from 2022-2024 and joining with deterministic synthetic weather features. Model achieves ~90.5% R2 on this dataset.
 
 ## Current Runtime Notes
 

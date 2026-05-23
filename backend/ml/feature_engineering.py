@@ -24,6 +24,8 @@ FORWARD_FORECAST_FEATURES = [
     # Weather features
     "Forecast_Temperature(°C)", "Forecast_Humidity(%)", "Forecast_CloudCover(0-10)",
     "Season",
+    # Lag features
+    "lag_24h_load", "lag_168h_load",
 ]
 
 # Columns that are constants or fully NaN — always dropped
@@ -49,6 +51,16 @@ def build_features(df: pd.DataFrame, keep_datetime: bool = False) -> pd.DataFram
     df["Datetime"] = pd.to_datetime(df["Datetime"])
     df = df.sort_values("Datetime").reset_index(drop=True)
     
+    if "Real_Used_Volume" in df.columns:
+        df["lag_24h_load"] = df["Real_Used_Volume"].shift(24)
+        df["lag_168h_load"] = df["Real_Used_Volume"].shift(168)
+    else:
+        # Inference fallback: provide safe default lag values when predicting
+        if "lag_24h_load" not in df.columns:
+            df["lag_24h_load"] = 1100.0
+        if "lag_168h_load" not in df.columns:
+            df["lag_168h_load"] = 1100.0
+
     # Extract cyclical features for hour and month
     df["hour"] = df["Datetime"].dt.hour
     df["minute"] = df["Datetime"].dt.minute
