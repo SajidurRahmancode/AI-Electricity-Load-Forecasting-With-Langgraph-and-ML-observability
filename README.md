@@ -86,15 +86,15 @@ Overleaf tex/     # Thesis/report source files retained for traceability
 ## Core Operational Scripts
 
 ### 1. Ingest Raw TEPCO Data & Build Training CSV
-Scans `data/tepco_raw/`, decodes Shift-JIS files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports `data/real_training_data.csv`:
+Scans `data/tepco real data/`, decodes Shift-JIS files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv` (1-time execution):
 ```powershell
-python -m backend.scripts.import_tepco_historical
+python backend\scripts\build_tepco_dataset.py
 ```
 
 ### 2. Train GradientBoosting Model
-Trains the core scikit-learn regressor pipeline using the specified dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
+Trains the core scikit-learn regressor pipeline using the multi-year real dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
 ```powershell
-python train_electricity_model.py --real-data-path data/real_training_data.csv
+python train_electricity_model.py --force-overwrite
 ```
 
 ### 3. Run Standalone Test Runner
