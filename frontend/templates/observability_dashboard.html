@@ -124,8 +124,8 @@
     </div>
 
     <!-- Active Model Artifact & Feature Inspection -->
-    <div class="row">
-        <div class="col-12">
+    <div class="row g-4 mb-4">
+        <div class="col-lg-8">
             <div class="obs-card border-top border-4 border-primary">
                 <div class="d-flex justify-content-between align-items-center mb-4">
                     <h5 class="mb-0 text-secondary"><i class="fas fa-microchip me-2 text-primary"></i>Model Artifact Inspection</h5>
@@ -157,10 +157,47 @@
                 </div>
             </div>
         </div>
+        
+        <!-- Weekday vs Weekend Average Load Chart -->
+        <div class="col-lg-4">
+            <div class="obs-card border-top border-4" style="border-color: #00cec9 !important;">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-chart-pie me-2" style="color: #00cec9;"></i>Load Profile (MW)</h5>
+                <p class="small text-muted mb-4">Average Historical Weekday vs Weekend Demand</p>
+                <div class="d-flex justify-content-center align-items-center" style="position: relative; height:250px; width:100%;">
+                    <canvas id="weekdayWeekendChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Advanced Statistical Visualizations -->
+    <div class="row g-4 mb-4">
+        <!-- Duck Curve -->
+        <div class="col-lg-6">
+            <div class="obs-card border-top border-4 border-info">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-water me-2 text-info"></i>24-Hour "Duck Curve"</h5>
+                <p class="small text-muted mb-4">Average Historical Load Profile by Hour of Day</p>
+                <div style="position: relative; height: 300px; width: 100%;">
+                    <canvas id="duckCurveChart"></canvas>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Confidence Degradation -->
+        <div class="col-lg-6">
+            <div class="obs-card border-top border-4 border-warning">
+                <h5 class="mb-3 text-secondary"><i class="fas fa-project-diagram me-2 text-warning"></i>Confidence Decay</h5>
+                <p class="small text-muted mb-4">Theoretical R² Degradation over Forecast Horizon</p>
+                <div style="position: relative; height: 300px; width: 100%;">
+                    <canvas id="confidenceHorizonChart"></canvas>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{{ url_for('static', filename='js/observability.js') }}"></script>
 {% endblock %}
