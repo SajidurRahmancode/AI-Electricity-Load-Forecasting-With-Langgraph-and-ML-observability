@@ -94,7 +94,7 @@ python backend\scripts\build_tepco_dataset.py
 ### 2. Train GradientBoosting Model
 Trains the core scikit-learn regressor pipeline using the multi-year real dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
 ```powershell
-python train_electricity_model.py --force-overwrite
+python -m backend.ml.train_electricity_model --force-overwrite
 ```
 
 ### 3. Run Standalone Test Runner
