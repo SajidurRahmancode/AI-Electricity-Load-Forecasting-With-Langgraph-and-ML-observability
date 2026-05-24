@@ -34,7 +34,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # Default dataset configuration
-DEFAULT_CSV = Path(__file__).parent / "data" / "tepco_real_multiyear.csv"
+DEFAULT_CSV = Path(__file__).parent.parent.parent / "data" / "tepco_real_multiyear.csv"
 DEFAULT_PKL = "data/electricity_model_gb.pkl"
 
 
