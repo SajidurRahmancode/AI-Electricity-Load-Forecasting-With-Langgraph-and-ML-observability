@@ -83,5 +83,59 @@ def electricity_model_status():
 def ml_observability_metrics():
     # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
     from backend.infrastructure.ml_observability import observability
-    return jsonify(observability.get_dashboard_metrics()), 200
+    
+    metrics = observability.get_dashboard_metrics()
+    
+    # Calculate Advanced Telemetry (Weekday vs Weekend, Duck Curve, Confidence Decay)
+    try:
+        from backend.models.forecast import LoadForecast
+        from backend.services.electricity_model_service import ElectricityModelService
+        from backend.services.model_metrics import get_confidence_degradation_curve
+
+        # Fetch all forecasts (lightweight query for just datetime and load)
+        forecasts = LoadForecast.query.with_entities(
+            LoadForecast.forecast_datetime, 
+            LoadForecast.predicted_load_mw
+        ).all()
+        
+        # 1. Weekday vs Weekend
+        weekday_loads = [f.predicted_load_mw for f in forecasts if f.forecast_datetime.weekday() < 5]
+        weekend_loads = [f.predicted_load_mw for f in forecasts if f.forecast_datetime.weekday() >= 5]
+        
+        avg_weekday = sum(weekday_loads) / len(weekday_loads) if weekday_loads else 0
+        avg_weekend = sum(weekend_loads) / len(weekend_loads) if weekend_loads else 0
+        
+        metrics['weekday_vs_weekend'] = {
+            'weekday_avg_mw': round(avg_weekday, 2),
+            'weekend_avg_mw': round(avg_weekend, 2)
+        }
+
+        # 2. 24-Hour Duck Curve
+        hourly_loads = {i: [] for i in range(24)}
+        for f in forecasts:
+            hourly_loads[f.forecast_datetime.hour].append(f.predicted_load_mw)
+            
+        duck_curve = {
+            f"{str(hour).zfill(2)}:00": round(sum(loads) / len(loads), 2) if loads else 0 
+            for hour, loads in hourly_loads.items()
+        }
+        metrics['duck_curve_24h'] = duck_curve
+        
+        # 3. Confidence Degradation Curve
+        try:
+            em = ElectricityModelService()
+            model_info = em.get_model_info()
+            base_r2 = model_info.get('test_metrics', {}).get('R2', 0.90)
+        except Exception:
+            base_r2 = 0.90
+            
+        metrics['horizon_confidence'] = get_confidence_degradation_curve(base_r2)
+
+    except Exception as e:
+        logger.error(f"Error calculating advanced stats: {e}")
+        metrics['weekday_vs_weekend'] = {'weekday_avg_mw': 0, 'weekend_avg_mw': 0}
+        metrics['duck_curve_24h'] = {}
+        metrics['horizon_confidence'] = {}
+        
+    return jsonify(metrics), 200
 
