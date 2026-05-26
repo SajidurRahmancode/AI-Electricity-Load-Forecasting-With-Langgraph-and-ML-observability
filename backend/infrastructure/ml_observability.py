@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 LOG_DIR  = "logs"
 LOG_FILE = os.path.join(LOG_DIR, "ml_predictions.jsonl")
 
-
+#
 class ConfidenceScoreMapping(float, Enum):
     VERY_HIGH = 0.95
     HIGH = 0.80
@@ -234,7 +234,7 @@ class MLObservabilityService:
 
         log_entry = {**trace.to_summary(), "_full": asdict(trace)}
         self._write_log(log_entry)
-
+        # This means that if 
         with self._lock:
             entry = WindowMetricEntry(
                 duration_ms=trace.duration_ms,
@@ -274,16 +274,22 @@ class MLObservabilityService:
 
         durations    = sorted(m["duration_ms"] for m in window if m["duration_ms"])
         confidences  = [m["confidence"]  for m in window if m["confidence"] > 0]
-
+        
+        # This means that if the number of successfull predictions is n, 
+        # then the success rate is n/total * 100. The same logic applies to other methods in
+        # this function.
         def pct(n: int) -> float:
             return round(n / total * 100, 1)
-
+        # This means that if we want to calculate the p-th percentile of the data,
+        # we first sort the data and then take the element at the p-th position.
         def percentile(data: List[float], p: int) -> float:
             if not data:
                 return 0.0
             idx = int(len(data) * p / 100)
             return round(data[min(idx, len(data) - 1)], 1)
-
+        # This means that if we want to calculate the p-th percentile of the data,
+        # we first sort the data and then take the element at the p-th position. Same logic
+        # applies to other methods in this function.
         method_counts: Dict[str, int] = {}
         for m in window:
             key = m.get("method", "unknown")

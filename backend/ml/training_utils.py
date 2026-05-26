@@ -99,18 +99,19 @@ def build_pipeline(model_type: str = "GradientBoosting", model_params: Optional[
         ("regressor", regressor),
     ])
 
-
+# Trains three separate Gradient Boosting regressors using quantile loss (0.1, 0.5, 0.9),
+# saving the model bundle as a single pickle file under the name [MODEL_PATH]_quantiles.pkl.
 def train_quantile_pack(
     X_train: pd.DataFrame,
     y_train: np.ndarray,
     num_cols: list[str],
     out_path: str,
 ) -> str:
-    # Fits and saves separate quantile models (P10, P50, P90) to provide confidence intervals around our predictions.
 
     quantiles = {"p10": 0.10, "p50": 0.50, "p90": 0.90}
     models = {}
 
+    # Helper function to create the preprocessor pipeline for each quantile model
     def _make_preprocessor() -> ColumnTransformer:
         return ColumnTransformer(
             transformers=[
@@ -119,7 +120,8 @@ def train_quantile_pack(
             ],
             remainder="drop",
         )
-
+    
+    # Iterate over the quantiles and train the model for each quantile
     for name, alpha in quantiles.items():
         pipe = Pipeline([
             ("preprocessor", _make_preprocessor()),
@@ -144,7 +146,7 @@ def train_quantile_pack(
     joblib.dump(payload.to_dict(), quantile_path, compress=3)
     return quantile_path
 
-
+# Computes standard regression metrics (MAE, RMSE, R2, MAPE) using numpy and sklearn.
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     mae = mean_absolute_error(y_true, y_pred)
     rmse = np.sqrt(mean_squared_error(y_true, y_pred))

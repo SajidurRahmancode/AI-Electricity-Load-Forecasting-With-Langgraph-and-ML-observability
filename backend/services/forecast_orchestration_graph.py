@@ -24,7 +24,6 @@ class ForecastOrchestraState(TypedDict, total=False):
     forecast_humidity: float
     season: Optional[str]
     extra_kwargs: Dict[str, Any]
-
     pipeline_response: Dict[str, Any]
     trace_id: str
     error: Optional[str]

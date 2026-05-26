@@ -91,7 +91,6 @@ class RequestParams:
     plant_number: float = 5.0 # Number of plants
     gen_capacity_mw: float = 200.0 # Generation capacity in MW
     planned_outage_mw: float = 0.0 # Planned outage in MW
-    blender_forecast: float = 1076.5 # Blender forecast
     bidding_volume: float = 1056.1 # Bidding volume
     real_buying_volume: float = 1067.5 # Real buying volume
     user_amount: int = 18481 # Number of users
@@ -121,7 +120,6 @@ class RequestParams:
             plant_number=float(kwargs.get("plant_number", base.plant_number)),
             gen_capacity_mw=float(kwargs.get("gen_capacity_mw", base.gen_capacity_mw)),
             planned_outage_mw=float(kwargs.get("planned_outage_mw", base.planned_outage_mw)),
-            blender_forecast=float(kwargs.get("blender_forecast", base.blender_forecast)),
             bidding_volume=float(kwargs.get("bidding_volume", base.bidding_volume)),
             real_buying_volume=float(kwargs.get("real_buying_volume", base.real_buying_volume)),
             user_amount=int(kwargs.get("user_amount", base.user_amount)),
@@ -180,7 +178,6 @@ class ElectricityModelService:
             "Plant_Number":                    params.plant_number,
             "Gen_Capacity(MW)":                params.gen_capacity_mw,
             "Planned_Outage(MW)":              params.planned_outage_mw,
-            "BELNDER_Forecast_Volume":         params.blender_forecast,
             "Bidding_Volume":                  params.bidding_volume,
             "Real_Buying_Volume":              params.real_buying_volume,
             "Forecast_Temperature(°C)":        params.forecast_temp,
@@ -230,13 +227,9 @@ class ElectricityModelService:
     ) -> dict:
         # Merges all optional overrides into a single flat dict for the graph run.
         is_holiday = int(request_data.get("is_holiday", extra.get("is_holiday", DEFAULT_PARAMS.is_holiday)))
-        blender_val = float(
-            request_data.get("blender_forecast", extra.get("blender_forecast", DEFAULT_PARAMS.blender_forecast))
-        )
         cleaned_extra = {k: v for k, v in extra.items() if k not in WEATHER_OVERRIDE_KEYS}
         extra_kwargs = {
             "is_holiday":      is_holiday,
-            "blender_forecast": blender_val,
             "daily_features":  daily_weather,
             "forecast_temp": weather_features.forecast_temp,
             "forecast_humidity": weather_features.forecast_humidity,
