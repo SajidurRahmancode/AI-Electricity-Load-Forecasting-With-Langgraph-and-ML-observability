@@ -30,7 +30,9 @@ def configure_logging() -> None:
             return
 
         dev_mode = _is_dev()
+        # means if dev mode is true then set the root level to debug else set it to warning
         root_level = logging.DEBUG if dev_mode else logging.WARNING
+        # Create the formatter - this tells the logger EXACTLY how each log line should look
         fmt = logging.Formatter(_FMT, datefmt=_DATE_FMT)
 
         root = logging.getLogger()
@@ -44,7 +46,7 @@ def configure_logging() -> None:
         console.setFormatter(fmt)
         root.addHandler(console)
 
-        # ── File handler (only in dev) 
+        # ── File handler (only in dev), in production we don't need to store logs in a file
         if dev_mode:
             os.makedirs(_LOG_DIR, exist_ok=True)
             file_handler = logging.FileHandler(
@@ -55,7 +57,7 @@ def configure_logging() -> None:
             file_handler.setFormatter(fmt)
             root.addHandler(file_handler)
 
-        #Reduce noisy third-party libraries 
+        #Reduce noisy third-party libraries, this is done to reduce the amount of log messages
         noisy_default = os.getenv("LOG_NOISY_LIB_LEVEL", "WARNING").strip().upper()
         noisy_level = getattr(logging, noisy_default, logging.WARNING)
         for noisy in ("sqlalchemy", "werkzeug", "urllib3", "apscheduler"):
