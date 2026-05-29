@@ -23,7 +23,8 @@ router = APIRouter()
 async def forecast_electricity_load(
     request: Request,
     data: dict = Body(default={}),
-    current_user: User = Depends(require_auth)
+    current_user: User = Depends(require_auth),
+    db: Session = Depends(get_db)
 ):
     # Triggers our LangGraph-orchestrated electricity load forecasting workflow for the requested location and days.
     location = data.get('location', 'Tokyo')
@@ -57,10 +58,51 @@ async def forecast_electricity_load(
             days=days,
             request_data=data,
         )
+        
+        # Save predictions to database
+        if result and result.get('success'):
+            from backend.models.forecast import LoadForecast, LoadForecastAudit
+            from datetime import datetime
+            
+            hourly_series = result.get('hourly_series', [])
+            model_info = result.get('model_info', {})
+            method = result.get('method', 'electricity_model_pkl')
+            model_path = model_info.get('model_type', 'unknown')
+            model_version = model_info.get('version', '1.0')
+            
+            for item in hourly_series:
+                dt_str = item.get('datetime')
+                load_mw = item.get('load_mw')
+                
+                if not dt_str or load_mw is None:
+                    continue
+                    
+                forecast = LoadForecast(
+                    location=location,
+                    forecast_datetime=datetime.fromisoformat(dt_str),
+                    horizon_hours=days * 24,
+                    method=method,
+                    predicted_load_mw=load_mw
+                )
+                db.add(forecast)
+                db.flush() # flush to get the id
+                
+                audit = LoadForecastAudit(
+                    forecast_id=forecast.id,
+                    region=location,
+                    model_path=model_path,
+                    model_version=model_version,
+                    actor_id=current_user.id
+                )
+                db.add(audit)
+                
+            db.commit()
+            
         return result
     # Error handling for the orchestrated prediction
     except Exception as e:
         logger.error('Electricity load prediction error: %s', e)
+        db.rollback()
         raise HTTPException(status_code=500, detail={'success': False, 'error': str(e)})
 
 
