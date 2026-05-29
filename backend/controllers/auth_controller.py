@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import RedirectResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
+from werkzeug.datastructures import MultiDict
 
 from backend.infrastructure.auth_guard import page_login_required
 from backend.services.auth_service import AuthService
@@ -53,8 +54,24 @@ def login_post(
 ):
     if is_logged_in(request):
         return RedirectResponse(url="/auth/dashboard", status_code=303)
-        
-    username_or_email = username_or_email.strip()
+
+    form_data = {
+        'username_or_email': username_or_email,
+        'password': password,
+    }
+    if remember_me:
+        form_data['remember_me'] = 'y'
+
+    form = LoginForm(MultiDict(form_data))
+    if not form.validate():
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)},
+        )
+
+    username_or_email = form.username_or_email.data.strip()
+    password = form.password.data
     
     success, user, err_msg, err_code = AuthService.authenticate_user(db, username_or_email, password)
     if success and user:
@@ -65,9 +82,6 @@ def login_post(
     else:
         flash(request, err_msg or 'Invalid username/email or password.', 'error')
 
-    form = LoginForm()
-    # To show errors on the form in template (minimal version, since we don't bind formdata):
-    # form.username_or_email.data = username_or_email
     return templates.TemplateResponse(request=request, name="login.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
 
 
@@ -86,22 +100,34 @@ def signup_post(
     username: str = Form(...),
     email: str = Form(...),
     password: str = Form(...),
-    confirm_password: str = Form(...)
+    confirm_password: str = Form(...),
+    agree_terms: bool = Form(False),
 ):
     if is_logged_in(request):
         return RedirectResponse(url="/auth/dashboard", status_code=303)
 
-    form = SignupForm()
+    form_data = {
+        'username': username,
+        'email': email,
+        'password': password,
+        'confirm_password': confirm_password,
+    }
+    if agree_terms:
+        form_data['agree_terms'] = 'y'
 
-    if password != confirm_password:
-        flash(request, 'Passwords must match.', 'error')
-        return templates.TemplateResponse(request=request, name="signup.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+    form = SignupForm(MultiDict(form_data))
+    if not form.validate():
+        return templates.TemplateResponse(
+            request=request,
+            name="signup.html",
+            context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)},
+        )
 
     success, new_user, err_msg, err_code = AuthService.register_user(
         db=db,
-        username=username,
-        email=email,
-        password=password
+        username=form.username.data,
+        email=form.email.data,
+        password=form.password.data
     )
     if success and new_user:
         request.session['user_id'] = new_user.id
