@@ -71,7 +71,7 @@ class PredictionResponse:
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
-        # Translates our structured dataclass responses into standard dictionaries for API serialization because Flask's 
+        # Translates our structured dataclass responses into standard dictionaries for API serialization because FastAPI's 
         # jsonify can handle nested dicts but not dataclasses directly.
         return asdict(self)
 

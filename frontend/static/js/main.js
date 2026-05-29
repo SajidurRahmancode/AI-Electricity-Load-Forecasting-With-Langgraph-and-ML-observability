@@ -1,4 +1,4 @@
-// Custom JavaScript for Flask Authentication App
+// Custom JavaScript for FastAPI Authentication App
 
 document.addEventListener('DOMContentLoaded', function() {
     // Auto-dismiss alerts after 5 seconds

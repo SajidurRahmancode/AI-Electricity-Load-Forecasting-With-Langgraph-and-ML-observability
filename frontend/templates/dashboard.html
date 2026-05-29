@@ -61,7 +61,7 @@
                 </div>
                 <hr>
                 <div class="d-grid">
-                    <a href="{{ url_for('auth.logout') }}" class="btn btn-outline-danger btn-sm">
+                    <a href="{{ url_for('logout') }}" class="btn btn-outline-danger btn-sm">
                         <i class="fas fa-sign-out-alt me-1"></i>Logout
                     </a>
                 </div>
@@ -85,10 +85,10 @@
                     LangGraph minimal orchestration pipeline with ML observability for Tokyo electricity load forecasting.
                 </p>
                 <div class="d-flex gap-2">
-                    <a href="{{ url_for('auth.forecasts_dashboard') }}" class="btn btn-light flex-grow-1 fw-bold" style="color: #00b894;">
+                    <a href="{{ url_for('forecasts_dashboard') }}" class="btn btn-light flex-grow-1 fw-bold" style="color: #00b894;">
                         <i class="fas fa-play-circle me-1"></i>Run Forecast
                     </a>
-                    <a href="{{ url_for('auth.observability_dashboard') }}" class="btn btn-warning flex-grow-1 fw-bold text-dark">
+                    <a href="{{ url_for('observability_dashboard') }}" class="btn btn-warning flex-grow-1 fw-bold text-dark">
                         <i class="fas fa-chart-line me-1"></i>Explore Observability
                     </a>
                 </div>

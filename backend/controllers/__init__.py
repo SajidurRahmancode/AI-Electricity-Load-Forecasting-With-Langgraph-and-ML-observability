@@ -1,16 +1,11 @@
-# We gather and register all our API route blueprints here to keep our routing structure organized.
+from fastapi import APIRouter
+from backend.controllers.auth_controller import router as auth_router
+from backend.controllers.user_controller import router as user_router
+from backend.controllers.electricity_controller import router as electricity_router
 
-import logging
+api = APIRouter()
+api.include_router(user_router)
+api.include_router(electricity_router)
 
-from flask import Blueprint
-
-from backend.controllers.user_controller import user_bp
-from backend.controllers.electricity_controller import electricity_bp
-
-logger = logging.getLogger(__name__)
-# Blueprint assembly
-api = Blueprint('api', __name__)
-# Register all sub-blueprints here
-api.register_blueprint(user_bp)
-# Electricity load forecasting routes
-api.register_blueprint(electricity_bp)
+# We can group these under different prefixes in app.py if needed, 
+# but auth_router is handled separately.
