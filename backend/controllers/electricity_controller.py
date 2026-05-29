@@ -4,23 +4,28 @@
 from __future__ import annotations
 
 import logging
+from typing import Optional, Dict, Any
 
-from flask import Blueprint, jsonify, session, request
+from fastapi import APIRouter, Depends, Request, HTTPException, Body
+from sqlalchemy.orm import Session
 
 from backend.infrastructure.auth_guard import require_auth
 from backend.services.electricity_model_service import ElectricityModelService
+from backend.models import get_db
+from backend.models.user import User
 
 logger = logging.getLogger(__name__)
 
-electricity_bp = Blueprint('electricity', __name__)
+router = APIRouter()
 
-
-@electricity_bp.route('/forecast/electricity-orchestrated', methods=['POST'])
-@electricity_bp.route('/forecast/electricity', methods=['POST'])
-@require_auth
-def forecast_electricity_load():
+@router.post('/forecast/electricity-orchestrated')
+@router.post('/forecast/electricity')
+async def forecast_electricity_load(
+    request: Request,
+    data: dict = Body(default={}),
+    current_user: User = Depends(require_auth)
+):
     # Triggers our LangGraph-orchestrated electricity load forecasting workflow for the requested location and days.
-    data = request.get_json(silent=True) or {}
     location = data.get('location', 'Tokyo')
     # Validate and sanitize 'days' parameter, defaulting to 3 and capping at 3 to prevent excessive load
     try:
@@ -30,7 +35,7 @@ def forecast_electricity_load():
 
     logger.info(
         'Electricity prediction request user_id=%s location=%s days=%s',
-        session.get('user_id'), location, days,
+        current_user.id, location, days,
     )
     # Instantiate the model service directly
     try:
@@ -40,10 +45,11 @@ def forecast_electricity_load():
         em = None
 
     if em is None:
-        return jsonify({
-            'success': False,
-            'error': 'Electricity model service is not available.',
-        }), 503
+        raise HTTPException(
+            status_code=503,
+            detail={'success': False, 'error': 'Electricity model service is not available.'}
+        )
+        
     # LangGraph - Orchestrated prediction
     try:
         result = em.predict_for_weather_orchestrated(
@@ -55,12 +61,11 @@ def forecast_electricity_load():
     # Error handling for the orchestrated prediction
     except Exception as e:
         logger.error('Electricity load prediction error: %s', e)
-        return jsonify({'success': False, 'error': str(e)}), 500
+        raise HTTPException(status_code=500, detail={'success': False, 'error': str(e)})
 
 
-@electricity_bp.route('/electricity/model-status', methods=['GET'])
-@require_auth
-def electricity_model_status():
+@router.get('/electricity/model-status')
+async def electricity_model_status(current_user: User = Depends(require_auth)):
     # Returns current health status, availability, and training metadata for our electricity forecasting model.
     try:
         primary = ElectricityModelService()
@@ -75,12 +80,11 @@ def electricity_model_status():
             'error': 'No electricity model available',
         },
     }
-    return jsonify(payload), 200
+    return payload
 
 
-@electricity_bp.route('/observability/metrics', methods=['GET'])
-@require_auth
-def ml_observability_metrics():
+@router.get('/observability/metrics')
+def ml_observability_metrics(db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
     # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
     from backend.infrastructure.ml_observability import observability
     
@@ -93,10 +97,7 @@ def ml_observability_metrics():
         from backend.services.model_metrics import get_confidence_degradation_curve
 
         # Fetch all forecasts (lightweight query for just datetime and load)
-        forecasts = LoadForecast.query.with_entities(
-            LoadForecast.forecast_datetime, 
-            LoadForecast.predicted_load_mw
-        ).all()
+        forecasts = db.query(LoadForecast.forecast_datetime, LoadForecast.predicted_load_mw).all()
         
         # 1. Weekday vs Weekend
         weekday_loads = [f.predicted_load_mw for f in forecasts if f.forecast_datetime.weekday() < 5]
@@ -137,5 +138,4 @@ def ml_observability_metrics():
         metrics['duck_curve_24h'] = {}
         metrics['horizon_confidence'] = {}
         
-    return jsonify(metrics), 200
-
+    return metrics

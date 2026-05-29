@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Login - Flask Auth App{% endblock %}
+{% block title %}Login - FastAPI Auth App{% endblock %}
 
 {% block content %}
 <div class="auth-container">
@@ -50,7 +50,7 @@
         <div class="auth-footer">
             <p class="mb-0">
                 Don't have an account? 
-                <a href="{{ url_for('auth.signup') }}" class="text-decoration-none fw-bold">
+                <a href="{{ url_for('signup_get') }}" class="text-decoration-none fw-bold">
                     Sign up here
                 </a>
             </p>

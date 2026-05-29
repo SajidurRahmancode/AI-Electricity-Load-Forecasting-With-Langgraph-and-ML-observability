@@ -1,5 +1,5 @@
 # This script trains the production Gradient Boosting model on our electricity demand data,
-# then saves a single artifact that the Flask API can load directly.
+# then saves a single artifact that the FastAPI backend can load directly.
 
 import argparse
 import json

@@ -1,104 +1,147 @@
 # We handle all our frontend HTML authentication views here—including user login,
 # signup, logout, and rendering the main user and forecasting dashboards.
 import logging
-from flask import Blueprint, request, render_template, redirect, url_for, flash, session
-from backend.views.forms import LoginForm, SignupForm
+from fastapi import APIRouter, Request, Depends, Form
+from fastapi.responses import RedirectResponse, HTMLResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
 from backend.infrastructure.auth_guard import page_login_required
 from backend.services.auth_service import AuthService
+from backend.models import get_db
+from backend.models.user import User
+from backend.views.forms import LoginForm, SignupForm
 
-auth_bp = Blueprint('auth', __name__)
+router = APIRouter()
 logger = logging.getLogger(__name__)
 
-#after request hook to disable browser caching on auth HTML pages,
-#after logout, the user cannot press “Back” and see a cached dashboard.
-@auth_bp.after_request
-def no_cache_auth_pages(response):
-    # Prevents browsers from caching sensitive account pages so logged-out users can't press 'Back' to view them.
-    is_auth_page = request.endpoint and request.endpoint.startswith('auth.')
-    is_html = response.content_type and 'text/html' in response.content_type
-    if is_auth_page and is_html:
-        response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-        response.headers['Pragma'] = 'no-cache'
+# Note: Jinja2Templates configuration should ideally happen at the app level, 
+# but for local usage within this router:
+templates = Jinja2Templates(directory="frontend/templates")
+
+def is_logged_in(request: Request) -> bool:
+    return 'user_id' in request.session
+
+def get_flashed_messages(request: Request):
+    # Retrieve and clear flash messages from session
+    if 'flashes' in request.session:
+        flashes = request.session.pop('flashes')
+        return flashes
+    return []
+
+def flash(request: Request, message: str, category: str = "info"):
+    # Add a flash message to the session
+    if 'flashes' not in request.session:
+        request.session['flashes'] = []
+    request.session['flashes'].append({"category": category, "message": message})
+
+
+@router.get('/login', response_class=HTMLResponse)
+async def login_get(request: Request):
+    if is_logged_in(request):
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+    form = LoginForm()
+    return templates.TemplateResponse(request=request, name="login.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+
+@router.post('/login', response_class=HTMLResponse)
+def login_post(
+    request: Request, 
+    db: Session = Depends(get_db),
+    username_or_email: str = Form(...),
+    password: str = Form(...),
+    remember_me: bool = Form(False)
+):
+    if is_logged_in(request):
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+        
+    username_or_email = username_or_email.strip()
+    
+    success, user, err_msg, err_code = AuthService.authenticate_user(db, username_or_email, password)
+    if success and user:
+        request.session['user_id'] = user.id
+        # In a real app with Starlette session middleware, permanent session max_age can be set globally
+        flash(request, 'Login successful!', 'success')
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+    else:
+        flash(request, err_msg or 'Invalid username/email or password.', 'error')
+
+    form = LoginForm()
+    # To show errors on the form in template (minimal version, since we don't bind formdata):
+    # form.username_or_email.data = username_or_email
+    return templates.TemplateResponse(request=request, name="login.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+
+
+@router.get('/signup', response_class=HTMLResponse)
+async def signup_get(request: Request):
+    if is_logged_in(request):
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+    form = SignupForm()
+    return templates.TemplateResponse(request=request, name="signup.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+
+
+@router.post('/signup', response_class=HTMLResponse)
+def signup_post(
+    request: Request, 
+    db: Session = Depends(get_db),
+    username: str = Form(...),
+    email: str = Form(...),
+    password: str = Form(...),
+    confirm_password: str = Form(...)
+):
+    if is_logged_in(request):
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+
+    form = SignupForm()
+
+    if password != confirm_password:
+        flash(request, 'Passwords must match.', 'error')
+        return templates.TemplateResponse(request=request, name="signup.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+
+    success, new_user, err_msg, err_code = AuthService.register_user(
+        db=db,
+        username=username,
+        email=email,
+        password=password
+    )
+    if success and new_user:
+        request.session['user_id'] = new_user.id
+        flash(request, 'Account created successfully! Welcome!', 'success')
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+    else:
+        flash(request, err_msg or 'Error creating account. Please try again.', 'error')
+
+    return templates.TemplateResponse(request=request, name="signup.html", context={"form": form, "get_flashed_messages": lambda: get_flashed_messages(request)})
+
+
+@router.get('/dashboard', response_class=HTMLResponse)
+async def dashboard(request: Request, current_user: User = Depends(page_login_required)):
+    response = templates.TemplateResponse(request=request, name="dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
+    # Disable cache for auth pages
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
     return response
 
 
-def is_logged_in():
-    # check if user is logged in
-    return 'user_id' in session
+@router.get('/forecasts', response_class=HTMLResponse)
+async def forecasts_dashboard(request: Request, current_user: User = Depends(page_login_required)):
+    response = templates.TemplateResponse(request=request, name="forecast_dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
 
 
-
-@auth_bp.route('/login', methods=['GET', 'POST'])
-def login():
-    if is_logged_in():
-        return redirect(url_for('auth.dashboard'))
-    # handle login form submission
-    form = LoginForm(request.form)
-    if request.method == 'POST' and form.validate():
-        # strip whitespace from username/email input
-        username_or_email = form.username_or_email.data.strip()
-        password = form.password.data
-        
-        success, user, err_msg, err_code = AuthService.authenticate_user(username_or_email, password)
-        if success and user:
-            session['user_id'] = user.id
-            session.permanent = form.remember_me.data
-            flash('Login successful!', 'success')
-            return redirect(url_for('auth.dashboard'))
-        else:
-            flash(err_msg or 'Invalid username/email or password.', 'error')
-    elif request.method == 'POST':
-        flash('Please check your form data and try again.', 'error')
-
-    return render_template('login.html', form=form)
+@router.get('/observability', response_class=HTMLResponse)
+async def observability_dashboard(request: Request, current_user: User = Depends(page_login_required)):
+    response = templates.TemplateResponse(request=request, name="observability_dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
 
 
-@auth_bp.route('/signup', methods=['GET', 'POST'])
-def signup():
-    if is_logged_in():
-        return redirect(url_for('auth.dashboard'))
-
-    form = SignupForm(request.form)
-    if request.method == 'POST' and form.validate():
-        success, new_user, err_msg, err_code = AuthService.register_user(
-            username=form.username.data,
-            email=form.email.data,
-            password=form.password.data
-        )
-        if success and new_user:
-            session['user_id'] = new_user.id
-            flash('Account created successfully! Welcome!', 'success')
-            return redirect(url_for('auth.dashboard'))
-        else:
-            flash(err_msg or 'Error creating account. Please try again.', 'error')
-    elif request.method == 'POST':
-        flash('Please check your form data and try again.', 'error')
-
-    return render_template('signup.html', form=form)
-
-
-@auth_bp.route('/dashboard')
-@page_login_required
-def dashboard(current_user):
-    return render_template('dashboard.html', current_user=current_user)
-
-
-@auth_bp.route('/forecasts')
-@page_login_required
-def forecasts_dashboard(current_user):
-    return render_template('forecast_dashboard.html', current_user=current_user)
-
-
-@auth_bp.route('/observability')
-@page_login_required
-def observability_dashboard(current_user):
-    return render_template('observability_dashboard.html', current_user=current_user)
-
-
-@auth_bp.route('/logout')
-def logout():
-    user_id = session.get('user_id')
-    session.clear()
+@router.get('/logout')
+async def logout(request: Request):
+    user_id = request.session.get('user_id')
+    request.session.clear()
     logger.info('Logout user_id=%s', user_id)
-    flash('You have been logged out successfully.', 'info')
-    return redirect(url_for('auth.login'))
+    flash(request, 'You have been logged out successfully.', 'info')
+    return RedirectResponse(url="/auth/login", status_code=303)

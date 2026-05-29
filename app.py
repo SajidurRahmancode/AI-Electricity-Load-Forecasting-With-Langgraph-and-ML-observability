@@ -1,47 +1,32 @@
-# We set up the main Flask application here, wiring up session authentication,
-# database connections, and core feature blueprints so everything runs smoothly.
 import os
 import logging
 import secrets
 import time
 import uuid
-from datetime import timedelta
-from flask import Flask, jsonify, request, session, redirect, url_for, make_response
-from flask_cors import CORS
-from werkzeug.exceptions import HTTPException
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
+
 from backend.infrastructure.logging_config import configure_logging
-
-from backend.models import db
-import backend.models.user
-import backend.models.forecast
+from backend.models import init_db
 from backend.controllers import api
-from backend.controllers.auth_controller import auth_bp
-
-IS_DB_READY = False
-DB_INIT_ERROR = None
+from backend.controllers.auth_controller import router as auth_bp
+from backend.infrastructure.auth_guard import RequiresLoginException
 
 load_dotenv()
 configure_logging()
 logger = logging.getLogger(__name__)
 
+IS_DB_READY = False
+DB_INIT_ERROR = None
 
-def _request_prefers_json() -> bool:
-    accept = (request.headers.get('Accept') or '').lower()
-    return (
-        request.path.startswith('/api/')
-        or request.is_json
-        or 'application/json' in accept
-    )
-
-
-def create_app():
-    app = Flask(__name__,
-                template_folder='frontend/templates',
-                static_folder='frontend/static')
-    CORS(app)
-
-    # Database configuration
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global IS_DB_READY, DB_INIT_ERROR
     DB_HOST = os.getenv('DB_HOST', 'localhost').strip()
     DB_PORT = os.getenv('DB_PORT', '3306').strip()
     DB_NAME = os.getenv('DB_NAME', 'electricity_load_db').strip()
@@ -51,9 +36,6 @@ def create_app():
     db_url = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
     logger.info("Database: %s@%s:%s/%s", DB_USER, DB_HOST, DB_PORT, DB_NAME)
 
-    # Ensure the database itself exists before SQLAlchemy connects to it.
-    # MySQL raises OperationalError 1049 if the DB doesn't exist; this block
-    # handles a fresh environment without requiring a separate init step.
     try:
         import pymysql
         _conn = pymysql.connect(
@@ -72,145 +54,117 @@ def create_app():
     except Exception as _e:
         logger.warning("Could not auto-create database '%s': %s", DB_NAME, _e)
 
-    app.config['SQLALCHEMY_DATABASE_URI'] = db_url
-    app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
-        "connect_args": {"connect_timeout": 30},
-        "pool_pre_ping": True,
-        "pool_recycle": 280,
+    init_db(db_url, {"pool_pre_ping": True, "pool_recycle": 280})
+    
+    try:
+        from backend.models import engine, Base
+        import backend.models.user
+        import backend.models.forecast
+        Base.metadata.create_all(bind=engine)
+        IS_DB_READY = True
+        DB_INIT_ERROR = None
+        logger.info("Database tables synchronized")
+    except Exception as e:
+        DB_INIT_ERROR = f"{type(e).__name__}: {e}"
+        logger.error("Database init failed: %s", DB_INIT_ERROR)
+        
+    yield
+    # Shutdown
+
+app_env = os.getenv('APP_ENV', 'development').strip().lower()
+is_production = app_env in {'production', 'staging'}
+
+def resolve_secret(env_name: str, display_name: str) -> str:
+    value = (os.getenv(env_name) or '').strip()
+    if value:
+        return value
+    if is_production:
+        raise RuntimeError(f"Missing required secret: {env_name}")
+    generated = secrets.token_urlsafe(48)
+    logger.warning("%s not set; generated ephemeral secret for this process.", env_name)
+    return generated
+
+secret_key = resolve_secret('FASTAPI_SECRET_KEY', 'Session secret')
+
+app = FastAPI(lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=secret_key,
+    max_age=7 * 24 * 60 * 60, # 7 days
+)
+
+# We check if the static directory exists before mounting to avoid errors if it's missing
+if os.path.isdir("frontend/static"):
+    app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
+
+app.include_router(api, prefix="/api")
+app.include_router(auth_bp, prefix="/auth")
+
+@app.get("/")
+def index(request: Request):
+    if 'user_id' in request.session:
+        return RedirectResponse(url="/auth/dashboard", status_code=303)
+    return RedirectResponse(url="/auth/login", status_code=303)
+
+@app.exception_handler(RequiresLoginException)
+async def requires_login_exception_handler(request: Request, exc: RequiresLoginException):
+    return RedirectResponse(url="/auth/login", status_code=303)
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    trace_id = uuid.uuid4().hex
+    wants_json = request.url.path.startswith('/api/') or 'application/json' in (request.headers.get('accept') or '')
+    
+    logger.error("GLOBAL 500 trace_id=%s: %s", trace_id, str(exc), exc_info=True)
+    payload = {
+        "error": "Internal Server Error",
+        "message": "An unexpected server error occurred.",
+        "trace_id": trace_id,
     }
+    if wants_json:
+        return JSONResponse(status_code=500, content=payload)
+    return HTMLResponse(f"<h1>500 Internal Server Error</h1><p>An unexpected server error occurred.</p><p>trace_id: {trace_id}</p>", status_code=500)
 
-    # Secrets
-    app_env = os.getenv('APP_ENV', 'development').strip().lower()
-    is_production = app_env in {'production', 'staging'}
+@app.middleware("http")
+async def add_process_time_header_and_log(request: Request, call_next):
+    start_time = time.time()
+    
+    # DB Readiness check for non-static routes
+    if not request.url.path.startswith('/static') and request.url.path != '/health' and request.url.path != '/api/health':
+        if not IS_DB_READY and (request.url.path.startswith('/api/') or request.method == 'POST'):
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "Service Temporarily Unavailable",
+                    "message": "Database is initializing. Please try again shortly.",
+                }
+            )
 
-    def resolve_secret(env_name: str, display_name: str) -> str:
-        value = (os.getenv(env_name) or '').strip()
-        if value:
-            return value
-        if is_production:
-            raise RuntimeError(f"Missing required secret: {env_name}")
-        generated = secrets.token_urlsafe(48)
-        logger.warning("%s not set; generated ephemeral secret for this process.", env_name)
-        return generated
-
-    app.config['APP_ENV'] = app_env
-    app.config['SECRET_KEY'] = resolve_secret('FLASK_SECRET_KEY', 'Flask session secret')
-    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
-
-    # Extensions
-    db.init_app(app)
-
-    # DB table sync
-    with app.app_context():
-        try:
-            db.create_all()
-            global IS_DB_READY, DB_INIT_ERROR
-            IS_DB_READY = True
-            DB_INIT_ERROR = None
-            logger.info("Database tables synchronized")
-        except Exception as e:
-            DB_INIT_ERROR = f"{type(e).__name__}: {e}"
-            logger.error("Database init failed: %s", DB_INIT_ERROR)
-
-    # Context processors
-    @app.context_processor
-    def inject_current_user():
-        from backend.models.user import User
-        current_user = None
-        if 'user_id' in session:
-            try:
-                current_user = db.session.get(User, session['user_id'])
-            except Exception:
-                pass
-        return dict(current_user=current_user)
-
-    # Blueprints
-    app.register_blueprint(api, url_prefix='/api')
-    app.register_blueprint(auth_bp, url_prefix='/auth')
-
-    @app.route('/')
-    def index():
-        if 'user_id' in session:
-            return redirect(url_for('auth.dashboard'))
-        return redirect(url_for('auth.login'))
-
-    @app.route('/favicon.ico')
-    def favicon():
-        favicon_path = os.path.join(app.static_folder, 'favicon.ico')
-        if os.path.exists(favicon_path):
-            return app.send_static_file('favicon.ico')
-        return make_response('', 204)
-
-    @app.errorhandler(Exception)
-    def handle_exception(e):
-        trace_id = uuid.uuid4().hex
-        wants_json = _request_prefers_json()
-
-        if isinstance(e, HTTPException):
-            status_code = int(e.code or 500)
-            payload = {
-                "error": e.name or "HTTP Error",
-                "message": e.description or "Request failed.",
-                "trace_id": trace_id,
-                "status_code": status_code,
-            }
-            logger.warning("HTTP error %s %s: %s", status_code, request.path, payload["message"])
-            if wants_json:
-                return jsonify(payload), status_code
-            return f"<h1>{status_code} {payload['error']}</h1><p>{payload['message']}</p>", status_code
-
-        logger.error("GLOBAL 500 trace_id=%s: %s", trace_id, str(e), exc_info=True)
-
-        payload = {
-            "error": "Internal Server Error",
-            "message": "An unexpected server error occurred.",
-            "trace_id": trace_id,
-        }
-
-        if wants_json:
-            return jsonify(payload), 500
-
-        return f"<h1>500 Internal Server Error</h1><p>An unexpected server error occurred.</p><p>trace_id: {trace_id}</p>", 500
-
-    @app.before_request
-    def _log_request_start():
-        request._start_time = time.time()
-
-    @app.after_request
-    def _log_request_end(response):
-        if not request.path.startswith('/static'):
-            elapsed = (time.time() - getattr(request, '_start_time', time.time())) * 1000
-            logger.info("<<< %s %s -> %d (%.1fms)", request.method, request.path, response.status_code, elapsed)
-        return response
-
-    @app.before_request
-    def check_db_ready():
-        if request.path.startswith('/static') or request.path == '/health':
-            return
-        if not IS_DB_READY and (request.path.startswith('/api/') or request.method == 'POST'):
-            return jsonify({
-                "error": "Service Temporarily Unavailable",
-                "message": "Database is initializing. Please try again shortly.",
-            }), 503
-
-    @app.route('/health')
-    def health():
-        status_code = 200 if IS_DB_READY else 503
-        return jsonify({"status": "ok" if IS_DB_READY else "degraded", "db_ready": IS_DB_READY}), status_code
-
-    return app
-
-
-app = create_app()
+    response = await call_next(request)
+    
+    if not request.url.path.startswith('/static'):
+        process_time = (time.time() - start_time) * 1000
+        logger.info("<<< %s %s -> %d (%.1fms)", request.method, request.url.path, response.status_code, process_time)
+        
+    return response
 
 if __name__ == '__main__':
-    debug_val = os.getenv('APP_DEBUG', os.getenv('FLASK_DEBUG', 'true'))
+    import uvicorn
+    debug_val = os.getenv('APP_DEBUG', 'true')
     debug_mode = str(debug_val).strip().lower() in {'1', 'true', 'yes', 'on'}
 
-    logger.info("Starting AI Electricity Load Forecasting POC")
+    logger.info("Starting AI Electricity Load Forecasting POC (FastAPI)")
     logger.info("Web:      http://localhost:5000")
     logger.info("Auth:     http://localhost:5000/auth/login")
     logger.info("Forecast: http://localhost:5000/auth/forecasts")
 
-    app.run(debug=debug_mode, port=5000, host='0.0.0.0')
+    uvicorn.run("app:app", host="0.0.0.0", port=5000, reload=debug_mode)

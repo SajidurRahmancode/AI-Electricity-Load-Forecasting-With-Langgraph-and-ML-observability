@@ -6,8 +6,8 @@ from __future__ import annotations
 import logging
 from typing import Optional, Tuple
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
-from backend.models import db
 from backend.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ class AuthService:
 
     @staticmethod
     def authenticate_user(
-        username_or_email: str, password: str
+        db: Session, username_or_email: str, password: str
     ) -> Tuple[bool, Optional[User], Optional[str], Optional[str]]:
         # Checks if the provided username or email matches an active account and verifies the password securely.
         username_or_email = username_or_email.strip()
@@ -26,7 +26,7 @@ class AuthService:
             return False, None, "Username/email and password are required.", "missing_fields"
 
         try:
-            user = User.query.filter(
+            user = db.query(User).filter(
                 (User.username == username_or_email) | (User.email == username_or_email)
             ).first()
 
@@ -43,7 +43,7 @@ class AuthService:
 
     @staticmethod
     def register_user(
-        username: str, email: str, password: str
+        db: Session, username: str, email: str, password: str
     ) -> Tuple[bool, Optional[User], Optional[str], Optional[str]]:
         # Validates that a new username and email are unique before hashing the password and committing the account.
         username = username.strip()
@@ -53,7 +53,7 @@ class AuthService:
             return False, None, "Username, email, and password are required.", "missing_fields"
 
         try:
-            existing_user = User.query.filter(
+            existing_user = db.query(User).filter(
                 (User.username == username) | (User.email == email)
             ).first()
             if existing_user:
@@ -65,17 +65,17 @@ class AuthService:
             new_user = User(username=username, email=email)
             new_user.set_password(password)
 
-            db.session.add(new_user)
-            db.session.commit()
+            db.add(new_user)
+            db.commit()
             logger.info("New user registered successfully: user_id=%s", new_user.id)
             return True, new_user, None, None
 
         except IntegrityError as exc:
-            db.session.rollback()
+            db.rollback()
             logger.warning("Signup integrity error: %s", exc)
             return False, None, "Username or email already registered.", "duplicate_account"
 
         except Exception as exc:
-            db.session.rollback()
+            db.rollback()
             logger.error("Signup DB error: %s", exc, exc_info=True)
             return False, None, "Error creating account. Please try again.", "db_error"

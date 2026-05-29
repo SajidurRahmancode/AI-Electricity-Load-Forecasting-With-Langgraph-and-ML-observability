@@ -1,10 +1,10 @@
 # AI Electricity Load Forecasting (LangGraph + ML Observability)
 
-Production-focused Flask web application for electricity load forecasting featuring a minimal LangGraph orchestration layer, a staged feature engineering pipeline, real-time MLOps observability, and request-level tracing.
+Production-focused FastAPI web application for electricity load forecasting featuring a minimal LangGraph orchestration layer, a staged feature engineering pipeline, real-time MLOps observability, and request-level tracing.
 
 ## Current Architecture Snapshot
 
-- **Backend Framework**: Flask (Strict MVC-style modular structure)
+- **Backend Framework**: FastAPI (Strict MVC-style modular structure)
 - **Forecast Orchestration**: LangGraph StateGraph (Minimal 1-node workflow)
 - **Pipeline Execution**: `ForecastPipeline`
 - **Model Service Layer**: `ElectricityModelService`

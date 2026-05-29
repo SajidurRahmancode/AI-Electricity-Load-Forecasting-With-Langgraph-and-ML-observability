@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Sign Up - Flask Auth App{% endblock %}
+{% block title %}Sign Up - FastAPI Auth App{% endblock %}
 
 {% block content %}
 <div class="auth-container">
@@ -10,7 +10,7 @@
             <p>Create a new account to get started.</p>
         </div>
 
-        <form method="POST" action="{{ url_for('auth.signup') }}">
+        <form method="POST" action="{{ url_for('signup_post') }}">
             
             <div class="mb-3">
                 {{ form.username.label(class="form-label") }}
@@ -88,7 +88,7 @@
         <div class="auth-footer">
             <p class="mb-0">
                 Already have an account? 
-                <a href="{{ url_for('auth.login') }}" class="text-decoration-none fw-bold">
+                <a href="{{ url_for('login_get') }}" class="text-decoration-none fw-bold">
                     Sign in here
                 </a>
             </p>

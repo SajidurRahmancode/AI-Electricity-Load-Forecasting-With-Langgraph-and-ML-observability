@@ -1,20 +1,21 @@
 # We define our database models here for storing electricity load predictions and their full audit trails.
 
 from datetime import datetime
-from backend.models import db
+from sqlalchemy import Column, Integer, String, DateTime, Float, ForeignKey
+from backend.models import Base
 
 
-class LoadForecast(db.Model):
+class LoadForecast(Base):
     # Stores a single predicted electricity load value for a specific location and timeframe.
     __tablename__ = 'load_forecast'
 
-    id = db.Column(db.Integer, primary_key=True)
-    location = db.Column(db.String(100), nullable=False, index=True)
-    forecast_datetime = db.Column(db.DateTime, nullable=False, index=True)
-    horizon_hours = db.Column(db.Integer, nullable=False, default=24)
-    method = db.Column(db.String(64), nullable=False)
-    predicted_load_mw = db.Column(db.Float, nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    id = Column(Integer, primary_key=True)
+    location = Column(String(100), nullable=False, index=True)
+    forecast_datetime = Column(DateTime, nullable=False, index=True)
+    horizon_hours = Column(Integer, nullable=False, default=24)
+    method = Column(String(64), nullable=False)
+    predicted_load_mw = Column(Float, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
         # Packages the forecast record into a standard dictionary for our JSON API responses.
@@ -29,21 +30,21 @@ class LoadForecast(db.Model):
         }
 
 
-class LoadForecastAudit(db.Model):
+class LoadForecastAudit(Base):
     # Maintains an immutable audit log linking every forecast back to the exact model version and user that ran it.
 
     __tablename__ = 'load_forecast_audit'
 
-    id = db.Column(db.Integer, primary_key=True)
-    forecast_id = db.Column(db.Integer, db.ForeignKey('load_forecast.id'), nullable=False, unique=True, index=True)
-    region = db.Column(db.String(100), nullable=False, index=True)
-    model_path = db.Column(db.String(255), nullable=True)
-    model_version = db.Column(db.String(64), nullable=True)
-    features_hash = db.Column(db.String(64), nullable=True, index=True)
-    request_fingerprint = db.Column(db.String(64), nullable=True, index=True)
-    actor_type = db.Column(db.String(32), nullable=False, default='session_user')
-    actor_id = db.Column(db.Integer, nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    id = Column(Integer, primary_key=True)
+    forecast_id = Column(Integer, ForeignKey('load_forecast.id'), nullable=False, unique=True, index=True)
+    region = Column(String(100), nullable=False, index=True)
+    model_path = Column(String(255), nullable=True)
+    model_version = Column(String(64), nullable=True)
+    features_hash = Column(String(64), nullable=True, index=True)
+    request_fingerprint = Column(String(64), nullable=True, index=True)
+    actor_type = Column(String(32), nullable=False, default='session_user')
+    actor_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
         # Packages the audit record into a clean dictionary for compliance and monitoring dashboards.

@@ -2,18 +2,20 @@
 
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime
-from backend.models import db
+from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from backend.models import Base
 
 
-class User(db.Model):
+class User(Base):
     # Represents an active user account complete with unique contact details and encrypted credentials.
+    __tablename__ = 'user'
 
-    id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(80), unique=True, nullable=False)
-    email = db.Column(db.String(120), unique=True, nullable=False)
-    password_hash = db.Column(db.String(256), nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    is_active = db.Column(db.Boolean, default=True)
+    id = Column(Integer, primary_key=True)
+    username = Column(String(80), unique=True, nullable=False)
+    email = Column(String(120), unique=True, nullable=False)
+    password_hash = Column(String(256), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    is_active = Column(Boolean, default=True)
 
     def set_password(self, password):
         # Encrypts a plaintext password using salted PBKDF2-SHA256 before storing it.
