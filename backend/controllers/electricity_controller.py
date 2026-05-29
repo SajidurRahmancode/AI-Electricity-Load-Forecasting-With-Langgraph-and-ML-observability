@@ -69,10 +69,12 @@ async def forecast_electricity_load(
             method = result.get('method', 'electricity_model_pkl')
             model_path = model_info.get('model_type', 'unknown')
             model_version = model_info.get('version', '1.0')
+            trace_id = result.get('orchestration_trace', {}).get('trace_id')
             
             for item in hourly_series:
                 dt_str = item.get('datetime')
                 load_mw = item.get('load_mw')
+                features_hash = item.get('features_hash')
                 
                 if not dt_str or load_mw is None:
                     continue
@@ -92,6 +94,8 @@ async def forecast_electricity_load(
                     region=location,
                     model_path=model_path,
                     model_version=model_version,
+                    features_hash=features_hash,
+                    request_fingerprint=trace_id,
                     actor_id=current_user.id
                 )
                 db.add(audit)

@@ -68,6 +68,7 @@ class PredictionResponse:
     uncertainty_band: Optional[UncertaintyBandPayload] = None
     metrics: ModelMetricsPayload = field(default_factory=ModelMetricsPayload)
     artifact_info: ArtifactInfoPayload = field(default_factory=ArtifactInfoPayload)
+    features_hash: Optional[str] = None
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -265,6 +266,14 @@ class ElectricityModelService:
                     f"Missing required features: {missing_cols}"
                 )
 
+            # Compute features hash for ML Observability audit logs
+            import hashlib
+            import json
+            feature_dict = df[feature_names].iloc[0].to_dict()
+            # Convert values to floats/strings so they are JSON serializable
+            serializable_features = {k: float(v) if pd.notnull(v) and isinstance(v, (int, float)) else str(v) for k, v in feature_dict.items()}
+            features_hash = hashlib.sha256(json.dumps(serializable_features, sort_keys=True).encode()).hexdigest()
+
             pred = float(art["pipeline"].predict(df[feature_names])[0])
 
             metrics_payload = art.get("test_metrics", {})
@@ -298,6 +307,7 @@ class ElectricityModelService:
                     model_region=art.get("region", DEFAULT_PARAMS.location),
                     model_path=model_path,
                 ),
+                features_hash=features_hash,
                 error=None,
             )
             return res.to_dict()

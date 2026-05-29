@@ -190,11 +190,13 @@ class ForecastPipeline:
 
             if pred["success"]:
                 load_mw = pred["predicted_load_mw"]
+                features_hash = pred.get("features_hash")
                 self._state.results.append(load_mw)
                 self._state.slot_details.append(pred)
                 self._state.hourly_series.append({
                     "datetime": dt.isoformat(),
                     "load_mw":  round(load_mw, 2),
+                    "features_hash": features_hash,
                 })
 
     #  Stage 3: Aggregation 
