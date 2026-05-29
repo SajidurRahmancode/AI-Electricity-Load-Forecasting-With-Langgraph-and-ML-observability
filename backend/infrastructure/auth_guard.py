@@ -26,7 +26,7 @@ def require_auth(f):
 
 def page_login_required(f):
     # Protects our frontend HTML pages by redirecting unauthenticated visitors directly to the login screen.
-
+    # Additionally, it fetches the current user from the database and passes it to the view function for personalized content rendering.
     @wraps(f)
     def decorated(*args, **kwargs):
         if 'user_id' not in session:
