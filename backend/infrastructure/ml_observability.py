@@ -1,5 +1,6 @@
-# We handle machine learning prediction tracing and performance monitoring here. Every forecast
-# is logged to structured JSONL files while an in-memory window tracks real-time dashboard metrics.
+# This module defines a thread-safe MLOps observability service that tracks detailed traces of each electricity load prediction request, 
+# including timing, model used, confidence scores, and any errors. Traces are logged to a JSONL file for persistence, 
+# while a rolling in-memory window of recent predictions is maintained to compute live dashboard metrics like latency percentiles and success rates.
 
 import collections
 import os
@@ -18,7 +19,8 @@ logger = logging.getLogger(__name__)
 LOG_DIR  = "logs"
 LOG_FILE = os.path.join(LOG_DIR, "ml_predictions.jsonl")
 
-#
+
+# Confidence score mapping for categorical confidence levels to numeric values
 class ConfidenceScoreMapping(float, Enum):
     VERY_HIGH = 0.95
     HIGH = 0.80
@@ -27,6 +29,7 @@ class ConfidenceScoreMapping(float, Enum):
     VERY_LOW = 0.20
 
 
+# Data classes for structured trace and dashboard metrics
 @dataclass
 class TraceSummaryPayload:
     trace_id: str
@@ -44,7 +47,9 @@ class TraceSummaryPayload:
         from dataclasses import asdict
         return asdict(self)
 
-
+# this dataclass represents a single entry in our rolling metrics window, 
+# which we use to compute live dashboard metrics without having to read the entire log file. 
+# Each entry captures the duration, confidence, success status, method used, and timestamp of a prediction request.
 @dataclass
 class WindowMetricEntry:
     duration_ms: Optional[float]
@@ -96,7 +101,7 @@ class DashboardMetricsResponse:
 # Trace dataclass
 @dataclass
 class PredictionTrace:
-    """Full trace for one prediction request."""
+    # Full trace for one prediction request.
 
     trace_id:   str
     location:   str
@@ -120,12 +125,12 @@ class PredictionTrace:
     agent_traces: List[Dict] = field(default_factory=list)
 
     def finish(self) -> None:
-        """Stamp ``end_time`` and compute ``duration_ms`` from ``start_time``."""
+       # Stamp ``end_time`` and compute ``duration_ms`` from ``start_time``.
         self.end_time   = time.time()
         self.duration_ms = round((self.end_time - self.start_time) * 1000, 2)
 
     def to_summary(self) -> Dict:
-        """Return a lightweight summary dict for dashboard display and JSONL logging."""
+       # Return a lightweight summary dict for dashboard display and JSONL logging.
         payload = TraceSummaryPayload(
             trace_id=self.trace_id,
             location=self.location,
@@ -145,19 +150,17 @@ class PredictionTrace:
 # Observability service
 
 class MLObservabilityService:
-    """
-    Thread-safe MLOps observability for the electricity prediction system.
-    """
+    
+    #Thread-safe MLOps observability for the electricity prediction system.
+
 
     WINDOW_SIZE = 1000
-
+    # This class provides a thread-safe MLOps observability service for our electricity prediction system. 
+    # It tracks detailed traces of each prediction request, including timing, model used, confidence scores, and any errors. 
+    # Traces are logged to a JSONL file for persistence, while a rolling in-memory window of recent predictions is maintained to compute 
+    # live dashboard metrics like latency percentiles and success rates.
     def __init__(self, log_file: str = LOG_FILE) -> None:
-        """Initialize the observability service.
-
-        Args:
-            log_file: Path to the JSONL trace log file.  The parent directory
-                is created automatically if it does not exist.
-        """
+       
         self._log_file = log_file
         self._lock     = threading.Lock()
 
