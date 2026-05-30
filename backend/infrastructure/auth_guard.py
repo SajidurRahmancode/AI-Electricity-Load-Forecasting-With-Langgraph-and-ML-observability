@@ -1,4 +1,4 @@
-# We maintain our core authentication dependencies here, keeping session access checks
+# maintaining our core authentication dependencies here, keeping session access checks
 # consistent and centralized across both our JSON APIs and frontend HTML pages.
 
 import logging
@@ -17,7 +17,7 @@ class RequiresLoginException(Exception):
 
 def require_auth(request: Request, db: Session = Depends(get_db)) -> User:
     # Secures our JSON API endpoints by verifying that the incoming request has a valid active session.
-    user_id = request.session.get('user_id')
+    user_id = request.session.get('user_id')  #returns none if doesnt exist
     if not user_id:
         logger.debug("Unauthenticated request to API")
         raise HTTPException(status_code=401, detail="Authentication required")

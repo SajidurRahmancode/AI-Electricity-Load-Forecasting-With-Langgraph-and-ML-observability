@@ -1,4 +1,4 @@
-# We set up our central application logging here, automatically switching between verbose
+# set up our central application logging here, automatically switching between verbose
 # debug output during development and streamlined console warnings for production.
 
 from __future__ import annotations
@@ -11,8 +11,9 @@ _LOGGING_LOCK = threading.Lock()
 _LOGGING_CONFIGURED = False
 
 _LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")
-
+# Log format includes timestamp, log level, logger name, source file and line number, and the message itself.
 _FMT = "%(asctime)s [%(levelname)s] %(name)s (%(filename)s:%(lineno)d): %(message)s"
+# Date format for logs: year month day hour minute second
 _DATE_FMT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -24,7 +25,8 @@ def _is_dev() -> bool:
 def configure_logging() -> None:
     # Configures our root loggers safely and idempotently so we never get duplicate log entries.
     global _LOGGING_CONFIGURED
-
+    # We use a lock to ensure that even if multiple threads call configure_logging at 
+    # the same time, we only set up logging once.
     with _LOGGING_LOCK:
         if _LOGGING_CONFIGURED:
             return

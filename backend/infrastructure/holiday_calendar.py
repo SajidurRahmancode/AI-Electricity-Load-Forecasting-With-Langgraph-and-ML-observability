@@ -1,5 +1,5 @@
-# We define our Japanese calendar rules here, tracking major school breaks and national holidays
-# that act as exogenous factors in our electricity load forecasting models.
+# This module provides utility functions to determine if a given date falls within major Japanese school breaks 
+# or public holiday windows, which are critical for accurately modeling electricity demand patterns.
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ def is_school_break(day: date) -> bool:
 
     year = day.year
     ranges = [
-        (date(year, 7, 20), date(year, 8, 31)),
-        (date(year, 12, 24), date(year + 1, 1, 7)),
-        (date(year, 3, 20), date(year, 4, 7)),
+        (date(year, 7, 20), date(year, 8, 31)), # Summer break
+        (date(year, 12, 24), date(year + 1, 1, 7)), # Winter break
+        (date(year, 3, 20), date(year, 4, 7)),# Spring break
     ]
     return _is_date_in_ranges(day, ranges)
 
@@ -28,9 +28,9 @@ def is_major_public_holiday_window(day: date) -> bool:
 
     year = day.year
     ranges = [
-        (date(year, 1, 1), date(year, 1, 3)),
-        (date(year, 4, 29), date(year, 5, 5)),
-        (date(year, 8, 13), date(year, 8, 16)),
-        (date(year, 12, 29), date(year, 12, 31)),
+        (date(year, 1, 1), date(year, 1, 3)), # New Year's holidays
+        (date(year, 4, 29), date(year, 5, 5)), # Golden Week
+        (date(year, 8, 13), date(year, 8, 16)), # Obon
+        (date(year, 12, 29), date(year, 12, 31)), # Year-end holidays
     ]
     return _is_date_in_ranges(day, ranges)

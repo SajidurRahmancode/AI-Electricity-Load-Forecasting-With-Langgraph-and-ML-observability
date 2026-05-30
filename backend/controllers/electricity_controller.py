@@ -20,6 +20,8 @@ router = APIRouter()
 
 @router.post('/forecast/electricity-orchestrated')
 @router.post('/forecast/electricity')
+# This endpoint triggers our electricity load forecasting workflow, 
+# which is orchestrated by LangGraph to handle complex multi-step processes including data retrieval, feature engineering, model inference, and result aggregation.
 async def forecast_electricity_load(
     request: Request,
     data: dict = Body(default={}),
@@ -111,6 +113,8 @@ async def forecast_electricity_load(
 
 
 @router.get('/electricity/model-status')
+# This endpoint provides real-time health and availability status of our electricity forecasting model, 
+# along with metadata about the current model version and training data.
 async def electricity_model_status(current_user: User = Depends(require_auth)):
     # Returns current health status, availability, and training metadata for our electricity forecasting model.
     try:
@@ -130,6 +134,7 @@ async def electricity_model_status(current_user: User = Depends(require_auth)):
 
 
 @router.get('/observability/metrics')
+# This endpoint returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
 def ml_observability_metrics(db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
     # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
     from backend.infrastructure.ml_observability import observability

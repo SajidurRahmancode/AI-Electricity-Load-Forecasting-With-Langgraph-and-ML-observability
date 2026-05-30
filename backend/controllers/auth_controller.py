@@ -140,6 +140,7 @@ def signup_post(
 
 
 @router.get('/dashboard', response_class=HTMLResponse)
+# The main user dashboard, protected by our page_login_required dependency to ensure only authenticated users can access it.
 async def dashboard(request: Request, current_user: User = Depends(page_login_required)):
     response = templates.TemplateResponse(request=request, name="dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
     # Disable cache for auth pages
@@ -149,6 +150,7 @@ async def dashboard(request: Request, current_user: User = Depends(page_login_re
 
 
 @router.get('/forecasts', response_class=HTMLResponse)
+# The forecasting dashboard, also protected by page_login_required to ensure only logged-in users can access it.
 async def forecasts_dashboard(request: Request, current_user: User = Depends(page_login_required)):
     response = templates.TemplateResponse(request=request, name="forecast_dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -157,6 +159,7 @@ async def forecasts_dashboard(request: Request, current_user: User = Depends(pag
 
 
 @router.get('/observability', response_class=HTMLResponse)
+# The observability dashboard, also protected by page_login_required to ensure only logged-in users can access it.
 async def observability_dashboard(request: Request, current_user: User = Depends(page_login_required)):
     response = templates.TemplateResponse(request=request, name="observability_dashboard.html", context={"current_user": current_user, "get_flashed_messages": lambda: get_flashed_messages(request)})
     response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -165,6 +168,7 @@ async def observability_dashboard(request: Request, current_user: User = Depends
 
 
 @router.get('/logout')
+# Logs the user out by clearing their session and redirecting them to the login page with a flash message confirming the logout.
 async def logout(request: Request):
     user_id = request.session.get('user_id')
     request.session.clear()
