@@ -92,3 +92,10 @@ start_backend.ps1
 start_app.bat
 Correct_Sample_overleaf.pdf
 /Overleaf tex
+
+# Additional docs and tests removed from history
+LangGraph_overview.md
+CURL_TESTS.md
+viva_test_guide.md
+STARTUP_GUIDE.md
+run_poc_tests.py
