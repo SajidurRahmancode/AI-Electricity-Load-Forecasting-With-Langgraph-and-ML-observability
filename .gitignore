@@ -125,3 +125,12 @@ sample_text.txt
 /Overleaf tex/Sample with correct format image version
 /Overleaf tex/_archive_assets
 /Overleaf tex/pdf's image version
+
+# Removed files to not be tracked
+cross_check.py
+start_backend.sh
+tests/
+start_backend.ps1
+start_app.bat
+Correct_Sample_overleaf.pdf
+/Overleaf tex
