@@ -136,15 +136,8 @@ python run_poc_tests.py
 ---
 
 ## Documentation Index
-
-- **LangGraph Architecture**: `LangGraph_overview.md`
-- **Startup & Smoke Checks**: `STARTUP_GUIDE.md`
-- **cURL API Checks**: `CURL_TESTS.md`
 - **Data Inventory**: `data/README.md`
 - **Frontend Notes**: `frontend/README.md`
 
 ---
 
-## Notes
-
-Some files in `Overleaf tex/` and historical planning reports are intentionally retained for traceability and may describe previous phases. Use this `README.md` and `LangGraph_overview.md` as the definitive source-of-truth for active runtime behavior.
