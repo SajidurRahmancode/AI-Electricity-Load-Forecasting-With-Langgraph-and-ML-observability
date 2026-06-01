@@ -1,5 +1,4 @@
 # Virtual Environments
-flasking/
 .venv/
 venv/
 env/
@@ -24,20 +23,12 @@ __pycache__/
 
 # Database Files
 *.db
-*.sqlite
-*.sqlite3
 database.db
-/data/vector_db/
-/data/jma_chroma/
-/data/jma_raw/jma_*.json
 /data/.tmp_models
 
 # Logs
 logs/
 *.log
-pip-log.txt
-pip-delete-this-directory.txt
-
 # IDE Files
 .vscode/
 .idea/
@@ -53,12 +44,9 @@ pip-delete-this-directory.txt
 .Trashes
 ehthumbs.db
 Thumbs.db
-image.png
 
-# Upload Directories
-uploads/
-static/uploads/
-instance/
+
+
 
 # Testing & Artifacts
 .coverage
@@ -68,11 +56,8 @@ instance/
 nosetests.xml
 coverage.xml
 *.cover
-.hypothesis/
 cookies.txt
 .tmp_*
-langchain_test_results.json
-week4_ensemble_test_results.json
 
 # Distribution / Packaging
 build/
@@ -97,31 +82,7 @@ start_backend.ps1
 start_backend.sh
 start_app.bat
 start_app.ps1
-generate_docs.py
 frontend/README.md
-/experiments
 
-Overleaf tex.zip
-/docs/diagrams
-Overleaf.pdf
-Overleaf tex (2).zip
-/test_screenshots
-/.claude
-.claude/settings.local.json
-.claude/settings.local.json
-*.pdf
-Overleaf tex (3).zip
-MVC_REFACTORING_PLAN.md
-/graphify-out
-nul
-.graphify_uncached.txt
-/docs
-/reducing_code
-/reducing_code
-/scratch
-/graphify-out-backup-20260505-011151
-sample_text.txt
-/Overleaf tex/my pdf image version
-/Overleaf tex/Sample with correct format image version
-/Overleaf tex/_archive_assets
-/Overleaf tex/pdf's image version
+/Overleaf tex
+Correct_Sample_overleaf.pdf
