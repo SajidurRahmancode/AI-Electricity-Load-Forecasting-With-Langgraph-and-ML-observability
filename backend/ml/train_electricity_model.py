@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Optional
 
 import joblib
+import os
+import sys
 from sklearn.preprocessing import StandardScaler
+
+# Add the project root to sys.path so we can import backend modules
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
 from backend.ml.data_loader import load_training_dataframe
 from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
