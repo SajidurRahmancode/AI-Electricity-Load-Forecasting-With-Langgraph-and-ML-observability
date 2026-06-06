@@ -38,7 +38,8 @@ class SyntheticDayWeather:
         from dataclasses import asdict
         return asdict(self)
 
-
+# We use a deterministic climate lookup table for Japan to simulate realistic, seasonally-accurate weather patterns without needing live API or database calls. 
+# This ensures our test suite remains 100% reliable and reproducible.
 _JAPAN_CLIMATE: Dict[int, MonthlyClimateNormal] = {
     1:  MonthlyClimateNormal( 5.0, 8.0, 52.0, 3.2, 5.0,  2.0, 4.0),   # Jan — cold, dry
     2:  MonthlyClimateNormal( 6.0, 8.0, 54.0, 3.8, 5.5,  3.0, 4.0),   # Feb

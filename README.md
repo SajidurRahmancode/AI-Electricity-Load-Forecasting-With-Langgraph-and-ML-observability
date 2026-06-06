@@ -84,17 +84,26 @@ Overleaf tex/     # Thesis/report source files retained for traceability
 ---
 
 ## Core Operational Scripts
+### activate venv 
+.\.venv\Scripts\Activate.ps1
 
 ### 1. Ingest Raw TEPCO Data & Build Training CSV
 Scans `data/tepco real data/`, decodes Shift-JIS files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv` (1-time execution):
 ```powershell
 python backend\scripts\build_tepco_dataset.py
+
+.\.venv\Scripts\python.exe backend/scripts/merge_tepco_data.py
+
+
 ```
 
 ### 2. Train GradientBoosting Model
 Trains the core scikit-learn regressor pipeline using the multi-year real dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
 ```powershell
-python -m backend.ml.train_electricity_model --force-overwrite
+python -m backend.ml.train_electricity_model --force-overwrite  #--force-overwrite is to overwrite the existing model regerdless of score
+
+.\.venv\Scripts\python.exe backend/ml/train_electricity_model.py
+
 ```
 
 ### 3. Run Standalone Test Runner
@@ -139,5 +148,7 @@ python run_poc_tests.py
 - **Data Inventory**: `data/README.md`
 - **Frontend Notes**: `frontend/README.md`
 
+## Tepco data Main source
+https://www4.tepco.co.jp/en/forecast/html/download_year-e.html
 ---
 
