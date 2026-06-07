@@ -102,6 +102,8 @@ class ModelArtifactLoader:
                 key=lambda x: -x[1],
             )[:10]
         )
+        # We return a structured dictionary of model metadata, including availability, performance metrics, and feature importance rankings, 
+        # to support our health monitoring dashboard.
         res = ModelMetadataInfo(
             available=True,
             pkl_path=self.pkl_path,
