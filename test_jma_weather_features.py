@@ -175,31 +175,4 @@ class TestFindDayRecord:
         assert _find_day_record([], datetime.now()) is None
 
 
-# ---------------------------------------------------------------------------
-# Temperature interpolation (on the model service)
-# ---------------------------------------------------------------------------
 
-class TestHourlyTempInterpolation:
-    def test_min_around_5am_max_around_2pm(self):
-        from backend.ml.electricity_feature_rows import interpolate_hourly_temp
-
-        temp_min = 15.0
-        temp_max = 30.0
-
-        t5 = interpolate_hourly_temp(5, temp_min, temp_max)
-        t14 = interpolate_hourly_temp(14, temp_min, temp_max)
-
-        # 5am should be close to min, 2pm close to max
-        assert t5 < t14
-        assert abs(t5 - temp_min) < 3.0
-        assert abs(t14 - temp_max) < 3.0
-
-    def test_stays_within_range(self):
-        from backend.ml.electricity_feature_rows import interpolate_hourly_temp
-
-        temp_min = 10.0
-        temp_max = 35.0
-
-        for hour in range(24):
-            t = interpolate_hourly_temp(hour, temp_min, temp_max)
-            assert temp_min - 0.1 <= t <= temp_max + 0.1

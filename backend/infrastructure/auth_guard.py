@@ -42,3 +42,31 @@ def page_login_required(request: Request, db: Session = Depends(get_db)) -> User
         raise RequiresLoginException()
         
     return user
+
+
+from backend.infrastructure.rate_limiter import rate_limiter
+
+def enforce_rate_limit(request: Request):
+    # Dependency to apply sliding window and concurrent burst rate limits.
+    user_id = request.session.get('user_id')
+    if user_id:
+        tier = 'authenticated'
+        uid = str(user_id)
+    else:
+        tier = 'anonymous'
+        client_host = getattr(request.client, 'host', 'unknown')
+        uid = f"anon:{client_host}"
+    
+    allowed, headers = rate_limiter.check(uid, tier)
+    if not allowed:
+        # FastAPI takes headers in HTTPException
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded or too many concurrent requests.",
+            headers={k: str(v) for k, v in headers.items()}
+        )
+    
+    try:
+        yield
+    finally:
+        rate_limiter.release(uid)

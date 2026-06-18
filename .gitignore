@@ -107,3 +107,4 @@ backend/2120352_Spring_Internship_2026_Sajidur_Rahman.zip
 *.diff
 *.old
 scratch_*.py
+/data/jma_raw

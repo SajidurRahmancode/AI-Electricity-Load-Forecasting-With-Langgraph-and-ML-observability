@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any
 from fastapi import APIRouter, Depends, Request, HTTPException, Body
 from sqlalchemy.orm import Session
 
-from backend.infrastructure.auth_guard import require_auth
+from backend.infrastructure.auth_guard import require_auth, enforce_rate_limit
 from backend.services.electricity_model_service import ElectricityModelService
 from backend.models import get_db
 from backend.models.user import User
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.post('/forecast/electricity-orchestrated')
-@router.post('/forecast/electricity')
+@router.post('/forecast/electricity', dependencies=[Depends(enforce_rate_limit)])
 # This endpoint triggers our electricity load forecasting workflow, 
 # which is orchestrated by LangGraph to handle complex multi-step processes including data retrieval, feature engineering, model inference, and result aggregation.
 async def forecast_electricity_load(
@@ -53,12 +53,27 @@ async def forecast_electricity_load(
             detail={'success': False, 'error': 'Electricity model service is not available.'}
         )
         
+    import os
+    from backend.infrastructure.jma_weather_features import resolve_jma_daily_forecasts
+    jma_result = resolve_jma_daily_forecasts(
+        location=location,
+        days=days,
+        max_staleness_hours=float(os.getenv('JMA_STALENESS_HOURS', '2.0')),
+        db=db,
+    )
+    
+    kwargs = {}
+    if jma_result is not None:
+        kwargs['weather_source'] = jma_result.get('_weather_source', 'jma_live')
+        kwargs['daily_features'] = jma_result.get('day_features')
+
     # LangGraph - Orchestrated prediction
     try:
         result = em.predict_for_weather_orchestrated(
             location=location,
             days=days,
             request_data=data,
+            **kwargs
         )
         
         # Save predictions to database

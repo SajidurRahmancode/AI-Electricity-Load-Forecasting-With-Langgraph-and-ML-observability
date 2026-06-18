@@ -346,16 +346,23 @@ class ElectricityModelService:
         # Step 5: run the LangGraph orchestration
         try:
             from backend.services.forecast_orchestration_graph import ForecastOrchestrationGraph
+            from backend.infrastructure.circuit_breaker import circuit_breakers
 
             graph = ForecastOrchestrationGraph(service=self, observability_service=obs)
-            state = graph.run(
-                location=location,
-                days=days,
-                forecast_temp=weather_features.forecast_temp,
-                forecast_humidity=weather_features.forecast_humidity,
-                season=season or req.get("season"),
-                extra_kwargs=extra_kwargs,
-            )
+            
+            def _run_graph():
+                return graph.run(
+                    location=location,
+                    days=days,
+                    forecast_temp=weather_features.forecast_temp,
+                    forecast_humidity=weather_features.forecast_humidity,
+                    season=season or req.get("season"),
+                    extra_kwargs=extra_kwargs,
+                )
+
+            # Execute with circuit breaker protection
+            state, _ = circuit_breakers.langgraph.call(_run_graph)
+            
             response = state.get("pipeline_response") if isinstance(state, dict) else None
             if isinstance(response, dict):
                 return response

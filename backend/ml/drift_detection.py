@@ -17,7 +17,13 @@ from typing import Any, Dict, List, Optional
 
 from flask import has_app_context
 
-from backend.helpers.utils import as_float as _to_float
+def _to_float(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -210,11 +216,10 @@ def persist_prediction_record(region_key: str, entry: Dict[str, Any]) -> None:
     """Persist one prediction/actual row for restart-safe observability state."""
     if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
         return
-    if not has_app_context():
-        return
 
     try:
-        from backend.models import db, ObservabilityPredictionRecord
+        from backend.models import SessionLocal
+        from backend.models.observability import ObservabilityPredictionRecord
 
         recorded_at = datetime.now()
         try:
@@ -245,14 +250,10 @@ def persist_prediction_record(region_key: str, entry: Dict[str, Any]) -> None:
             method=str(entry.get("method") or "unknown"),
             recorded_at=recorded_at,
         )
-        db.session.add(row)
-        db.session.commit()
+        with SessionLocal() as db:
+            db.add(row)
+            db.commit()
     except Exception as exc:
-        try:
-            from backend.models import db
-            db.session.rollback()
-        except Exception:
-            pass
         logger.debug("Observability prediction persistence skipped: %s", exc)
 
 
@@ -265,11 +266,10 @@ def persist_state_snapshot(
     """Persist drift/retrain state snapshot to DB."""
     if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
         return
-    if not has_app_context():
-        return
 
     try:
-        from backend.models import db, ObservabilityStateSnapshot
+        from backend.models import SessionLocal
+        from backend.models.observability import ObservabilityStateSnapshot
 
         payload = {
             "reference_profiles": reference_profiles,
@@ -278,43 +278,43 @@ def persist_state_snapshot(
             "last_retrain_check": last_retrain_check,
             "generated_at": datetime.now().isoformat(),
         }
-        row = ObservabilityStateSnapshot.query.filter_by(state_key="ml_observability").first()
-        if row is None:
-            row = ObservabilityStateSnapshot(
-                state_key="ml_observability",
-                state_json=json.dumps(payload, default=str),
-                updated_at=datetime.utcnow(),
-            )
-            db.session.add(row)
-        else:
-            row.state_json = json.dumps(payload, default=str)
-            row.updated_at = datetime.utcnow()
-        db.session.commit()
+        with SessionLocal() as db:
+            row = db.query(ObservabilityStateSnapshot).filter_by(state_key="ml_observability").first()
+            if row is None:
+                row = ObservabilityStateSnapshot(
+                    state_key="ml_observability",
+                    state_json=json.dumps(payload, default=str),
+                    updated_at=datetime.utcnow(),
+                )
+                db.add(row)
+            else:
+                row.state_json = json.dumps(payload, default=str)
+                row.updated_at = datetime.utcnow()
+            db.commit()
     except Exception as exc:
-        try:
-            from backend.models import db
-            db.session.rollback()
-        except Exception:
-            pass
         logger.debug("Observability state snapshot persistence skipped: %s", exc)
 
 
 def load_predictions_from_db(max_records: int) -> Dict[str, List[Dict[str, Any]]]:
     """Load prediction records from DB grouped by region."""
     try:
-        from backend.models import ObservabilityPredictionRecord
+        from backend.models import SessionLocal
+        from backend.models.observability import ObservabilityPredictionRecord
     except Exception as exc:
         logger.warning("Observability hydration models unavailable: %s", exc)
         return {}
 
     safe_limit = max(100, min(int(max_records), 20000))
     try:
-        rows = (
-            ObservabilityPredictionRecord.query
-            .order_by(ObservabilityPredictionRecord.recorded_at.asc())
-            .limit(safe_limit)
-            .all()
-        )
+        with SessionLocal() as db:
+            rows = (
+                db.query(ObservabilityPredictionRecord)
+                .order_by(ObservabilityPredictionRecord.recorded_at.asc())
+                .limit(safe_limit)
+                .all()
+            )
+            # detach instances so we can use them outside session
+            db.expunge_all()
     except Exception as exc:
         logger.warning("Failed reading observability prediction records: %s", exc)
         rows = []
@@ -348,15 +348,17 @@ def load_predictions_from_db(max_records: int) -> Dict[str, List[Dict[str, Any]]
 def load_state_snapshot_from_db() -> Dict[str, Any]:
     """Load the latest state snapshot from DB."""
     try:
-        from backend.models import ObservabilityStateSnapshot
+        from backend.models import SessionLocal
+        from backend.models.observability import ObservabilityStateSnapshot
 
-        snapshot = ObservabilityStateSnapshot.query.filter_by(
-            state_key="ml_observability"
-        ).first()
-        if snapshot and snapshot.state_json:
-            parsed = json.loads(snapshot.state_json)
-            if isinstance(parsed, dict):
-                return parsed
+        with SessionLocal() as db:
+            snapshot = db.query(ObservabilityStateSnapshot).filter_by(
+                state_key="ml_observability"
+            ).first()
+            if snapshot and snapshot.state_json:
+                parsed = json.loads(snapshot.state_json)
+                if isinstance(parsed, dict):
+                    return parsed
     except Exception as exc:
         logger.warning("Failed reading observability state snapshot: %s", exc)
     return {}

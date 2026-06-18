@@ -135,7 +135,7 @@ def train(
     train_quantiles: bool = True,
     model_params: Optional[dict] = None,
     forward_features_only: bool = False,
-    generate_diurnal_profile: bool = False,
+    generate_diurnal_profile: bool = True,
     force_overwrite: bool = False,
 ) -> dict:
     """
@@ -144,16 +144,14 @@ def train(
     """
     log.info("── Loading training data (real-first policy)")
     raw, data_source = load_training_dataframe(
-        fallback_csv_path=csv_path,
+        csv_path=csv_path,
         real_data_path=real_data_path,
-        allow_synthetic_fallback=allow_synthetic_fallback,
     )
     log.info("   Loaded %d rows × %d cols", *raw.shape)
     log.info(
-        "   Source=%s path=%s fallback=%s",
+        "   Source=%s path=%s",
         data_source.source_type,
         data_source.source_path,
-        data_source.used_fallback,
     )
 
     quality_report = None

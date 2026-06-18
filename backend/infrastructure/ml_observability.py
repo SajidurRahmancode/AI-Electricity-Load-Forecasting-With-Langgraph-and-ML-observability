@@ -90,6 +90,7 @@ class DashboardMetricsResponse:
     latency: DashboardLatencyMetrics = field(default_factory=DashboardLatencyMetrics)
     quality: DashboardQualityMetrics = field(default_factory=DashboardQualityMetrics)
     methods: Dict[str, int] = field(default_factory=dict)
+    drift_retraining: Dict = field(default_factory=dict)
     window_size: int = 0
     generated_at: str = field(default_factory=lambda: datetime.now().isoformat())
 
@@ -169,6 +170,33 @@ class MLObservabilityService:
 
         # Rolling metrics window
         self._window: collections.deque = collections.deque(maxlen=self.WINDOW_SIZE)
+
+        # Drift and retraining policy state (shared with sub-modules)
+        self._drift_windows_by_region: Dict[str, List[Dict]] = {}
+        self._reference_profiles_by_region: Dict[str, Dict] = {}
+        self._drift_state_by_region: Dict[str, Dict] = {}
+        self._retrain_events: List[Dict] = []
+
+        self._drift_window_size = int(os.getenv("DRIFT_WINDOW_SIZE", "500"))
+        self._drift_reference_min = int(os.getenv("DRIFT_REFERENCE_MIN", "120"))
+        self._feature_drift_threshold = float(os.getenv("FEATURE_DRIFT_THRESHOLD", "0.35"))
+        self._prediction_drift_threshold = float(os.getenv("PREDICTION_DRIFT_THRESHOLD", "0.30"))
+        self._error_drift_threshold = float(os.getenv("ERROR_DRIFT_THRESHOLD", "0.40"))
+        self._required_consecutive_breaches = int(os.getenv("RETRAIN_CONSECUTIVE_BREACHES", "2"))
+        self._retrain_cooldown_seconds = int(os.getenv("RETRAIN_COOLDOWN_SECONDS", "21600"))
+        self._last_retrain_check: Optional[Dict] = None
+        self._last_hydration_meta: Dict[str, Any] = {
+            "hydrated": False,
+            "hydrated_at": None,
+            "records_loaded": 0,
+        }
+
+        # Compose sub-modules
+        from backend.infrastructure.observability_drift import DriftMonitor
+        from backend.infrastructure.observability_retrain import RetrainPolicy
+
+        self._drift = DriftMonitor(self)
+        self._retrain = RetrainPolicy(self)
 
         # Ensure log directory exists
         os.makedirs(LOG_DIR, exist_ok=True)
@@ -258,6 +286,21 @@ class MLObservabilityService:
             trace.confidence_score,
             len(trace.errors),
         )
+
+        if success and result:
+            predicted_load = result.get("predicted_load_mw")
+            if predicted_load is not None:
+                self.record_load_prediction(
+                    region=trace.location,
+                    forecast_id=result.get("forecast_id"),
+                    forecast_datetime=result.get("forecast_datetime"),
+                    horizon_hours=result.get("horizon_hours"),
+                    predicted_load_mw=predicted_load,
+                    method=trace.method,
+                    features=result.get("features", {}),
+                    degraded_mode=result.get("degraded_mode", False),
+                )
+
         return trace
 
     # Dashboard
@@ -270,6 +313,7 @@ class MLObservabilityService:
         if not window:
             return DashboardMetricsResponse(
                 summary=DashboardSummaryMetrics(total_predictions=0, active_traces=active_count),
+                drift_retraining=self.get_retrain_status(),
             ).to_dict()
 
         total     = len(window)
@@ -320,6 +364,7 @@ class MLObservabilityService:
                 ) if confidences else 0,
             ),
             methods=method_counts,
+            drift_retraining=self.get_retrain_status(),
             window_size=total,
             generated_at=datetime.now().isoformat(),
         )
@@ -334,6 +379,35 @@ class MLObservabilityService:
                 fh.write(json.dumps(entry, default=str) + "\n")
         except Exception as exc:
             logger.error("Failed to write trace log: %s", exc)
+
+    # ------------------------------------------------------------------
+    # Delegated: Drift monitoring
+    # ------------------------------------------------------------------
+
+    def record_load_prediction(self, **kwargs) -> None:
+        return self._drift.record_load_prediction(**kwargs)
+
+    def record_actual_load_observation(self, **kwargs) -> Dict[str, Any]:
+        return self._drift.record_actual_load_observation(**kwargs)
+
+    def compute_forecast_health_metrics(self, **kwargs) -> Dict[str, Any]:
+        return self._drift.compute_forecast_health_metrics(**kwargs)
+
+    # ------------------------------------------------------------------
+    # Delegated: Retrain policy
+    # ------------------------------------------------------------------
+
+    def evaluate_retrain_need(self, region: str = "all") -> Dict:
+        return self._retrain.evaluate_retrain_need(region=region)
+
+    def register_retrain_result(self, **kwargs) -> None:
+        return self._retrain.register_retrain_result(**kwargs)
+
+    def get_retrain_status(self) -> Dict:
+        return self._retrain.get_retrain_status()
+
+    def hydrate_state_from_db(self, **kwargs) -> Dict[str, Any]:
+        return self._retrain.hydrate_state_from_db(**kwargs)
 
 
 # Global singleton

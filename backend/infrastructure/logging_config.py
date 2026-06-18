@@ -62,7 +62,7 @@ def configure_logging() -> None:
         #Reduce noisy third-party libraries, this is done to reduce the amount of log messages
         noisy_default = os.getenv("LOG_NOISY_LIB_LEVEL", "WARNING").strip().upper()
         noisy_level = getattr(logging, noisy_default, logging.WARNING)
-        for noisy in ("sqlalchemy", "werkzeug", "urllib3", "apscheduler"):
+        for noisy in ("sqlalchemy", "werkzeug", "urllib3"):
             logging.getLogger(noisy).setLevel(noisy_level)
 
         _LOGGING_CONFIGURED = True
