@@ -1,14 +1,13 @@
-# Virtual Environments
+﻿# Virtual Environments
 .venv/
 venv/
 env/
-.venv/
 ENV/
 env.bak/
 venv.bak/
 
 # Environment Variables & Secrets
-
+.env
 .env.local
 .env.production
 *.key
@@ -17,7 +16,8 @@ venv.bak/
 # Python Cache
 __pycache__/
 *.py[cod]
-*$py.class
+*.class
+
 *.so
 .Python
 
@@ -99,3 +99,11 @@ viva_test_guide.md
 STARTUP_GUIDE.md
 /backend/Sajidur Rahman 2120352
 backend/2120352_Spring_Internship_2026_Sajidur_Rahman.zip
+
+# Model Artifacts
+*.pkl
+
+# Diff & Scratch files
+*.diff
+*.old
+scratch_*.py
