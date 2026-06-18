@@ -19,7 +19,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from flask import has_app_context
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -227,13 +227,23 @@ def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
 # DB + just-in-time scrape resolver
 # ---------------------------------------------------------------------------
 
-def _query_latest_scrape(prefecture: str, max_age: timedelta) -> Optional[Dict[str, Any]]:
+def _get_session() -> Optional[Session]:
+    try:
+        from backend.models import SessionLocal
+        if SessionLocal is not None:
+            return SessionLocal()
+    except Exception:
+        pass
+    return None
+
+def _query_latest_scrape(prefecture: str, max_age: timedelta, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
     """Read the freshest JMAScraperLog row for *prefecture* within *max_age*.
 
     Returns the parsed ``forecast_json`` dict, or None if no fresh row
     exists or the app context is unavailable.
     """
-    if not has_app_context():
+    session = db or _get_session()
+    if not session:
         return None
 
     try:
@@ -241,7 +251,7 @@ def _query_latest_scrape(prefecture: str, max_age: timedelta) -> Optional[Dict[s
 
         cutoff = datetime.now() - max_age
         row = (
-            JMAScraperLog.query
+            session.query(JMAScraperLog)
             .filter(JMAScraperLog.prefecture == prefecture)
             .filter(JMAScraperLog.scraped_at >= cutoff)
             .order_by(JMAScraperLog.scraped_at.desc())
@@ -253,11 +263,14 @@ def _query_latest_scrape(prefecture: str, max_age: timedelta) -> Optional[Dict[s
                 return parsed
     except Exception as exc:
         logger.debug("JMA DB query failed for %s: %s", prefecture, exc)
+    finally:
+        if not db and session:
+            session.close()
 
     return None
 
 
-def _live_scrape_and_persist(prefecture: str) -> Optional[Dict[str, Any]]:
+def _live_scrape_and_persist(prefecture: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
     """Scrape JMA live for *prefecture* and persist the result to DB.
 
     Called as the fallback when ``_query_latest_scrape`` finds no
@@ -278,9 +291,10 @@ def _live_scrape_and_persist(prefecture: str) -> Optional[Dict[str, Any]]:
             return None
 
         # Persist so subsequent requests within the staleness window reuse it
-        if has_app_context():
+        session = db or _get_session()
+        if session:
             try:
-                from backend.models import db, JMAScraperLog
+                from backend.models import JMAScraperLog
 
                 scraped_at_str = data.get("scraped_at")
                 try:
@@ -296,16 +310,18 @@ def _live_scrape_and_persist(prefecture: str) -> Optional[Dict[str, Any]]:
                     report_datetime=data.get("report_datetime"),
                     forecast_json=json.dumps(data, ensure_ascii=False),
                 )
-                db.session.add(log_row)
-                db.session.commit()
+                session.add(log_row)
+                session.commit()
                 logger.info("JMA just-in-time scrape persisted for %s", prefecture)
             except Exception as exc:
                 try:
-                    from backend.models import db
-                    db.session.rollback()
+                    session.rollback()
                 except Exception:
                     pass
                 logger.debug("JMA persist failed for %s: %s", prefecture, exc)
+            finally:
+                if not db and session:
+                    session.close()
 
         return data
     except Exception as exc:
@@ -342,6 +358,7 @@ def resolve_jma_weather_features(
     location: str,
     target_date: Optional[datetime] = None,
     max_staleness_hours: float = 2.0,
+    db: Optional[Session] = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve real JMA weather features for the electricity model.
 
@@ -365,12 +382,12 @@ def resolve_jma_weather_features(
     weather_source = "defaults"
 
     # 1. Try cached DB row
-    jma_data = _query_latest_scrape(prefecture, max_age)
+    jma_data = _query_latest_scrape(prefecture, max_age, db)
     if jma_data is not None:
         weather_source = "jma_cached"
     else:
         # 2. Live scrape + persist
-        jma_data = _live_scrape_and_persist(prefecture)
+        jma_data = _live_scrape_and_persist(prefecture, db)
         if jma_data is not None:
             weather_source = "jma_live"
 
@@ -403,6 +420,7 @@ def resolve_jma_daily_forecasts(
     location: str,
     days: int = 7,
     max_staleness_hours: float = 2.0,
+    db: Optional[Session] = None,
 ) -> Optional[Dict[str, Any]]:
     """Resolve per-day JMA forecasts for multi-day electricity prediction.
 
@@ -422,11 +440,11 @@ def resolve_jma_daily_forecasts(
     max_age = timedelta(hours=max(0.1, float(max_staleness_hours)))
     weather_source = "defaults"
 
-    jma_data = _query_latest_scrape(prefecture, max_age)
+    jma_data = _query_latest_scrape(prefecture, max_age, db)
     if jma_data is not None:
         weather_source = "jma_cached"
     else:
-        jma_data = _live_scrape_and_persist(prefecture)
+        jma_data = _live_scrape_and_persist(prefecture, db)
         if jma_data is not None:
             weather_source = "jma_live"
 

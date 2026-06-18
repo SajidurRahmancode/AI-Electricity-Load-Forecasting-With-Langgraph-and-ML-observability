@@ -40,9 +40,9 @@ _DOW_NAMES = [
 
 def _query_actual_load_records(db_session, region: str) -> List[Dict[str, Any]]:
     """Fetch all ActualLoadRecord rows for a region."""
-    from backend.models import ActualLoadRecord
+    from backend.models.actual_load import ActualLoadRecord
     rows = (
-        ActualLoadRecord.query
+        db_session.query(ActualLoadRecord)
         .filter(ActualLoadRecord.region == region)
         .order_by(ActualLoadRecord.record_date, ActualLoadRecord.hour)
         .all()
@@ -56,10 +56,10 @@ def _query_jma_scrapes_by_date(db_session, prefecture: str) -> Dict[str, Dict]:
     For each calendar date, picks the latest scrape and extracts weather
     features using the existing JMA bridge functions.
     """
-    from backend.models import JMAScraperLog
+    from backend.models.scraper import JMAScraperLog
 
     all_rows = (
-        JMAScraperLog.query
+        db_session.query(JMAScraperLog)
         .filter(JMAScraperLog.prefecture == prefecture)
         .order_by(JMAScraperLog.scraped_at.desc())
         .all()
@@ -124,30 +124,30 @@ def build_real_training_csv(
     """Main ETL entrypoint: query DB, join, produce CSV.
 
     Returns metadata dict with row_count, date_range, and output_path.
-    Must be called within a Flask app context.
     """
-    from backend.models import db
+    from backend.models import SessionLocal
 
     log.info("ETL: building real training CSV for region=%s", region)
 
-    actual_records = _query_actual_load_records(db.session, region)
-    log.info("ETL: found %d actual-load records", len(actual_records))
+    with SessionLocal() as db_session:
+        actual_records = _query_actual_load_records(db_session, region)
+        log.info("ETL: found %d actual-load records", len(actual_records))
 
-    if len(actual_records) < MIN_ROWS_THRESHOLD:
-        log.warning(
-            "ETL: only %d records (need %d) — skipping CSV generation",
-            len(actual_records), MIN_ROWS_THRESHOLD,
-        )
-        return {
-            "success": False,
-            "reason": "insufficient_data",
-            "row_count": len(actual_records),
-            "threshold": MIN_ROWS_THRESHOLD,
-        }
+        if len(actual_records) < MIN_ROWS_THRESHOLD:
+            log.warning(
+                "ETL: only %d records (need %d) — skipping CSV generation",
+                len(actual_records), MIN_ROWS_THRESHOLD,
+            )
+            return {
+                "success": False,
+                "reason": "insufficient_data",
+                "row_count": len(actual_records),
+                "threshold": MIN_ROWS_THRESHOLD,
+            }
 
-    prefecture = _match_prefecture(region.title()) or "Tokyo"
-    jma_by_date = _query_jma_scrapes_by_date(db.session, prefecture)
-    log.info("ETL: found JMA weather features for %d dates", len(jma_by_date))
+        prefecture = _match_prefecture(region.title()) or "Tokyo"
+        jma_by_date = _query_jma_scrapes_by_date(db_session, prefecture)
+        log.info("ETL: found JMA weather features for %d dates", len(jma_by_date))
 
     rows = []
     jma_hits = 0

@@ -416,10 +416,11 @@ class JMAScraperService:
         stored_db = 0
         if results:
             try:
-                # Lazy import to avoid circular dependencies at module import time
-                from backend.models import db, JMAScraperLog
+                from backend.models import SessionLocal
+                from backend.models.scraper import JMAScraperLog
 
-                session = db_session or db.session
+                session = db_session or SessionLocal()
+                owns_session = db_session is None
 
                 for rec in results:
                     try:
@@ -449,6 +450,9 @@ class JMAScraperService:
                     logger.warning("DB commit failed: %s", commit_exc)
                     session.rollback()
                     stored_db = 0
+                finally:
+                    if owns_session:
+                        session.close()
 
                 if stored_db:
                     logger.info("Stored %d JMA prefecture records to DB", stored_db)
@@ -457,6 +461,20 @@ class JMAScraperService:
                 logger.warning("DB store failed: %s", e)
 
         elapsed = round(time.time() - start, 2)
+        
+        try:
+            from backend.services.websocket_service import manager
+            update_msg = {
+                "type": "JMA_UPDATE",
+                "payload": {
+                    "prefectures_scraped": len(results),
+                    "timestamp": datetime.now().isoformat(),
+                }
+            }
+            manager.broadcast_sync(update_msg)
+        except Exception as e:
+            logger.warning(f"Failed to broadcast JMA update: {e}")
+
         return {
             "success": True,
             "prefectures_scraped": len(results),

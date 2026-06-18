@@ -4,6 +4,9 @@ from logging.config import fileConfig
 import os
 import sys
 
+from dotenv import load_dotenv
+load_dotenv()
+
 from alembic import context
 from sqlalchemy import create_engine, pool
 from sqlalchemy.engine import URL, make_url
@@ -11,17 +14,22 @@ from sqlalchemy.engine import URL, make_url
 
 config = context.config
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from backend.models import db  # noqa: E402
+from backend.models import Base  # noqa: E402
+from backend.models.user import User
+from backend.models.forecast import LoadForecast, LoadForecastAudit
+from backend.models.actual_load import ActualLoadRecord
+from backend.models.observability import ObservabilityPredictionRecord, ObservabilityStateSnapshot
+from backend.models.scraper import JMAScraperLog
 
 
-target_metadata = db.metadata
+target_metadata = Base.metadata
 
 
 def _build_database_url() -> str:

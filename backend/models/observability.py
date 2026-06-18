@@ -1,23 +1,23 @@
 from datetime import datetime
-from backend.models import db
+from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Text
+from backend.models import Base
 
-
-class ObservabilityPredictionRecord(db.Model):
+class ObservabilityPredictionRecord(Base):
     __tablename__ = 'observability_prediction_record'
 
-    id = db.Column(db.Integer, primary_key=True)
-    region = db.Column(db.String(100), nullable=False, index=True)
-    forecast_id = db.Column(db.Integer, nullable=True, index=True)
-    forecast_datetime = db.Column(db.DateTime, nullable=True, index=True)
-    horizon_hours = db.Column(db.Integer, nullable=True)
-    predicted_load_mw = db.Column(db.Float, nullable=False)
-    actual_load_mw = db.Column(db.Float, nullable=True)
-    error_pct = db.Column(db.Float, nullable=True)
-    features_json = db.Column(db.Text, nullable=True)
-    degraded_mode = db.Column(db.Boolean, nullable=False, default=False)
-    method = db.Column(db.String(64), nullable=False, default='unknown')
-    recorded_at = db.Column(db.DateTime, nullable=False, index=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    id = Column(Integer, primary_key=True)
+    region = Column(String(100), nullable=False, index=True)
+    forecast_id = Column(Integer, nullable=True, index=True)
+    forecast_datetime = Column(DateTime, nullable=True, index=True)
+    horizon_hours = Column(Integer, nullable=True)
+    predicted_load_mw = Column(Float, nullable=False)
+    actual_load_mw = Column(Float, nullable=True)
+    error_pct = Column(Float, nullable=True)
+    features_json = Column(Text, nullable=True)
+    degraded_mode = Column(Boolean, nullable=False, default=False)
+    method = Column(String(64), nullable=False, default='unknown')
+    recorded_at = Column(DateTime, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
         return {
@@ -37,13 +37,13 @@ class ObservabilityPredictionRecord(db.Model):
         }
 
 
-class ObservabilityStateSnapshot(db.Model):
+class ObservabilityStateSnapshot(Base):
     __tablename__ = 'observability_state_snapshot'
 
-    id = db.Column(db.Integer, primary_key=True)
-    state_key = db.Column(db.String(64), nullable=False, unique=True, index=True)
-    state_json = db.Column(db.Text, nullable=False)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+    id = Column(Integer, primary_key=True)
+    state_key = Column(String(64), nullable=False, unique=True, index=True)
+    state_json = Column(Text, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     def to_dict(self):
         return {

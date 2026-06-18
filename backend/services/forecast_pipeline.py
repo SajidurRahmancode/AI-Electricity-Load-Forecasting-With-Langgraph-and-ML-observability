@@ -189,7 +189,18 @@ class ForecastPipeline:
             )
 
             if pred["success"]:
-                load_mw = pred["predicted_load_mw"]
+                from backend.ml.diurnal_profile import multiplier
+                mult = multiplier(hour, self._season)
+                
+                load_mw = pred["predicted_load_mw"] * mult
+                pred["predicted_load_mw"] = round(load_mw, 2)
+                
+                if "uncertainty_band" in pred:
+                    b = pred["uncertainty_band"]
+                    b["p10"] = round(b["p10"] * mult, 2)
+                    b["p50"] = round(b["p50"] * mult, 2)
+                    b["p90"] = round(b["p90"] * mult, 2)
+                
                 features_hash = pred.get("features_hash")
                 self._state.results.append(load_mw)
                 self._state.slot_details.append(pred)

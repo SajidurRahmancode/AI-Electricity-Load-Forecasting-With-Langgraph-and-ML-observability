@@ -1,22 +1,23 @@
 """JMA weather scrape log persistence model."""
 
 from datetime import datetime
-from backend.models import db
+from sqlalchemy import Column, Integer, String, DateTime, Text
+from backend.models import Base
 
 
-class JMAScraperLog(db.Model):
+class JMAScraperLog(Base):
     """One row per prefecture scrape; stores the full forecast JSON payload."""
 
     __tablename__ = 'jma_scraper_log'
 
-    id = db.Column(db.Integer, primary_key=True)
-    prefecture = db.Column(db.String(64), nullable=False, index=True)
-    area_code = db.Column(db.String(16), nullable=True)
-    temp_code = db.Column(db.String(16), nullable=True)
-    scraped_at = db.Column(db.DateTime, nullable=False, index=True)
-    report_datetime = db.Column(db.String(64), nullable=True)
-    forecast_json = db.Column(db.Text, nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    id = Column(Integer, primary_key=True)
+    prefecture = Column(String(64), nullable=False, index=True)
+    area_code = Column(String(16), nullable=True)
+    temp_code = Column(String(16), nullable=True)
+    scraped_at = Column(DateTime, nullable=False, index=True)
+    report_datetime = Column(String(64), nullable=True)
+    forecast_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     def to_dict(self):
         """Serialise for API responses (excludes the large forecast_json blob)."""
