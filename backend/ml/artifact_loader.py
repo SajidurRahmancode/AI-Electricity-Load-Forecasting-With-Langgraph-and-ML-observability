@@ -44,7 +44,7 @@ class ModelArtifactLoader:
         self._load_error: Optional[str] = None
 
     def load(self) -> bool:
-        # Deserializes the model artifact on the first call and returns the cached instance on all subsequent requests.
+        # Deserializes the model artifact from MLflow on the first call
         if self._artifact is not None:
             return True
 
@@ -52,30 +52,99 @@ class ModelArtifactLoader:
             if self._artifact is not None:
                 return True
             try:
-                import joblib
-                path = Path(self.pkl_path)
-                if not path.exists():
-                    self._load_error = f"Model file not found: {self.pkl_path}"
+                import mlflow
+                import mlflow.sklearn
+                from mlflow.tracking import MlflowClient
+                from backend.core.config import MLFLOW_TRACKING_URI
+
+                mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+                
+                # Extract region from pkl_path (e.g. data/electricity_model_gb_osaka.pkl -> osaka)
+                filename = Path(self.pkl_path).stem
+                region_slug = "Tokyo"
+                for base in ["electricity_model_gb", "electricity_model_rf", "electricity_load_model"]:
+                    if filename.startswith(base + "_"):
+                        possible_slug = filename[len(base)+1:]
+                        if possible_slug not in ["short", "medium", "long", "quantiles"]:
+                            region_slug = possible_slug.capitalize()
+                        break
+                
+                region = region_slug
+                model_name = f"ElectricityModel_{region}"
+                client = MlflowClient()
+                
+                # Fetch Production alias from MLflow Registry
+                try:
+                    prod_model = client.get_model_version_by_alias(model_name, "Production")
+                    run = client.get_run(prod_model.run_id)
+                except Exception as e:
+                    self._load_error = f"Model {model_name} with alias 'Production' not found in MLflow: {e}"
                     log.warning("⚡ %s", self._load_error)
                     return False
 
-                self._artifact = joblib.load(path)
+                # Load the pipeline
+                model_uri = f"models:/{model_name}@Production"
+                pipe = mlflow.sklearn.load_model(model_uri)
+                
+                # Reconstruct artifact dictionary from MLflow metadata
+                test_metrics = {
+                    "MAE": run.data.metrics.get("test_mae", "N/A"),
+                    "RMSE": run.data.metrics.get("test_rmse", "N/A"),
+                    "R2": run.data.metrics.get("test_r2", "N/A"),
+                }
+                
+                feature_names = []
+                if hasattr(pipe, "feature_names_in_"):
+                    feature_names = pipe.feature_names_in_.tolist()
+
+                self._artifact = {
+                    "pipeline": pipe,
+                    "model_type": run.data.params.get("model_type", "unknown"),
+                    "trained_at": run.info.start_time,
+                    "test_metrics": test_metrics,
+                    "version": prod_model.version,
+                    "target": "Real_Used_Volume",
+                    "feature_names": feature_names,
+                    "train_metrics": {},
+                    "feature_importances": {}
+                }
 
                 m = self._artifact.get("test_metrics", {})
                 log.info(
-                    "⚡ ElectricityModel loaded  type=%s  R²=%s  MAE=%s MW  "
-                    "MAPE=%s%%  trained=%s",
+                    "⚡ ElectricityModel loaded from MLflow  type=%s  R²=%s  MAE=%s MW  "
+                    "version=%s",
                     self._artifact.get("model_type", "unknown"),
                     m.get("R2", "N/A"),
                     m.get("MAE", "N/A"),
-                    m.get("MAPE_%", "N/A"),
-                    str(self._artifact.get("trained_at", "unknown"))[:19],
+                    prod_model.version,
                 )
                 return True
             except Exception as exc:
-                self._load_error = str(exc)
-                log.error("⚡ Failed to load electricity model: %s", exc)
-                return False
+                log.warning("⚡ Failed to load from MLflow (%s). Falling back to local pkl: %s", exc, self.pkl_path)
+                try:
+                    import joblib
+                    path = Path(self.pkl_path)
+                    if not path.exists():
+                        self._load_error = f"Model file not found: {self.pkl_path}"
+                        log.warning("⚡ %s", self._load_error)
+                        return False
+
+                    self._artifact = joblib.load(path)
+
+                    m = self._artifact.get("test_metrics", {})
+                    log.info(
+                        "⚡ ElectricityModel loaded locally type=%s  R²=%s  MAE=%s MW  "
+                        "trained=%s",
+                        self._artifact.get("model_type", "unknown"),
+                        m.get("R2", "N/A"),
+                        m.get("MAE", "N/A"),
+                        str(self._artifact.get("trained_at", "unknown"))[:19],
+                    )
+                    return True
+                except Exception as local_exc:
+                    self._load_error = str(local_exc)
+                    log.error("⚡ Failed to load electricity model entirely: %s", local_exc)
+                    return False
 
     @property
     def artifact(self) -> Optional[dict]:

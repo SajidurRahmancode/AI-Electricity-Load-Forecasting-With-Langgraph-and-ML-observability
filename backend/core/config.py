@@ -15,6 +15,8 @@ DB_PASSWORD = os.getenv('DB_PASSWORD', '').strip()
 
 DB_URL = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
+MLFLOW_TRACKING_URI = os.getenv('MLFLOW_TRACKING_URI', 'sqlite:///mlflow.db').strip()
+
 def resolve_secret(env_name: str, display_name: str) -> str:
     value = (os.getenv(env_name) or '').strip()
     if value:

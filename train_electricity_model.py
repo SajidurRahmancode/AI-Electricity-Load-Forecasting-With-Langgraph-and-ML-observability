@@ -38,10 +38,15 @@ from pathlib import Path
 from typing import Optional
 
 import joblib
+import mlflow
+import mlflow.sklearn
+from mlflow.tracking import MlflowClient
 import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+from backend.core.config import MLFLOW_TRACKING_URI
 
 from backtest_walkforward import evaluate_promotion_gate, run_walkforward_backtests
 from backend.ml.data_loader import load_training_dataframe
@@ -70,7 +75,8 @@ log = logging.getLogger(__name__)
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 DEFAULT_CSV = "data/Generated_electricity_load_japan_past365days.csv"
-DEFAULT_PKL = "data/electricity_model_rf.pkl"
+DEFAULT_PKL = "data/electricity_model_gb.pkl"
+DEFAULT_Q_PKL = "data/electricity_model_gb_quantiles.pkl"
 
 
 def _check_artifact_pin(
@@ -251,7 +257,6 @@ def train(
     promotion_gate = None
     if enable_backtesting:
         log.info("── Running walk-forward backtests (monthly + seasonal) …")
-
         def _make_pipeline() -> Pipeline:
             p = build_pipeline(model_type, model_params=model_params)
             p.named_steps["preprocessor"].transformers[0] = (
@@ -334,6 +339,53 @@ def train(
     if not force_overwrite:
         _check_artifact_pin(out_path, test_metrics, promotion_metric)
 
+    # MLflow tracking
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    mlflow.set_experiment(f"Electricity_Forecasting_{region}")
+
+    with mlflow.start_run() as run:
+        mlflow.log_param("model_type", model_type)
+        mlflow.log_param("region", region)
+        mlflow.log_param("train_size", len(X_train))
+        mlflow.log_param("test_size", len(X_test))
+        if model_params:
+            mlflow.log_params(model_params)
+
+        mlflow.log_metrics({
+            "train_mae": train_metrics["MAE"],
+            "train_rmse": train_metrics["RMSE"],
+            "train_r2": train_metrics["R2"],
+            "test_mae": test_metrics["MAE"],
+            "test_rmse": test_metrics["RMSE"],
+            "test_r2": test_metrics["R2"],
+        })
+
+        model_name = f"ElectricityModel_{region}"
+        model_info = mlflow.sklearn.log_model(
+            sk_model=pipe,
+            artifact_path="model",
+            registered_model_name=model_name
+        )
+
+        client = MlflowClient()
+        try:
+            prod_model = client.get_model_version_by_alias(model_name, "Production")
+            prod_run = client.get_run(prod_model.run_id)
+            prod_mae = prod_run.data.metrics.get("test_mae", float('inf'))
+        except Exception:
+            prod_mae = None
+
+        if prod_mae is not None:
+            if test_metrics["MAE"] < prod_mae or force_overwrite:
+                log.info(f"── MLflow: New model MAE {test_metrics['MAE']:.3f} beats Production {prod_mae:.3f} (or force-overwrite). Promoting.")
+                client.set_registered_model_alias(model_name, "Production", model_info.registered_model_version)
+            else:
+                log.info(f"── MLflow: New model MAE {test_metrics['MAE']:.3f} is worse than Production {prod_mae:.3f}. Not promoting.")
+        else:
+            log.info("── MLflow: No existing Production model found. Promoting this run to Production.")
+            client.set_registered_model_alias(model_name, "Production", model_info.registered_model_version)
+
+    # Maintain local pkl dump for backwards compatibility or tests if needed
     joblib.dump(artifact, out, compress=3)
     size_kb = out.stat().st_size / 1024
     log.info("── Saved → %s  (%.1f KB)", out, size_kb)
@@ -601,7 +653,7 @@ def main():
 
     log.info("")
     log.info("✅  Model ready at: %s", out_path)
-    log.info("    Run:  python test_electricity_model.py  to verify predictions")
+    log.info("    Run:  python test_predict.py  to verify predictions")
 
 
 if __name__ == "__main__":
