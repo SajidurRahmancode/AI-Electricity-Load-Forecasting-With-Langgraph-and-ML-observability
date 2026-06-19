@@ -23,7 +23,7 @@ SEASON_ORDER = ["Spring", "Summer", "Autumn", "Winter"]
 
 def get_feature_columns(df: pd.DataFrame) -> tuple[list, list, str]:
     """Returns (numeric_features, categorical_features, target)."""
-    exclude = {TARGET}
+    exclude = {TARGET, "Datetime", "TEPCO_Forecast_MW", "TEPCO_Utilization_Pct", "Forecast_MW"}
     cat_cols = ["Season"]
     num_cols = [
         c for c in df.columns

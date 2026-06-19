@@ -108,3 +108,6 @@ backend/2120352_Spring_Internship_2026_Sajidur_Rahman.zip
 *.old
 scratch_*.py
 /data/jma_raw
+/graphify-out
+/mlruns/1/models
+/.agents

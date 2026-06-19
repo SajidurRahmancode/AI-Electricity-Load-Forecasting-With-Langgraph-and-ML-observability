@@ -30,7 +30,12 @@ log = logging.getLogger(__name__)
 DEFAULT_OUTPUT_PATH = "data/real_training_data.csv"
 MIN_ROWS_THRESHOLD = 168  # 1 week of hourly data
 
-from backend.ml.electricity_feature_rows import SEASON_FOR_MONTH as _SEASON_FOR_MONTH
+_SEASON_FOR_MONTH = {
+    12: "Winter", 1: "Winter", 2: "Winter",
+    3: "Spring", 4: "Spring", 5: "Spring",
+    6: "Summer", 7: "Summer", 8: "Summer",
+    9: "Autumn", 10: "Autumn", 11: "Autumn"
+}
 
 _DOW_NAMES = [
     "Monday", "Tuesday", "Wednesday", "Thursday",

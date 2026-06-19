@@ -22,3 +22,9 @@ def get_db():
         yield db
     finally:
         db.close()
+
+from .user import User
+from .forecast import LoadForecast
+from .actual_load import ActualLoadRecord
+from .observability import ObservabilityPredictionRecord, ObservabilityStateSnapshot
+from .scraper import JMAScraperLog

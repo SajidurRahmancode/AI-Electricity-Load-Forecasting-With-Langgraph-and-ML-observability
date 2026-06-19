@@ -180,7 +180,7 @@ def ingest_actual_demand(
     For each hourly record, looks up the corresponding ``LoadForecast`` row
     and calls ``observability.record_actual_load_observation()`` if found.
     """
-    from backend.models import LoadForecast, ForecastActualLoadLink
+    from backend.models import LoadForecast
     from backend.ml.model_registry import normalize_region_slug
 
     if db_session is None:
@@ -228,13 +228,7 @@ def ingest_actual_demand(
             skipped_no_forecast += 1
             continue
 
-        # Check if already linked
-        existing = ForecastActualLoadLink.query.filter_by(
-            forecast_id=forecast_row.id
-        ).first()
-        if existing is not None:
-            skipped_already_linked += 1
-            continue
+
 
         predicted_mw = float(forecast_row.predicted_load_mw or 0)
         if predicted_mw <= 0:
@@ -255,30 +249,12 @@ def ingest_actual_demand(
                     features={},
                     degraded_mode=False,
                 )
+                matched += 1
             except Exception as exc:
                 log.warning("Observability record failed for hour %d: %s", hour, exc)
+                errors += 1
 
-        # Persist link
-        try:
-            link = ForecastActualLoadLink(
-                forecast_id=forecast_row.id,
-                region=region_key,
-                forecast_datetime=forecast_row.forecast_datetime,
-                horizon_hours=int(forecast_row.horizon_hours or 24),
-                predicted_load_mw=predicted_mw,
-                actual_load_mw=float(actual_mw),
-                error_pct=round(abs(float(actual_mw) - predicted_mw) / float(actual_mw), 6),
-                match_method="auto_tepco_ingestion",
-                matcher_inputs_json="{}",
-                ingested_by="scheduler",
-            )
-            db_session.add(link)
-            db_session.commit()
-            matched += 1
-        except Exception as exc:
-            db_session.rollback()
-            log.warning("Failed to persist actual link for hour %d: %s", hour, exc)
-            errors += 1
+
 
     log.info("ingest_actual_demand done: matched=%d skipped_no_forecast=%d skipped_linked=%d errors=%d",
              matched, skipped_no_forecast, skipped_already_linked, errors)
