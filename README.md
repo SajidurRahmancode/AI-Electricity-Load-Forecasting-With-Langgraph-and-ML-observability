@@ -1,14 +1,15 @@
 # AI Electricity Load Forecasting (LangGraph + ML Observability)
 
-Production-focused FastAPI web application for electricity load forecasting featuring a minimal LangGraph orchestration layer, a staged feature engineering pipeline, real-time MLOps observability, and request-level tracing.
+Production-focused FastAPI web application for electricity load forecasting featuring a minimal LangGraph orchestration layer, a staged feature engineering pipeline, real-time MLOps observability (MLflow), and request-level tracing.
 
 ## Current Architecture Snapshot
 
 - **Backend Framework**: FastAPI (Strict MVC-style modular structure)
 - **Forecast Orchestration**: LangGraph StateGraph (Minimal 1-node workflow)
 - **Pipeline Execution**: `ForecastPipeline`
-- **Model Service Layer**: `ElectricityModelService`
-- **MLOps Observability**: `MLObservabilityService` with `trace_id` correlation, JSONL audit logs, and rolling window percentiles
+- **Model Service Layer**: `ElectricityModelService` (Integrating with MLflow Model Registry)
+- **MLOps Observability**: `MLObservabilityService` with `trace_id` correlation, JSONL audit logs, rolling window percentiles, and dynamic feature importance extraction.
+- **Background Jobs**: APScheduler running asynchronous scraping for real-time JMA weather data.
 - **Frontend Stack**: Jinja2 + Bootstrap 5 + Chart.js
 
 ---
@@ -38,7 +39,7 @@ flowchart TD
 - `POST /api/forecast/electricity`
 - `POST /api/forecast/electricity-orchestrated`
 - `GET  /api/electricity/model-status`
-- `GET  /api/observability/metrics` *(Live MLOps telemetry, rolling latencies, and routing stats)*
+- `GET  /api/observability/metrics` *(Live MLOps telemetry, feature importances, rolling latencies, and routing stats)*
 
 ---
 
@@ -48,18 +49,18 @@ A typical successful forecast API response includes:
 - `success` (bool)
 - `predicted_avg_mw` / `predicted_peak_mw` / `predicted_low_mw`
 - `hourly_series` (Array of hourly timestamps and load values)
-- `model_info` (Metadata regarding the active scikit-learn artifact)
+- `model_info` (Metadata regarding the active MLflow artifact)
 - `orchestration_trace.trace_id` (Unique tracking identifier)
 
 ---
 
 ## ML and Feature Pipeline Highlights
 
-- `artifact_loader.py`: Thread-safe, lazy-loading scikit-learn artifact caching
-- `feature_engineering.py`: Lag and rolling mean feature generation with causal target windows
-- `lag_hydration.py`: Inference-time lag/rolling hydration for causal feature continuity
-- `electricity_feature_rows.py`: Single-row inference dataframe builder
-- `ml_observability.py`: In-memory `collections.deque(maxlen=1000)` ring buffer calculating rolling p50/p95/p99 latency percentiles
+- `artifact_loader.py`: Thread-safe, MLflow integration for model registry and dynamic extraction of feature importances from scikit-learn pipelines.
+- `feature_engineering.py`: Lag and rolling mean feature generation with causal target windows.
+- `lag_hydration.py`: Inference-time lag/rolling hydration for causal feature continuity.
+- `training_utils.py`: Leakage-preventing data prep using proper train/test splits.
+- `ml_observability.py`: In-memory ring buffer calculating rolling p50/p95/p99 latency percentiles.
 
 ---
 
@@ -68,48 +69,44 @@ A typical successful forecast API response includes:
 ```text
 backend/
   controllers/    # Thin HTTP route handlers & auth guards
-  services/       # Business domain logic & orchestration
-  ml/             # Artifact loading & feature engineering
+  services/       # Business domain logic, LangGraph orchestration, JMA scraping
+  ml/             # Artifact loading, MLflow integration, & feature engineering
   scripts/        # Data import and synthetic weather utilities
-  infrastructure/ # MLOps observability, logging, & DB config
+  infrastructure/ # APScheduler jobs, MLflow tracking, observability, & DB config
   models/         # SQLAlchemy ORM entities
   views/          # WTForms definitions
 frontend/
   static/         # Vanilla JS, CSS, & Chart.js configurations
   templates/      # Jinja2 Bootstrap 5 HTML views
-data/             # Real TEPCO CSVs & serialized .pkl artifacts
-Overleaf tex/     # Thesis/report source files retained for traceability
+data/             # Real TEPCO CSVs & serialized MLflow artifacts
 ```
 
 ---
 
 ## Core Operational Scripts
-### activate venv 
-.\.venv\Scripts\Activate.ps1
 
-### 1. Ingest Raw TEPCO Data & Build Training CSV
-Scans `data/tepco real data/`, decodes Shift-JIS files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv` (1-time execution):
+### 1. Activate venv 
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### 2. Ingest Raw TEPCO Data & Build Training CSV
+Scans raw data directories, decodes files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv`:
 ```powershell
 python backend\scripts\build_tepco_dataset.py
-
-.\.venv\Scripts\python.exe backend/scripts/merge_tepco_data.py
-
-
 ```
 
-### 2. Train GradientBoosting Model
-Trains the core scikit-learn regressor pipeline using the multi-year real dataset, evaluates held-out test metrics ($R^2$, MAPE, MAE), and serializes the `.pkl` artifact:
+### 3. Train GradientBoosting Model
+Trains the core scikit-learn regressor pipeline using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
 ```powershell
-python -m backend.ml.train_electricity_model --force-overwrite  #--force-overwrite is to overwrite the existing model regerdless of score
-
-.\.venv\Scripts\python.exe backend/ml/train_electricity_model.py
-
+python train_electricity_model.py --csv data/tepco_real_multiyear.csv
 ```
+*(To overwrite or ignore quality gates, check the script's `argparse` options).*
 
-### 3. Run Standalone Test Runner
-Executes the custom POC verification suite to validate structural integrity, database readiness, auth guards, artifact loading, and MLOps telemetry:
+### 4. Run Application
+Starts the FastAPI application and the background APScheduler:
 ```powershell
-python run_poc_tests.py
+python app.py
 ```
 
 ---
@@ -139,16 +136,12 @@ Execute the standalone custom test runner to verify structural integrity and cor
 python run_poc_tests.py
 ```
 
-**Latest verified status in this workspace:**
-- `STATUS: SUCCESS (All POC checks operating as expected)`
-
 ---
 
 ## Documentation Index
 - **Data Inventory**: `data/README.md`
 - **Frontend Notes**: `frontend/README.md`
 
-## Tepco data Main source
-https://www4.tepco.co.jp/en/forecast/html/download_year-e.html
----
-
+## External Data Sources
+- **TEPCO Data**: [TEPCO Past Load Data](https://www4.tepco.co.jp/en/forecast/html/download_year-e.html)
+- **JMA Weather**: [Japan Meteorological Agency Past Data](https://www.data.jma.go.jp/risk/obsdl/index.php)

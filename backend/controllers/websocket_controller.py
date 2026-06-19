@@ -12,7 +12,14 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            # We can process incoming client messages here if needed.
-            # For now, just keep the connection alive.
+            
+            from backend.models.schemas import WSMessage
+            import json
+            try:
+                parsed = json.loads(data)
+                validated = WSMessage(**parsed)
+                logger.debug("Received valid WS message: %s", validated.type)
+            except Exception as e:
+                logger.warning("Invalid WS message received: %s", e)
     except WebSocketDisconnect:
         manager.disconnect(websocket)

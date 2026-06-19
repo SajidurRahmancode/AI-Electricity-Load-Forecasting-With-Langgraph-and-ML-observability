@@ -13,6 +13,8 @@ import logging
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
+from backend.models.schemas import ScraperRunRequest
+
 from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy.orm import Session
 
@@ -59,7 +61,7 @@ def scraper_status(current_user: User = Depends(require_auth)):
 
 @router.post('/scraper/run-now')
 def scraper_run_now(
-    data: dict = Body(default={}),
+    payload: ScraperRunRequest = Body(default_factory=ScraperRunRequest),
     current_user: User = Depends(require_auth),
     db: Session = Depends(get_db)
 ):
@@ -69,7 +71,7 @@ def scraper_run_now(
         if scraper is None:
             raise HTTPException(status_code=503, detail={"success": False, "error": "JMA Scraper not available"})
 
-        prefecture_filter = data.get("prefectures")
+        prefecture_filter = payload.prefectures
         logger.info("Manual scrape triggered via API (prefectures=%s)", prefecture_filter)
 
         result = scraper.scrape_and_store(

@@ -77,9 +77,10 @@ class PredictionResponse:
         return asdict(self)
 
 
-# Single RequestParams dataclass — consolidates all request fields and their defaults.
-@dataclass
-class RequestParams:
+from pydantic import BaseModel, Field
+
+# Single RequestParams — consolidates all request fields and their defaults.
+class RequestParams(BaseModel):
     # Temporal / location
     datetime_str: str = ""
     location: str = "Tokyo" #
@@ -96,7 +97,6 @@ class RequestParams:
     real_buying_volume: float = 1067.5 # Real buying volume
     user_amount: int = 18481 # Number of users
     weather_var_idx: float = 0.0 # Weather variability index, a synthetic feature that captures overall weather volatility for the day, 
-    #calculated from the variance of the daily weather features. This is a custom feature we engineered to help the model understand how "stable" or "volatile" the weather conditions are on a given day, which can impact load forecasting accuracy. It defaults to 0.0 if not provided, indicating no variability, but in practice it would be calculated from the generated daily weather series for each day in the forecast horizon.
 
     # Weather / climatological defaults
     forecast_temp: float = 20.0 # Average temperature in °C, used as a baseline if daily weather data is not provided. 
@@ -108,30 +108,10 @@ class RequestParams:
 
     @classmethod
     def from_kwargs(cls, **kwargs) -> "RequestParams":
-        # Single factory: pulls each field from raw kwargs.
-        # Fallback values come from the dataclass field defaults above — no duplication.
-        base = DEFAULT_PARAMS
-        return cls(
-            datetime_str=str(kwargs.get("datetime_str") or base.datetime_str),
-            location=str(kwargs.get("location") or base.location),
-            day_of_week=str(kwargs.get("day_of_week") or base.day_of_week),
-            season=str(kwargs.get("season") or base.season),
-            is_holiday=int(kwargs.get("is_holiday", base.is_holiday)),
-            is_weekend=int(kwargs.get("is_weekend", base.is_weekend)),
-            plant_number=float(kwargs.get("plant_number", base.plant_number)),
-            gen_capacity_mw=float(kwargs.get("gen_capacity_mw", base.gen_capacity_mw)),
-            planned_outage_mw=float(kwargs.get("planned_outage_mw", base.planned_outage_mw)),
-            bidding_volume=float(kwargs.get("bidding_volume", base.bidding_volume)),
-            real_buying_volume=float(kwargs.get("real_buying_volume", base.real_buying_volume)),
-            user_amount=int(kwargs.get("user_amount", base.user_amount)),
-            weather_var_idx=float(kwargs.get("weather_var_idx", base.weather_var_idx)),
-            forecast_temp=float(kwargs.get("forecast_temp", base.forecast_temp)),
-            forecast_humidity=float(kwargs.get("forecast_humidity", base.forecast_humidity)),
-            forecast_solar=float(kwargs.get("forecast_solar", base.forecast_solar)),
-            forecast_wind=float(kwargs.get("forecast_wind", base.forecast_wind)),
-            forecast_rain=float(kwargs.get("forecast_rain", base.forecast_rain)),
-            forecast_cloud=float(kwargs.get("forecast_cloud", base.forecast_cloud)),
-        )
+        # Extract fields ignoring invalid kwargs and coercing types using Pydantic
+        valid_fields = cls.model_fields.keys()
+        clean_kwargs = {k: v for k, v in kwargs.items() if k in valid_fields and v is not None and str(v).strip() != ""}
+        return cls(**clean_kwargs)
 
 
 @dataclass(frozen=True)
@@ -275,6 +255,11 @@ class ElectricityModelService:
             features_hash = hashlib.sha256(json.dumps(serializable_features, sort_keys=True).encode()).hexdigest()
 
             pred = float(art["pipeline"].predict(df[feature_names])[0])
+            
+            # Bounds check the prediction to ensure it's physically possible
+            if pred < 0 or pred > 200000:
+                log.error("⚡ Impossible prediction value: %s MW", pred)
+                raise ValueError(f"Model predicted impossible load value: {pred} MW")
 
             metrics_payload = art.get("test_metrics", {})
             r2, mape_pct, mae_mw = extract_model_metrics(metrics_payload)

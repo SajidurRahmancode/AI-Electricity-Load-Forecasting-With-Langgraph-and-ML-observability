@@ -8,17 +8,17 @@ from fastapi import APIRouter, Request, Depends, HTTPException, Body
 from sqlalchemy.orm import Session
 from backend.services.auth_service import AuthService
 from backend.models import get_db
+from backend.models.schemas import LoginRequest
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 @router.post('/auth/login-json')
-async def api_session_login(request: Request, data: dict = Body(default={}), db: Session = Depends(get_db)):
+async def api_session_login(request: Request, payload: LoginRequest = Body(...), db: Session = Depends(get_db)):
     # Authenticates user credentials via JSON and establishes a secure FastAPI session.
-    # Support both 'username' and 'email' fields for login, prioritizing 'username' if both are provided
-    username_or_email = str(data.get('username') or data.get('email') or '').strip()
-    password = data.get('password') or ''
+    username_or_email = payload.username_or_email
+    password = payload.password
 
     success, user, err_msg, err_code = AuthService.authenticate_user(db, username_or_email, password)
 

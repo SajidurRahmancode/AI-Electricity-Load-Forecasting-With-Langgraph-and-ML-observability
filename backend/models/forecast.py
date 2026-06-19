@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, DateTime, Float, ForeignKey
+from sqlalchemy.orm import validates
 from backend.models import Base
 
 
@@ -16,6 +17,18 @@ class LoadForecast(Base):
     method = Column(String(64), nullable=False)
     predicted_load_mw = Column(Float, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    @validates("predicted_load_mw")
+    def validate_predicted_load_mw(self, key, value):
+        if value < 0 or value > 200000:
+            raise ValueError(f"Invalid predicted load: {value} MW")
+        return value
+
+    @validates("horizon_hours")
+    def validate_horizon_hours(self, key, value):
+        if value <= 0:
+            raise ValueError(f"Invalid horizon_hours: {value}")
+        return value
 
     def to_dict(self):
         # Packages the forecast record into a standard dictionary for our JSON API responses.

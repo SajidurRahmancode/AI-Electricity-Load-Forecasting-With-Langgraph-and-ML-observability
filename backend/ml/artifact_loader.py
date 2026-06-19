@@ -97,6 +97,21 @@ class ModelArtifactLoader:
                 if hasattr(pipe, "feature_names_in_"):
                     feature_names = pipe.feature_names_in_.tolist()
 
+                feature_importances = {}
+                try:
+                    regressor = pipe.named_steps.get("regressor")
+                    preprocessor = pipe.named_steps.get("preprocessor")
+                    if regressor and hasattr(regressor, "feature_importances_") and preprocessor:
+                        num_cols = preprocessor.transformers_[0][2]
+                        cat_cols = preprocessor.transformers_[1][2] if len(preprocessor.transformers_) > 1 else []
+                        transformed_names = list(num_cols) + list(cat_cols)
+                        feature_importances = {
+                            name: round(float(imp), 6)
+                            for name, imp in zip(transformed_names, regressor.feature_importances_)
+                        }
+                except Exception as e:
+                    log.warning("⚡ Could not extract feature importances from MLflow pipeline: %s", e)
+
                 self._artifact = {
                     "pipeline": pipe,
                     "model_type": run.data.params.get("model_type", "unknown"),
@@ -106,7 +121,7 @@ class ModelArtifactLoader:
                     "target": "Real_Used_Volume",
                     "feature_names": feature_names,
                     "train_metrics": {},
-                    "feature_importances": {}
+                    "feature_importances": feature_importances
                 }
 
                 m = self._artifact.get("test_metrics", {})

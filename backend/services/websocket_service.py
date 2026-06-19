@@ -22,7 +22,14 @@ class ConnectionManager:
             logger.info(f"WebSocket disconnected. Total: {len(self.active_connections)}")
 
     async def broadcast(self, message: dict):
-        text = json.dumps(message)
+        from backend.models.schemas import WSMessage
+        try:
+            validated_msg = WSMessage(**message)
+            text = validated_msg.model_dump_json()
+        except Exception as e:
+            logger.error("Failed to validate WS message: %s", e)
+            return
+
         dead_connections = []
         for connection in self.active_connections:
             try:

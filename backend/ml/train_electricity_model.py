@@ -103,8 +103,8 @@ def train(
     log.info("   Loaded %d rows × %d cols", *raw.shape)
     log.info(
         "   Source=%s path=%s",
-        data_source.source_type,
-        data_source.source_path,
+        data_source["source_type"],
+        data_source["source_path"],
     )
 
     log.info("── Engineering features …")
@@ -220,7 +220,7 @@ def train(
         "feature_contract_version": "2.0",
         "region":               "Tokyo",
         "csv_source":           str(csv_path),
-        "data_source":          data_source.to_dict(),
+        "data_source":          data_source,
         "quality_gates":        None,
         "backtest_report":      None,
         "promotion_gate":       None,
