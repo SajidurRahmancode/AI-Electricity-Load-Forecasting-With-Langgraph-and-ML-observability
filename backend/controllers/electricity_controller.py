@@ -18,23 +18,22 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+from backend.models.schemas import ForecastRequest
+
 @router.post('/forecast/electricity-orchestrated')
 @router.post('/forecast/electricity', dependencies=[Depends(enforce_rate_limit)])
 # This endpoint triggers our electricity load forecasting workflow, 
 # which is orchestrated by LangGraph to handle complex multi-step processes including data retrieval, feature engineering, model inference, and result aggregation.
 async def forecast_electricity_load(
     request: Request,
-    data: dict = Body(default={}),
+    payload: ForecastRequest = Body(default_factory=ForecastRequest),
     current_user: User = Depends(require_auth),
     db: Session = Depends(get_db)
 ):
     # Triggers our LangGraph-orchestrated electricity load forecasting workflow for the requested location and days.
-    location = data.get('location', 'Tokyo')
-    # Validate and sanitize 'days' parameter, defaulting to 3 and capping at 3 to prevent excessive load
-    try:
-        days = max(1, min(int(data.get('days', 3)), 3))
-    except (ValueError, TypeError):
-        days = 3
+    location = payload.location
+    days = payload.days
+    data = payload.model_dump()
 
     logger.info(
         'Electricity prediction request user_id=%s location=%s days=%s',

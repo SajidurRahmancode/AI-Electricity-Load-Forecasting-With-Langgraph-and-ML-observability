@@ -20,7 +20,7 @@ The saved artifact is a dict:
 Once saved, the Flask app can load this pkl and predict without the CSV.
 
 Usage:
-    .\\flasking_py311\\Scripts\\python.exe train_electricity_model.py
+    .\\.venv\\Scripts\\python.exe train_electricity_model.py
             [--csv  data/Generated_electricity_load_japan_past365days.csv]
             [--out  data/electricity_load_model_v2.pkl]
             [--compare]     # compare both models
@@ -143,6 +143,7 @@ def train(
     forward_features_only: bool = False,
     generate_diurnal_profile: bool = True,
     force_overwrite: bool = False,
+    save_to_disk: bool = True,
 ) -> dict:
     """
     Full pipeline: load → engineer → split → train → evaluate → save.
@@ -156,16 +157,16 @@ def train(
     log.info("   Loaded %d rows × %d cols", *raw.shape)
     log.info(
         "   Source=%s path=%s",
-        data_source.source_type,
-        data_source.source_path,
+        data_source["source_type"],
+        data_source["source_path"],
     )
 
     quality_report = None
     if enable_quality_gates:
         quality_result = assert_training_quality(raw)
-        quality_report = quality_result.to_dict()
-        if quality_result.warnings:
-            log.warning("── Data quality warnings: %s", quality_result.warnings)
+        quality_report = quality_result
+        if quality_result["warnings"]:
+            log.warning("── Data quality warnings: %s", quality_result["warnings"])
         log.info("── Data quality gates passed")
     else:
         log.warning("── Data quality gates are disabled for this run")
@@ -325,7 +326,7 @@ def train(
         "feature_contract_version": "2.0",
         "region":               normalize_region_slug(region),
         "csv_source":           str(csv_path),
-        "data_source":          data_source.to_dict(),
+        "data_source":          data_source,
         "quality_gates":        quality_report,
         "backtest_report":      backtest_report,
         "promotion_gate":       promotion_gate,
@@ -333,14 +334,14 @@ def train(
         "season_order":         SEASON_ORDER,
     }
 
-    out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if save_to_disk:
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not force_overwrite:
+            _check_artifact_pin(out_path, test_metrics, promotion_metric)
 
-    if not force_overwrite:
-        _check_artifact_pin(out_path, test_metrics, promotion_metric)
-
-    # MLflow tracking
-    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+        # MLflow tracking
+        mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(f"Electricity_Forecasting_{region}")
 
     with mlflow.start_run() as run:
@@ -385,13 +386,12 @@ def train(
             log.info("── MLflow: No existing Production model found. Promoting this run to Production.")
             client.set_registered_model_alias(model_name, "Production", model_info.registered_model_version)
 
-    # Maintain local pkl dump for backwards compatibility or tests if needed
-    joblib.dump(artifact, out, compress=3)
-    size_kb = out.stat().st_size / 1024
-    log.info("── Saved → %s  (%.1f KB)", out, size_kb)
+        # Maintain local pkl dump
+        joblib.dump(artifact, out, compress=3)
+        size_kb = out.stat().st_size / 1024
+        log.info("── Saved → %s  (%.1f KB)", out, size_kb)
 
     return artifact
-
 
 # ─── Comparison mode ─────────────────────────────────────────────────────────
 
@@ -435,11 +435,10 @@ def compare_models(
         log.info(">>> %s (%s)", candidate_id, mtype)
         if model_params:
             log.info("    params=%s", model_params)
-        tmp_path = str(Path("data") / ".tmp_models" / f"{candidate_id}.tmp.pkl")
         try:
             artifact = train(
                 csv_path,
-                tmp_path,
+                out_path="dummy",
                 model_type=mtype,
                 real_data_path=real_data_path,
                 allow_synthetic_fallback=allow_synthetic_fallback,
@@ -452,11 +451,13 @@ def compare_models(
                 region=region,
                 train_quantiles=train_quantiles,
                 model_params=model_params,
+                save_to_disk=False,
             )
             results[candidate_id] = {
                 "test_metrics": artifact["test_metrics"],
                 "model_type": mtype,
                 "model_params": model_params,
+                "artifact": artifact,
             }
         except Exception as exc:
             run_errors[candidate_id] = str(exc)
@@ -609,27 +610,47 @@ def main():
             train_quantiles=train_quantiles,
             focus_mae_tuning=args.focus_mae,
         )
-        winner_spec = results[winner]
         log.info("")
-        log.info("Training winner (%s) and saving to %s …", winner, out_path)
-        train(
-            args.csv,
-            out_path,
-            model_type=winner_spec["model_type"],
-            test_ratio=args.test_ratio,
-            real_data_path=args.real_data_path,
-            allow_synthetic_fallback=allow_synthetic_fallback,
-            enable_quality_gates=enable_quality_gates,
-            enable_backtesting=enable_backtesting,
-            enforce_promotion_gate=enforce_promotion_gate,
-            min_train_months=args.min_train_months,
-            min_train_seasons=args.min_train_seasons,
-            promotion_metric=args.promotion_metric,
-            region=args.region,
-            train_quantiles=train_quantiles,
-            model_params=winner_spec["model_params"],
-            force_overwrite=args.force_overwrite,
-        )
+        log.info("Saving winner (%s) to %s …", winner, out_path)
+        winner_artifact = results[winner]["artifact"]
+        
+        # Save logic extracted for winner
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not args.force_overwrite:
+            _check_artifact_pin(out_path, winner_artifact["test_metrics"], args.promotion_metric)
+            
+        mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+        mlflow.set_experiment(f"Electricity_Forecasting_{args.region}")
+        with mlflow.start_run() as run:
+            mlflow.log_param("model_type", winner_artifact["model_type"])
+            mlflow.log_param("region", args.region)
+            if winner_artifact.get("model_params"):
+                mlflow.log_params(winner_artifact["model_params"])
+            mlflow.log_metrics({
+                "test_mae": winner_artifact["test_metrics"]["MAE"],
+                "test_r2": winner_artifact["test_metrics"]["R2"],
+            })
+            model_name = f"ElectricityModel_{args.region}"
+            model_info = mlflow.sklearn.log_model(
+                sk_model=winner_artifact["pipeline"],
+                artifact_path="model",
+                registered_model_name=model_name
+            )
+            client = MlflowClient()
+            try:
+                prod_model = client.get_model_version_by_alias(model_name, "Production")
+                prod_run = client.get_run(prod_model.run_id)
+                prod_mae = prod_run.data.metrics.get("test_mae", float('inf'))
+            except Exception:
+                prod_mae = None
+            if prod_mae is not None and (winner_artifact["test_metrics"]["MAE"] < prod_mae or args.force_overwrite):
+                client.set_registered_model_alias(model_name, "Production", model_info.registered_model_version)
+            elif prod_mae is None:
+                client.set_registered_model_alias(model_name, "Production", model_info.registered_model_version)
+
+        joblib.dump(winner_artifact, out, compress=3)
+        log.info("── Saved → %s", out)
     else:
         train(
             args.csv,

@@ -82,7 +82,8 @@ def run_application_checks():
 
     # Import FastAPI app
     try:
-        from app import app, IS_DB_READY
+        from run_api import app
+        import backend.core.middleware as mw
         
         # Override DB readiness for testing if needed
         # We can trigger the lifespan manually via TestClient

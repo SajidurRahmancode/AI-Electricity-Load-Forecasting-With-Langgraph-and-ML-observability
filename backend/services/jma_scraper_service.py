@@ -333,7 +333,15 @@ class JMAScraperService:
                 "precipitation_prob": pop,
             })
 
-        return record
+        try:
+            from backend.models.schemas import JMARecord
+            from pydantic import ValidationError
+            
+            validated_record = JMARecord(**record)
+            return validated_record.model_dump()
+        except ValidationError as e:
+            logger.warning("JMA payload validation failed for %s: %s", prefecture, e)
+            return None
 
     # ------------------------------------------------------------------
     # Public API

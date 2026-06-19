@@ -15,6 +15,8 @@ import math
 import random
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
+from pydantic import ValidationError
+from backend.models.schemas import TepcoRow
 
 log = logging.getLogger(__name__)
 
@@ -53,14 +55,14 @@ def _generate_synthetic_hourly(target_date: date) -> List[Dict[str, Any]]:
 
 
 def _parse_tepco_csv(raw_text: str, target_date: date) -> List[Dict[str, Any]]:
-    """Parse TEPCO juyo CSV text into hourly records.
+    """Parse TEPCO juyo CSV text into hourly records with Tolerant Imputation.
 
     TEPCO CSV format (Shift-JIS encoded):
       Row headers, then lines like:
         2026/4/14,0:00,2800
       The third column is demand in 万kW (10 MW units).
     """
-    rows: List[Dict[str, Any]] = []
+    rows_by_hour: List[Optional[Dict[str, Any]]] = [None] * 24
     # Build date string without zero-padding (cross-platform safe)
     target_str = f"{target_date.year}/{target_date.month}/{target_date.day}"
 
@@ -76,16 +78,58 @@ def _parse_tepco_csv(raw_text: str, target_date: date) -> List[Dict[str, Any]]:
             hour = int(time_parts[0])
             # 万kW → MW: multiply by 10
             demand_mw = float(line[2].strip()) * 10.0
-            rows.append({
-                "hour": hour,
-                "actual_load_mw": round(demand_mw, 1),
-                "source": "tepco",
-                "date": target_date.isoformat(),
-            })
-        except (ValueError, IndexError):
+            
+            # Pydantic bounds validation
+            row_model = TepcoRow(
+                hour=hour,
+                actual_load_mw=round(demand_mw, 1),
+                source="tepco",
+                date=target_date.isoformat(),
+            )
+            rows_by_hour[hour] = row_model.model_dump()
+        except (ValueError, IndexError, ValidationError) as e:
+            log.debug("TEPCO row validation failed: %s", e)
             continue
 
-    return rows
+    # Tolerant Imputation Strategy
+    missing_count = sum(1 for r in rows_by_hour if r is None)
+    
+    if missing_count > 3:
+        log.warning("TEPCO CSV parse failed: %d hours missing/invalid (threshold 3). Rejecting payload.", missing_count)
+        return []
+
+    if missing_count > 0:
+        log.info("TEPCO CSV missing %d hours. Applying linear interpolation.", missing_count)
+        for i in range(24):
+            if rows_by_hour[i] is None:
+                # Find previous valid
+                prev_idx = i - 1
+                while prev_idx >= 0 and rows_by_hour[prev_idx] is None:
+                    prev_idx -= 1
+                # Find next valid
+                next_idx = i + 1
+                while next_idx < 24 and rows_by_hour[next_idx] is None:
+                    next_idx += 1
+                
+                val_prev = rows_by_hour[prev_idx]['actual_load_mw'] if prev_idx >= 0 else _MEAN_MW
+                val_next = rows_by_hour[next_idx]['actual_load_mw'] if next_idx < 24 else val_prev
+                
+                if prev_idx >= 0 and next_idx < 24:
+                    weight = (i - prev_idx) / (next_idx - prev_idx)
+                    interp = val_prev + (val_next - val_prev) * weight
+                elif prev_idx >= 0:
+                    interp = val_prev
+                else:
+                    interp = val_next
+                
+                rows_by_hour[i] = {
+                    "hour": i,
+                    "actual_load_mw": round(interp, 1),
+                    "source": "tepco_imputed",
+                    "date": target_date.isoformat(),
+                }
+                
+    return [r for r in rows_by_hour if r is not None]
 
 
 def fetch_tepco_actual_demand(
