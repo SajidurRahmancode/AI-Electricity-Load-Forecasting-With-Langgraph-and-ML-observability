@@ -64,22 +64,78 @@ A typical successful forecast API response includes:
 
 ---
 
-## Repository Layout (Condensed)
+## 🏗️ Monorepo Structure (June 2026 Migration)
+
+The project has been reorganized into a clean monorepo structure with five logical domains:
 
 ```text
-backend/
-  controllers/    # Thin HTTP route handlers & auth guards
-  services/       # Business domain logic, LangGraph orchestration, JMA scraping
-  ml/             # Artifact loading, MLflow integration, & feature engineering
-  scripts/        # Data import and synthetic weather utilities
-  infrastructure/ # APScheduler jobs, MLflow tracking, observability, & DB config
-  models/         # SQLAlchemy ORM entities
-  views/          # WTForms definitions
-frontend/
-  static/         # Vanilla JS, CSS, & Chart.js configurations
-  templates/      # Jinja2 Bootstrap 5 HTML views
-data/             # Real TEPCO CSVs & serialized MLflow artifacts
+📁 Project Root/
+│
+├── 📂 ml/                           # Machine Learning Domain
+│   ├── databricks/notebooks/        # End-to-end Databricks pipeline (6 notebooks)
+│   │   ├── 01_TEPCO_Data_Ingestion
+│   │   ├── 02_JMA_Weather_Scraping
+│   │   ├── 03_Feature_Engineering
+│   │   ├── 04_Model_Training
+│   │   └── 05_Model_Serving_Setup
+│   ├── training/                    # Training scripts & backtest utilities
+│   ├── feature_engineering/         # Feature engineering & diurnal profiles
+│   ├── models/                      # Model loading, registry, & baselines
+│   ├── data/                        # Data loading & quality gates
+│   ├── monitoring/                  # Drift detection & monitoring
+│   └── utils/                       # Training utilities
+│
+├── 📂 app/                          # Application Domain
+│   ├── backend/                     # FastAPI backend
+│   │   ├── controllers/             # HTTP route handlers & auth guards
+│   │   ├── services/                # Business logic & LangGraph orchestration
+│   │   ├── infrastructure/          # APScheduler, MLflow, observability
+│   │   ├── models/                  # SQLAlchemy ORM entities
+│   │   ├── core/                    # Database, middleware, exceptions
+│   │   ├── helpers/                 # Utilities
+│   │   ├── scripts/                 # Data import utilities
+│   │   └── views/                   # WTForms definitions
+│   ├── frontend/                    # Frontend assets
+│   │   ├── static/                  # Vanilla JS, CSS, Chart.js
+│   │   └── templates/               # Jinja2 Bootstrap 5 views
+│   ├── api_runners/                 # Application entry points
+│   └── workers/                     # Background job workers
+│
+├── 📂 shared/                       # Shared Resources
+│   ├── config/                      # Configuration files
+│   │   ├── alembic.ini
+│   │   ├── .env.example
+│   │   └── schema.sql
+│   ├── data/                        # Real TEPCO CSVs & model artifacts
+│   └── migrations/                  # Alembic database migrations
+│
+├── 📂 tests/                        # Organized Test Suite
+│   ├── unit/                        # Unit tests
+│   │   ├── ml/                      # ML module tests
+│   │   └── backend/                 # Backend service tests
+│   ├── integration/                 # Integration tests
+│   ├── e2e/                         # End-to-end tests
+│   └── manual/                      # Manual test scripts
+│
+├── 📂 docs/                         # Documentation
+│   ├── DATABRICKS_PIPELINE_SETUP.md
+│   ├── TESTING_GUIDE.md
+│   ├── MIGRATION_COMPLETE.md        # Migration documentation
+│   └── DEVELOPER_SETUP_GUIDE.md     # New developer onboarding
+│
+└── [Root files: README.md, requirements.txt, .gitignore, etc.]
 ```
+
+### Migration Notes
+- **Migration Date**: June 20, 2026
+- **Files Migrated**: 77 files organized into 5 domains
+- **Import Paths**: All updated (see `docs/IMPORT_MAPPING.txt`)
+- **Status**: ✅ Complete and validated
+
+For detailed migration information, see:
+- `MONOREPO_MIGRATION_AUDIT.md` - Initial audit
+- `MIGRATION_COMPLETE.md` - Comprehensive migration report
+- `docs/DEVELOPER_SETUP_GUIDE.md` - Setup instructions
 
 ---
 
@@ -91,22 +147,22 @@ data/             # Real TEPCO CSVs & serialized MLflow artifacts
 ```
 
 ### 2. Ingest Raw TEPCO Data & Build Training CSV
-Scans raw data directories, decodes files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv`:
+Scans raw data directories, decodes files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `shared/data/tepco_real_multiyear.csv`:
 ```powershell
-python backend\scripts\build_tepco_dataset.py
+python app/backend/scripts/build_tepco_dataset.py
 ```
 
 ### 3. Train GradientBoosting Model
 Trains the core scikit-learn regressor pipeline using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
 ```powershell
-python train_electricity_model.py --csv data/tepco_real_multiyear.csv
+python ml/training/train_electricity_model.py --csv shared/data/tepco_real_multiyear.csv
 ```
 *(To overwrite or ignore quality gates, check the script's `argparse` options).*
 
 ### 4. Run Application
 Starts the FastAPI application and the background APScheduler:
 ```powershell
-python app.py
+python app/api_runners/app.py
 ```
 
 ---
@@ -116,8 +172,10 @@ python app.py
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python app.py
+python app/api_runners/app.py
 ```
+
+**For new developers**, see the comprehensive setup guide: `docs/DEVELOPER_SETUP_GUIDE.md`
 
 ### Live Application Views
 Once the server is running, access the application in your browser:
@@ -130,17 +188,50 @@ Once the server is running, access the application in your browser:
 
 ## Testing
 
-Execute the standalone custom test runner to verify structural integrity and core functionality:
+Execute the test suite to verify structural integrity and core functionality:
 
 ```powershell
-python run_poc_tests.py
+# Run all unit tests
+pytest tests/unit/ -v
+
+# Run ML-specific tests
+pytest tests/unit/ml/ -v
+
+# Run backend tests
+pytest tests/unit/backend/ -v
+
+# Run integration tests
+pytest tests/integration/ -v
+
+# Run E2E tests
+pytest tests/e2e/ -v
 ```
+
+For detailed testing documentation, see `docs/TESTING_GUIDE.md`
 
 ---
 
 ## Documentation Index
-- **Data Inventory**: `data/README.md`
-- **Frontend Notes**: `frontend/README.md`
+
+### Migration & Architecture
+- **Migration Report**: `MIGRATION_COMPLETE.md` - Comprehensive monorepo migration documentation
+- **Migration Audit**: `MONOREPO_MIGRATION_AUDIT.md` - Initial audit and planning
+- **Import Mapping**: `IMPORT_MAPPING.txt` - Quick reference for import paths
+
+### Guides & Setup
+- **Developer Setup**: `docs/DEVELOPER_SETUP_GUIDE.md` - New developer onboarding
+- **Data Management**: `docs/DATA_MANAGEMENT.md` - Data files, Git strategy, regeneration guide
+- **Testing Guide**: `docs/TESTING_GUIDE.md` - Comprehensive testing documentation
+- **Databricks Pipeline**: `docs/DATABRICKS_PIPELINE_SETUP.md` - Databricks notebook setup
+- **API Testing**: `docs/CURL_TESTS.md` - cURL examples for API testing
+
+### Domain Documentation
+- **ML Domain**: `ml/README.md` - Machine learning modules documentation
+- **App Domain**: `app/README.md` - Application architecture
+- **Shared Resources**: `shared/README.md` - Configuration and data
+- **Tests**: `tests/README.md` - Test organization and structure
+- **Data Inventory**: `shared/data/README.md` - Data sources and formats
+- **Frontend Notes**: `app/frontend/README.md` - Frontend architecture
 
 ## External Data Sources
 - **TEPCO Data**: [TEPCO Past Load Data](https://www4.tepco.co.jp/en/forecast/html/download_year-e.html)
