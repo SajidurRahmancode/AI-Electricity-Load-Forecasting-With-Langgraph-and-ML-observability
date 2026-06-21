@@ -1,0 +1,82 @@
+# Import Mapping Guide for Monorepo Migration
+
+## ML Module Imports (backend.ml.* → ml.*)
+
+OLD: from backend.ml.feature_engineering import build_features
+NEW: from ml.feature_engineering.feature_engineering import build_features
+
+OLD: from backend.ml.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
+NEW: from ml.feature_engineering.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
+
+OLD: from backend.ml.diurnal_profile import *
+NEW: from ml.feature_engineering.diurnal_profile import *
+
+OLD: from backend.ml.artifact_loader import ModelArtifactLoader
+NEW: from ml.models.artifact_loader import ModelArtifactLoader
+
+OLD: from backend.ml.baseline_models import evaluate_baselines
+NEW: from ml.models.baseline_models import evaluate_baselines
+
+OLD: from backend.ml.model_registry import normalize_region_slug
+NEW: from ml.models.model_registry import normalize_region_slug
+
+OLD: from backend.ml.data_loader import load_training_dataframe
+NEW: from ml.data.data_loader import load_training_dataframe
+
+OLD: from backend.ml.data_quality_gates import assert_training_quality
+NEW: from ml.data.data_quality_gates import assert_training_quality
+
+OLD: from backend.ml.event_detector import is_major_event
+NEW: from ml.data.event_detector import is_major_event
+
+OLD: from backend.ml import drift_detection as _dd
+NEW: from ml.monitoring import drift_detection as _dd
+
+OLD: from backend.ml.drift_detection import *
+NEW: from ml.monitoring.drift_detection import *
+
+OLD: from backend.ml.training_utils import (
+NEW: from ml.utils.training_utils import (
+
+## Backend Imports (backend.* → app.backend.*)
+
+OLD: from backend.controllers.*
+NEW: from app.backend.controllers.*
+
+OLD: from backend.services.*
+NEW: from app.backend.services.*
+
+OLD: from backend.models.*
+NEW: from app.backend.models.*
+
+OLD: from backend.core.*
+NEW: from app.backend.core.*
+
+OLD: from backend.infrastructure.*
+NEW: from app.backend.infrastructure.*
+
+OLD: from backend.helpers.*
+NEW: from app.backend.helpers.*
+
+OLD: from backend.scripts.*
+NEW: from app.backend.scripts.*
+
+OLD: from backend.views.*
+NEW: from app.backend.views.*
+
+## Path Updates
+
+OLD: "data/electricity_model_gb.pkl"
+NEW: "shared/data/electricity_model_gb.pkl"
+
+OLD: "data/Generated_electricity_load_japan_past365days.csv"
+NEW: "shared/data/Generated_electricity_load_japan_past365days.csv"
+
+OLD: "data/real_training_data.csv"
+NEW: "shared/data/real_training_data.csv"
+
+OLD: "data/diurnal_profile.json"
+NEW: "shared/config/diurnal_profile.json"
+
+OLD: Config("alembic.ini")
+NEW: Config("shared/config/alembic.ini")
