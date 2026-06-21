@@ -98,8 +98,18 @@ def parse_tepco_file(file_path: str) -> pd.DataFrame:
 
 # DBTITLE 1,Read TEPCO Data from Workspace Files
 # Read TEPCO CSV file from workspace
-# NOTE: Update this path to point to your TEPCO data location
-data_path = "/Workspace/Users/ra660059@gmail.com/AI-Electricity-Load-Forecasting-With-Langgraph-and-ML-observability/data/tepco_real_multiyear.csv"
+# Path loaded from environment configuration (no hardcoded emails!)
+import os
+import sys
+
+# Add project root to path dynamically (no email hardcoded!)
+project_root = os.getcwd()
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
+from shared.config import get_tepco_data_file
+data_path = get_tepco_data_file()
+print(f"📁 Loading data from: {data_path}")
 
 try:
     # Read the merged TEPCO data
