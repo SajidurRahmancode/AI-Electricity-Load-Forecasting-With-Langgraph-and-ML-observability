@@ -334,7 +334,7 @@ class JMAScraperService:
             })
 
         try:
-            from backend.models.schemas import JMARecord
+            from app.backend.models.schemas import JMARecord
             from pydantic import ValidationError
             
             validated_record = JMARecord(**record)
@@ -424,8 +424,8 @@ class JMAScraperService:
         stored_db = 0
         if results:
             try:
-                from backend.models import SessionLocal
-                from backend.models.scraper import JMAScraperLog
+                from app.backend.models import SessionLocal
+                from app.backend.models.scraper import JMAScraperLog
 
                 session = db_session or SessionLocal()
                 owns_session = db_session is None
@@ -471,7 +471,7 @@ class JMAScraperService:
         elapsed = round(time.time() - start, 2)
         
         try:
-            from backend.services.websocket_service import manager
+            from app.backend.services.websocket_service import manager
             update_msg = {
                 "type": "JMA_UPDATE",
                 "payload": {

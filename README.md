@@ -64,6 +64,15 @@ A typical successful forecast API response includes:
 
 ---
 
+## 🕸️ Knowledge Graph (Graphify)
+
+We have generated an interactive Knowledge Graph of this entire codebase using `graphify`. This graph extracts structural connections (AST) to map out how all files, functions, and modules interact.
+
+- **[Interactive Graph Visualization](file:///o:/portfolio/Github%20upload/AI%20Electricity%20Load%20Forecasting%20With%20Langgraph%20and%20ML%20observability/graphify-out/graph.html)**: Open this in any browser to visually explore the architecture, zoom into communities, and see cross-module dependencies.
+- **[Knowledge Graph Report](file:///o:/portfolio/Github%20upload/AI%20Electricity%20Load%20Forecasting%20With%20Langgraph%20and%20ML%20observability/graphify-out/GRAPH_REPORT.md)**: A markdown audit of the graph, detailing the highly connected "god nodes," structural communities, and codebase insights.
+
+---
+
 ## 🏗️ Monorepo Structure (June 2026 Migration)
 
 The project has been reorganized into a clean monorepo structure with five logical domains:
@@ -164,6 +173,13 @@ Starts the FastAPI application and the background APScheduler:
 ```powershell
 python app/api_runners/app.py
 ```
+
+### 5. View MLflow Dashboard
+To view experiment tracking and training metrics in your browser, open a new terminal, activate the venv, and run:
+```powershell
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+*(Note: If you are using Python 3.14+ and encounter an `ImportError` regarding `Traversable`, this is a known MLflow library bug. You can manually patch `.venv/Lib/site-packages/mlflow/assistant/skill_installer.py` to use `from importlib.resources.abc import Traversable` or downgrade to Python 3.13 until an official MLflow fix is released).*
 
 ---
 

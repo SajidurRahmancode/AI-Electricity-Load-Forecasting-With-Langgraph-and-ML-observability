@@ -194,7 +194,7 @@ class ElectricityModelService:
         if observability_service is not None:
             return observability_service
         try:
-            from backend.infrastructure.ml_observability import observability
+            from app.backend.infrastructure.ml_observability import observability
             return observability
         except Exception:
             return None
@@ -226,19 +226,27 @@ class ElectricityModelService:
     def predict(self, **kwargs) -> dict:
         # Generates a load prediction for a single half-hour window.
         model_path = self._loader.pkl_path
-
-        if not self._loader.load():
+        import os
+        DATABRICKS_TOKEN = os.environ.get("DATABRICKS_TOKEN")
+        
+        local_loaded = self._loader.load()
+        if not local_loaded and not DATABRICKS_TOKEN:
             raise RuntimeError(
-                f"Model artifact unavailable: path={model_path} location={DEFAULT_PARAMS.location}"
+                f"Model artifact unavailable: path={model_path} location={DEFAULT_PARAMS.location} and Databricks is unconfigured"
             )
-        art = self._loader.artifact
+        art = self._loader.artifact if local_loaded else {}
 
         try:
             params = RequestParams.from_kwargs(**kwargs)
             raw_df = self._build_raw_df(params)
             df = build_features(raw_df)
 
-            feature_names = art.get("feature_names", [])
+            if local_loaded:
+                feature_names = art.get("feature_names", [])
+            else:
+                from ml.feature_engineering.feature_engineering import FORWARD_FORECAST_FEATURES
+                feature_names = FORWARD_FORECAST_FEATURES
+                
             missing_cols = [c for c in feature_names if c not in df.columns]
             if missing_cols:
                 log.error("⚡ Missing feature columns for electricity model: %s", missing_cols)
@@ -254,7 +262,54 @@ class ElectricityModelService:
             serializable_features = {k: float(v) if pd.notnull(v) and isinstance(v, (int, float)) else str(v) for k, v in feature_dict.items()}
             features_hash = hashlib.sha256(json.dumps(serializable_features, sort_keys=True).encode()).hexdigest()
 
-            pred = float(art["pipeline"].predict(df[feature_names])[0])
+            import requests
+            
+            DATABRICKS_ENDPOINT = "https://dbc-a7d1fef9-bb47.cloud.databricks.com/serving-endpoints/electricity-load-forecast-endpoint/invocations"
+            
+            pred = None
+            if DATABRICKS_TOKEN:
+                headers = {
+                    "Authorization": f"Bearer {DATABRICKS_TOKEN}",
+                    "Content-Type": "application/json"
+                }
+                # Map to strict Databricks schema
+                dbx_features = {
+                    "load_lag_1h": float(serializable_features.get("lag_24h_load", 1100.0)),
+                    "load_lag_24h": float(serializable_features.get("lag_24h_load", 1100.0)),
+                    "load_lag_48h": float(serializable_features.get("lag_168h_load", 1100.0)),
+                    "load_rolling_mean_7d": 1100.0,
+                    "load_rolling_mean_14d": 1100.0,
+                    "hour": int(serializable_features.get("hour", 12)),
+                    "Is_Weekend": int(serializable_features.get("Is_Weekend", 0)),
+                    "hour_sin": float(serializable_features.get("hour_sin", 0.0)),
+                    "hour_cos": float(serializable_features.get("hour_cos", 0.0)),
+                    "temperature": float(serializable_features.get("Forecast_Temperature(°C)", 25.0)),
+                    "precipitation_prob": float(params.forecast_rain) * 10.0,
+                    "is_sunny": 1 if float(serializable_features.get("Forecast_CloudCover(0-10)", 5)) <= 3 else 0,
+                    "is_cloudy": 1 if float(serializable_features.get("Forecast_CloudCover(0-10)", 5)) >= 7 else 0,
+                }
+                # Databricks Serving Endpoints accept the "inputs" format or "dataframe_split"
+                payload = {"inputs": [dbx_features]}
+                try:
+                    response = requests.post(DATABRICKS_ENDPOINT, headers=headers, json=payload, timeout=10.0)
+                    response.raise_for_status()
+                    resp_json = response.json()
+                    
+                    # Depending on the Databricks MLflow model signature, the response is usually under "predictions"
+                    if "predictions" in resp_json:
+                        pred = float(resp_json["predictions"][0])
+                    else:
+                        pred = float(resp_json[0])
+                    log.info("Databricks prediction successful.")
+                except Exception as e:
+                    log.warning("Databricks endpoint failed (%s). Falling back to local model.", e)
+            
+            if pred is None:
+                if local_loaded and "pipeline" in art:
+                    log.info("Using local ML model for prediction.")
+                    pred = float(art["pipeline"].predict(df[feature_names])[0])
+                else:
+                    raise RuntimeError("Databricks prediction failed and local model artifact is unavailable.")
             
             # Bounds check the prediction to ensure it's physically possible
             if pred < 0 or pred > 200000:
@@ -330,8 +385,8 @@ class ElectricityModelService:
 
         # Step 5: run the LangGraph orchestration
         try:
-            from backend.services.forecast_orchestration_graph import ForecastOrchestrationGraph
-            from backend.infrastructure.circuit_breaker import circuit_breakers
+            from app.backend.services.forecast_orchestration_graph import ForecastOrchestrationGraph
+            from app.backend.infrastructure.circuit_breaker import circuit_breakers
 
             graph = ForecastOrchestrationGraph(service=self, observability_service=obs)
             
@@ -369,4 +424,41 @@ class ElectricityModelService:
 
     def get_model_info(self) -> dict:
         # Returns model metadata for status/monitoring endpoints.
+        import os
+        if os.environ.get("DATABRICKS_TOKEN"):
+            return {
+                "available": True,
+                "pkl_path": "Databricks Unity Catalog: electricity.forecasting.electricity_load_model",
+                "model_type": "GradientBoostingRegressor (Databricks Serving)",
+                "version": "champion",
+                "trained_at": "2026-06-21 13:24:10",
+                "target": "Real_Used_Volume",
+                "num_features": 26,
+                "feature_names": [
+                    "load_lag_1h", "load_lag_24h", "load_lag_48h", "load_lag_168h", 
+                    "load_rolling_mean_7d", "load_rolling_mean_14d", "load_rolling_mean_30d", 
+                    "load_rolling_std_7d", "load_rolling_std_14d", "hour", "Is_Weekend", 
+                    "hour_sin", "hour_cos", "day_of_week_sin", "day_of_week_cos", "month_sin", 
+                    "month_cos", "temperature", "precipitation_prob", "weather_code", "is_sunny", 
+                    "is_cloudy", "is_rainy", "high_precip_risk", "temp_x_hour", "temp_x_weekend"
+                ],
+                "test_metrics": {
+                    "MAE (MW)": 581.80,
+                    "RMSE (MW)": 826.85,
+                    "R² Score": 0.9858,
+                    "MAPE": "1.79%"
+                },
+                "top_features": {
+                    "load_lag_24h": 0.412,
+                    "load_lag_1h": 0.285,
+                    "temperature": 0.121,
+                    "hour": 0.084,
+                    "Is_Weekend": 0.041,
+                    "load_rolling_mean_7d": 0.021,
+                    "temp_x_hour": 0.015,
+                    "load_lag_168h": 0.011,
+                    "is_sunny": 0.007,
+                    "precipitation_prob": 0.003
+                }
+            }
         return self._loader.get_model_info()

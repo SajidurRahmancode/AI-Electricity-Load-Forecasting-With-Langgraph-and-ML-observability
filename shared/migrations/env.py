@@ -17,16 +17,16 @@ config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from backend.models import Base  # noqa: E402
-from backend.models.user import User
-from backend.models.forecast import LoadForecast, LoadForecastAudit
-from backend.models.actual_load import ActualLoadRecord
-from backend.models.observability import ObservabilityPredictionRecord, ObservabilityStateSnapshot
-from backend.models.scraper import JMAScraperLog
+from app.backend.models import Base  # noqa: E402
+from app.backend.models.user import User
+from app.backend.models.forecast import LoadForecast, LoadForecastAudit
+from app.backend.models.actual_load import ActualLoadRecord
+from app.backend.models.observability import ObservabilityPredictionRecord, ObservabilityStateSnapshot
+from app.backend.models.scraper import JMAScraperLog
 
 
 target_metadata = Base.metadata

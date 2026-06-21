@@ -16,7 +16,7 @@ from app.backend.services.model_metrics import (
 )
 
 if TYPE_CHECKING:
-    from backend.services.electricity_model_service import ElectricityModelService
+    from app.backend.services.electricity_model_service import ElectricityModelService
 
 log = logging.getLogger(__name__)
 

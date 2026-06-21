@@ -5,10 +5,10 @@ def main():
     print("Starting Local Dev Orchestrator...")
     
     # Start the worker
-    worker_proc = subprocess.Popen([sys.executable, "app/workers/run_worker.py"])
+    worker_proc = subprocess.Popen([sys.executable, "-m", "app.workers.run_worker"])
     
     # Start the API
-    api_proc = subprocess.Popen([sys.executable, "app/api_runners/run_api.py"])
+    api_proc = subprocess.Popen([sys.executable, "-m", "app.api_runners.run_api"])
     
     try:
         worker_proc.wait()

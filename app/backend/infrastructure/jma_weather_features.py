@@ -34,7 +34,7 @@ def _match_prefecture(location: str) -> Optional[str]:
     Tries exact match (case-insensitive), then substring containment
     in both directions.  Returns None when no match is found.
     """
-    from backend.services.jma_scraper_service import PREFECTURE_CONFIGS
+    from app.backend.services.jma_scraper_service import PREFECTURE_CONFIGS
 
     raw = (location or "").strip()
     if not raw:
@@ -229,7 +229,7 @@ def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
 
 def _get_session() -> Optional[Session]:
     try:
-        from backend.models import SessionLocal
+        from app.backend.models import SessionLocal
         if SessionLocal is not None:
             return SessionLocal()
     except Exception:
@@ -247,7 +247,7 @@ def _query_latest_scrape(prefecture: str, max_age: timedelta, db: Optional[Sessi
         return None
 
     try:
-        from backend.models import JMAScraperLog
+        from app.backend.models import JMAScraperLog
 
         cutoff = datetime.now() - max_age
         row = (
@@ -279,7 +279,7 @@ def _live_scrape_and_persist(prefecture: str, db: Optional[Session] = None) -> O
     be returned.
     """
     try:
-        from backend.services.jma_scraper_service import get_jma_scraper, PREFECTURE_CONFIGS
+        from app.backend.services.jma_scraper_service import get_jma_scraper, PREFECTURE_CONFIGS
 
         config = PREFECTURE_CONFIGS.get(prefecture)
         if not config:
@@ -294,7 +294,7 @@ def _live_scrape_and_persist(prefecture: str, db: Optional[Session] = None) -> O
         session = db or _get_session()
         if session:
             try:
-                from backend.models import JMAScraperLog
+                from app.backend.models import JMAScraperLog
 
                 scraped_at_str = data.get("scraped_at")
                 try:

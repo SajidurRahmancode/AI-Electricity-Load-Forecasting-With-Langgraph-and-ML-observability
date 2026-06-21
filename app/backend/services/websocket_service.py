@@ -22,7 +22,7 @@ class ConnectionManager:
             logger.info(f"WebSocket disconnected. Total: {len(self.active_connections)}")
 
     async def broadcast(self, message: dict):
-        from backend.models.schemas import WSMessage
+        from app.backend.models.schemas import WSMessage
         try:
             validated_msg = WSMessage(**message)
             text = validated_msg.model_dump_json()

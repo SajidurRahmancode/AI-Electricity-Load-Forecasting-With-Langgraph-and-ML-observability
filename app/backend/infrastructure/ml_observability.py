@@ -192,8 +192,8 @@ class MLObservabilityService:
         }
 
         # Compose sub-modules
-        from backend.infrastructure.observability_drift import DriftMonitor
-        from backend.infrastructure.observability_retrain import RetrainPolicy
+        from app.backend.infrastructure.observability_drift import DriftMonitor
+        from app.backend.infrastructure.observability_retrain import RetrainPolicy
 
         self._drift = DriftMonitor(self)
         self._retrain = RetrainPolicy(self)

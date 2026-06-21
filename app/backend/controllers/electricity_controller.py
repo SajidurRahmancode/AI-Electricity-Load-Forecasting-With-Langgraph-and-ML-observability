@@ -53,7 +53,7 @@ async def forecast_electricity_load(
         )
         
     import os
-    from backend.infrastructure.jma_weather_features import resolve_jma_daily_forecasts
+    from app.backend.infrastructure.jma_weather_features import resolve_jma_daily_forecasts
     jma_result = resolve_jma_daily_forecasts(
         location=location,
         days=days,
@@ -77,7 +77,7 @@ async def forecast_electricity_load(
         
         # Save predictions to database
         if result and result.get('success'):
-            from backend.models.forecast import LoadForecast, LoadForecastAudit
+            from app.backend.models.forecast import LoadForecast, LoadForecastAudit
             from datetime import datetime
             
             hourly_series = result.get('hourly_series', [])
@@ -151,13 +151,13 @@ async def electricity_model_status(current_user: User = Depends(require_auth)):
 # This endpoint returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
 def ml_observability_metrics(db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
     # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
-    from backend.infrastructure.ml_observability import observability
+    from app.backend.infrastructure.ml_observability import observability
     
     metrics = observability.get_dashboard_metrics()
     
     # Calculate Advanced Telemetry (Weekday vs Weekend, Duck Curve, Confidence Decay)
     try:
-        from backend.services.model_metrics import calculate_advanced_telemetry
+        from app.backend.services.model_metrics import calculate_advanced_telemetry
         advanced_stats = calculate_advanced_telemetry(db)
         metrics.update(advanced_stats)
     except Exception as e:

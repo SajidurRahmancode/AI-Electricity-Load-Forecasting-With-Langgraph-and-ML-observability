@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from ml.monitoring import drift_detection as _dd
 
 if TYPE_CHECKING:
-    from backend.infrastructure.ml_observability import MLObservabilityService
+    from app.backend.infrastructure.ml_observability import MLObservabilityService
 
 logger = logging.getLogger(__name__)
 

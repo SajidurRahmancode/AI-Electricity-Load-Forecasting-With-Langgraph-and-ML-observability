@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 # Note: Jinja2Templates configuration should ideally happen at the app level, 
 # but for local usage within this router:
-templates = Jinja2Templates(directory="frontend/templates")
+templates = Jinja2Templates(directory="app/frontend/templates")
 
 def is_logged_in(request: Request) -> bool:
     return 'user_id' in request.session

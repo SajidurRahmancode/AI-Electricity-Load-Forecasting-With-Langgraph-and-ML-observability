@@ -1,4 +1,4 @@
-﻿# Virtual Environments
+# Virtual Environments
 .venv/
 venv/
 env/
@@ -49,6 +49,7 @@ Thumbs.db
 
 
 # Testing & Artifacts
+graphify-out/
 .coverage
 .pytest_cache/
 .tox/

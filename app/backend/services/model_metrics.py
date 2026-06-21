@@ -45,8 +45,8 @@ def calculate_advanced_telemetry(db) -> dict:
     # Calculates advanced observability metrics (Weekday vs Weekend, Duck Curve, Confidence Decay) 
     # to keep the controller clean.
     import logging
-    from backend.models.forecast import LoadForecast
-    from backend.services.electricity_model_service import ElectricityModelService
+    from app.backend.models.forecast import LoadForecast
+    from app.backend.services.electricity_model_service import ElectricityModelService
     
     logger = logging.getLogger(__name__)
     metrics = {}

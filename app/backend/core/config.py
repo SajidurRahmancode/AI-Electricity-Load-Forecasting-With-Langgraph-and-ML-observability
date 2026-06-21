@@ -13,7 +13,7 @@ DB_NAME = os.getenv('DB_NAME', 'electricity_load_db').strip()
 DB_USER = os.getenv('DB_USER', 'root').strip()
 DB_PASSWORD = os.getenv('DB_PASSWORD', '').strip()
 
-DB_URL = f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+DB_URL = os.getenv('DATABASE_URL', f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}")
 
 MLFLOW_TRACKING_URI = os.getenv('MLFLOW_TRACKING_URI', 'sqlite:///mlflow.db').strip()
 

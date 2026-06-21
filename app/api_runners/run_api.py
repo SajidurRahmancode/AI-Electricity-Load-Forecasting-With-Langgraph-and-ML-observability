@@ -36,8 +36,8 @@ app = FastAPI(lifespan=lifespan)
 setup_middlewares(app)
 setup_exception_handlers(app)
 
-if os.path.isdir("frontend/static"):
-    app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
+if os.path.isdir("app/frontend/static"):
+    app.mount("/static", StaticFiles(directory="app/frontend/static"), name="static")
 
 app.include_router(api, prefix="/api")
 app.include_router(auth_bp, prefix="/auth")
@@ -52,4 +52,4 @@ def index(request: Request):
 if __name__ == '__main__':
     import uvicorn
     logger.info("Starting API Service")
-    uvicorn.run("run_api:app", host="0.0.0.0", port=5000, reload=False, log_config=None)
+    uvicorn.run("app.api_runners.run_api:app", host="0.0.0.0", port=5000, reload=False, log_config=None)

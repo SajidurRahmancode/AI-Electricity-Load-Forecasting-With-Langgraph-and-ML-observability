@@ -13,7 +13,7 @@ async def websocket_endpoint(websocket: WebSocket):
         while True:
             data = await websocket.receive_text()
             
-            from backend.models.schemas import WSMessage
+            from app.backend.models.schemas import WSMessage
             import json
             try:
                 parsed = json.loads(data)

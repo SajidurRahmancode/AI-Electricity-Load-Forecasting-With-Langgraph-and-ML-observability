@@ -55,7 +55,7 @@ class ModelArtifactLoader:
                 import mlflow
                 import mlflow.sklearn
                 from mlflow.tracking import MlflowClient
-                from backend.core.config import MLFLOW_TRACKING_URI
+                from app.backend.core.config import MLFLOW_TRACKING_URI
 
                 mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
                 

@@ -218,8 +218,8 @@ def persist_prediction_record(region_key: str, entry: Dict[str, Any]) -> None:
         return
 
     try:
-        from backend.models import SessionLocal
-        from backend.models.observability import ObservabilityPredictionRecord
+        from app.backend.models import SessionLocal
+        from app.backend.models.observability import ObservabilityPredictionRecord
 
         recorded_at = datetime.now()
         try:
@@ -268,8 +268,8 @@ def persist_state_snapshot(
         return
 
     try:
-        from backend.models import SessionLocal
-        from backend.models.observability import ObservabilityStateSnapshot
+        from app.backend.models import SessionLocal
+        from app.backend.models.observability import ObservabilityStateSnapshot
 
         payload = {
             "reference_profiles": reference_profiles,
@@ -298,8 +298,8 @@ def persist_state_snapshot(
 def load_predictions_from_db(max_records: int) -> Dict[str, List[Dict[str, Any]]]:
     """Load prediction records from DB grouped by region."""
     try:
-        from backend.models import SessionLocal
-        from backend.models.observability import ObservabilityPredictionRecord
+        from app.backend.models import SessionLocal
+        from app.backend.models.observability import ObservabilityPredictionRecord
     except Exception as exc:
         logger.warning("Observability hydration models unavailable: %s", exc)
         return {}
@@ -348,8 +348,8 @@ def load_predictions_from_db(max_records: int) -> Dict[str, List[Dict[str, Any]]
 def load_state_snapshot_from_db() -> Dict[str, Any]:
     """Load the latest state snapshot from DB."""
     try:
-        from backend.models import SessionLocal
-        from backend.models.observability import ObservabilityStateSnapshot
+        from app.backend.models import SessionLocal
+        from app.backend.models.observability import ObservabilityStateSnapshot
 
         with SessionLocal() as db:
             snapshot = db.query(ObservabilityStateSnapshot).filter_by(

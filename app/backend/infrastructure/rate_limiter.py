@@ -9,7 +9,7 @@ Thread-safe; uses threading.Lock.
 Returns RFC-compliant X-RateLimit-* headers for API consumers.
 
 Usage:
-    from backend.infrastructure.rate_limiter import rate_limiter
+    from app.backend.infrastructure.rate_limiter import rate_limiter
 
     allowed, headers = rate_limiter.check(str(user_id), 'authenticated')
     if not allowed:

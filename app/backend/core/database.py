@@ -30,5 +30,16 @@ def apply_migrations():
     logger.info("Database tables synchronized")
 
 def setup_database():
-    ensure_database_exists()
-    init_db(DB_URL, {"pool_pre_ping": True, "pool_recycle": 280})
+    if not DB_URL.startswith("sqlite"):
+        ensure_database_exists()
+    from app.backend.models import init_db, engine, Base
+    
+    engine_opts = {}
+    if DB_URL.startswith("sqlite"):
+        engine_opts["connect_args"] = {"check_same_thread": False}
+    else:
+        engine_opts = {"pool_pre_ping": True, "pool_recycle": 280}
+        
+    init_db(DB_URL, engine_opts)
+    from app.backend.models import engine
+    Base.metadata.create_all(bind=engine)

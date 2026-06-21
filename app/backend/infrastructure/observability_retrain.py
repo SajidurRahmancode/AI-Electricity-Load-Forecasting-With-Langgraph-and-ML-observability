@@ -19,7 +19,7 @@ from flask import has_app_context
 from ml.monitoring import drift_detection as _dd
 
 if TYPE_CHECKING:
-    from backend.infrastructure.ml_observability import MLObservabilityService
+    from app.backend.infrastructure.ml_observability import MLObservabilityService
 
 logger = logging.getLogger(__name__)
 

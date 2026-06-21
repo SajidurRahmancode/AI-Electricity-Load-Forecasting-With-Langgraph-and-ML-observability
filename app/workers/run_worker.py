@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 def main():
     logger.info("Starting MLOps Worker Service")
     setup_database()
-    apply_migrations()
 
     logger.info("Starting Background Schedulers...")
     start_jma_scheduler()

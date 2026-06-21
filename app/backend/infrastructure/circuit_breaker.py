@@ -12,7 +12,7 @@ Named breakers with tuned thresholds:
     ensemble    — 5 failures / 90 s reset  (has internal fallbacks)
 
 Usage:
-    from backend.infrastructure.circuit_breaker import circuit_breakers
+    from app.backend.infrastructure.circuit_breaker import circuit_breakers
 
     # Protect a call, with optional fallback
     result, used_fallback = circuit_breakers.groq.call(

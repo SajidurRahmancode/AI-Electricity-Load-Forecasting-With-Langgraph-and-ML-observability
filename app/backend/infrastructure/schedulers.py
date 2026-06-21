@@ -48,9 +48,9 @@ def _create_interval_scheduler(job_func, interval_minutes, job_id, label):
 def _run_jma_scrape_job():
     """APScheduler job: run a full JMA scrape."""
     try:
-        from backend.services.jma_scraper_service import get_jma_scraper
+        from app.backend.services.jma_scraper_service import get_jma_scraper
         scraper = get_jma_scraper()
-        from backend.models import SessionLocal
+        from app.backend.models import SessionLocal
         with SessionLocal() as db_session:
             result = scraper.scrape_and_store(db_session=db_session)
             db_session.commit()
@@ -76,11 +76,11 @@ def start_jma_scheduler():
 def _run_drift_retrain_check_job():
     """APScheduler job: evaluate drift and trigger retraining when policy is breached."""
     try:
-        from backend.infrastructure.ml_observability import observability
+        from app.backend.infrastructure.ml_observability import observability
         decision = observability.evaluate_retrain_need(region="all")
 
         try:
-            from backend.services.websocket_service import manager
+            from app.backend.services.websocket_service import manager
             manager.broadcast_sync({
                 "type": "DRIFT_UPDATE",
                 "payload": decision
@@ -160,8 +160,8 @@ def start_retrain_scheduler():
 
 def _persist_actual_load_records(records, region, source):
     """Save every TEPCO hourly record to ActualLoadRecord for training data."""
-    from backend.models import SessionLocal
-    from backend.models.actual_load import ActualLoadRecord
+    from app.backend.models import SessionLocal
+    from app.backend.models.actual_load import ActualLoadRecord
     from datetime import date as date_type
 
     saved = 0
@@ -197,8 +197,8 @@ def _persist_actual_load_records(records, region, source):
 def _run_actual_load_ingestion_job():
     """APScheduler job: fetch yesterday's actual demand and ingest into feedback loop."""
     try:
-        from backend.infrastructure.tepco_actual_load import fetch_tepco_actual_demand, ingest_actual_demand
-        from backend.infrastructure.ml_observability import observability
+        from app.backend.infrastructure.tepco_actual_load import fetch_tepco_actual_demand, ingest_actual_demand
+        from app.backend.infrastructure.ml_observability import observability
 
         result = fetch_tepco_actual_demand()
         if not result.get("success"):

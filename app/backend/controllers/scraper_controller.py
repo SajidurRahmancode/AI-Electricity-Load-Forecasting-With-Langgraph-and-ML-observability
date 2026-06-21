@@ -29,7 +29,7 @@ router = APIRouter(dependencies=[Depends(enforce_rate_limit)])
 def _get_jma_scraper():
     """Lazy accessor for JMAScraperService singleton."""
     try:
-        from backend.services.jma_scraper_service import get_jma_scraper
+        from app.backend.services.jma_scraper_service import get_jma_scraper
         return get_jma_scraper()
     except Exception as e:
         logger.warning("JMAScraperService unavailable: %s", e)
@@ -127,7 +127,7 @@ def scraper_get_latest(prefecture: str, current_user: User = Depends(require_aut
 def scraper_list_prefectures(current_user: User = Depends(require_auth)):
     """`GET /api/scraper/prefectures` — list configured and available prefectures."""
     try:
-        from backend.services.jma_scraper_service import PREFECTURE_CONFIGS
+        from app.backend.services.jma_scraper_service import PREFECTURE_CONFIGS
 
         scraper = _get_jma_scraper()
         configured = list(scraper.prefectures.keys()) if scraper else []

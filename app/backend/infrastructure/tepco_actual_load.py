@@ -224,12 +224,12 @@ def ingest_actual_demand(
     For each hourly record, looks up the corresponding ``LoadForecast`` row
     and calls ``observability.record_actual_load_observation()`` if found.
     """
-    from backend.models import LoadForecast
+    from app.backend.models import LoadForecast
     from ml.models.model_registry import normalize_region_slug
 
     if db_session is None:
-        from backend.models import db
-        db_session = db.session
+        from app.backend.models import SessionLocal
+        db_session = SessionLocal()
 
     region_key = normalize_region_slug(region)
     log.info("ingest_actual_demand: region=%s records=%d", region_key, len(records))
@@ -258,7 +258,7 @@ def ingest_actual_demand(
         window_end = forecast_dt + timedelta(minutes=30)
 
         forecast_row = (
-            LoadForecast.query
+            db_session.query(LoadForecast)
             .filter(
                 LoadForecast.location.ilike(f"%{region_key}%"),
                 LoadForecast.forecast_datetime >= window_start,
