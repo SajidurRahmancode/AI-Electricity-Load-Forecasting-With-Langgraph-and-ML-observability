@@ -1,0 +1,204 @@
+# We handle the thread-safe loading and caching of our serialized machine learning models here.
+
+import logging
+import threading
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class ModelMetadataInfo:
+    # A structured container for machine learning model metadata, ensuring consistent information about model availability, evaluation metrics, and feature importances.
+    available: bool
+    pkl_path: str
+    error: Optional[str] = None
+    model_type: str = "unknown"
+    version: str = "1.0"
+    trained_at: str = "unknown"
+    target: str = "unknown"
+    num_features: int = 0
+    feature_names: List[str] = field(default_factory=list)
+    test_metrics: Dict[str, Any] = field(default_factory=dict)
+    train_metrics: Dict[str, Any] = field(default_factory=dict)
+    top_features: Dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        from dataclasses import asdict
+        return asdict(self)
+
+
+class ModelArtifactLoader:
+    # A thread-safe caching loader that ensures our trained model artifact is deserialized
+    # exactly once into memory, preventing duplicate file reads during concurrent API requests.
+
+    DEFAULT_PKL_PATH = "shared/data/electricity_model_gb.pkl"
+
+    def __init__(self, pkl_path: Optional[str] = None):
+        # Sets up the loader with the target pickle path, falling back to our default model if none is provided.
+        self.pkl_path = pkl_path or self.DEFAULT_PKL_PATH
+        self._artifact: Optional[dict] = None
+        self._lock = threading.Lock()
+        self._load_error: Optional[str] = None
+
+    def load(self) -> bool:
+        # Deserializes the model artifact from MLflow on the first call
+        if self._artifact is not None:
+            return True
+
+        with self._lock:
+            if self._artifact is not None:
+                return True
+            try:
+                import mlflow
+                import mlflow.sklearn
+                from mlflow.tracking import MlflowClient
+                from backend.core.config import MLFLOW_TRACKING_URI
+
+                mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+                
+                # Extract region from pkl_path (e.g. data/electricity_model_gb_osaka.pkl -> osaka)
+                filename = Path(self.pkl_path).stem
+                region_slug = "Tokyo"
+                for base in ["electricity_model_gb", "electricity_model_rf", "electricity_load_model"]:
+                    if filename.startswith(base + "_"):
+                        possible_slug = filename[len(base)+1:]
+                        if possible_slug not in ["short", "medium", "long", "quantiles"]:
+                            region_slug = possible_slug.capitalize()
+                        break
+                
+                region = region_slug
+                model_name = f"ElectricityModel_{region}"
+                client = MlflowClient()
+                
+                # Fetch Production alias from MLflow Registry
+                try:
+                    prod_model = client.get_model_version_by_alias(model_name, "Production")
+                    run = client.get_run(prod_model.run_id)
+                except Exception as e:
+                    self._load_error = f"Model {model_name} with alias 'Production' not found in MLflow: {e}"
+                    log.warning("⚡ %s", self._load_error)
+                    return False
+
+                # Load the pipeline
+                model_uri = f"models:/{model_name}@Production"
+                pipe = mlflow.sklearn.load_model(model_uri)
+                
+                # Reconstruct artifact dictionary from MLflow metadata
+                test_metrics = {
+                    "MAE": run.data.metrics.get("test_mae", "N/A"),
+                    "RMSE": run.data.metrics.get("test_rmse", "N/A"),
+                    "R2": run.data.metrics.get("test_r2", "N/A"),
+                }
+                
+                feature_names = []
+                if hasattr(pipe, "feature_names_in_"):
+                    feature_names = pipe.feature_names_in_.tolist()
+
+                feature_importances = {}
+                try:
+                    regressor = pipe.named_steps.get("regressor")
+                    preprocessor = pipe.named_steps.get("preprocessor")
+                    if regressor and hasattr(regressor, "feature_importances_") and preprocessor:
+                        num_cols = preprocessor.transformers_[0][2]
+                        cat_cols = preprocessor.transformers_[1][2] if len(preprocessor.transformers_) > 1 else []
+                        transformed_names = list(num_cols) + list(cat_cols)
+                        feature_importances = {
+                            name: round(float(imp), 6)
+                            for name, imp in zip(transformed_names, regressor.feature_importances_)
+                        }
+                except Exception as e:
+                    log.warning("⚡ Could not extract feature importances from MLflow pipeline: %s", e)
+
+                self._artifact = {
+                    "pipeline": pipe,
+                    "model_type": run.data.params.get("model_type", "unknown"),
+                    "trained_at": run.info.start_time,
+                    "test_metrics": test_metrics,
+                    "version": prod_model.version,
+                    "target": "Real_Used_Volume",
+                    "feature_names": feature_names,
+                    "train_metrics": {},
+                    "feature_importances": feature_importances
+                }
+
+                m = self._artifact.get("test_metrics", {})
+                log.info(
+                    "⚡ ElectricityModel loaded from MLflow  type=%s  R²=%s  MAE=%s MW  "
+                    "version=%s",
+                    self._artifact.get("model_type", "unknown"),
+                    m.get("R2", "N/A"),
+                    m.get("MAE", "N/A"),
+                    prod_model.version,
+                )
+                return True
+            except Exception as exc:
+                log.warning("⚡ Failed to load from MLflow (%s). Falling back to local pkl: %s", exc, self.pkl_path)
+                try:
+                    import joblib
+                    path = Path(self.pkl_path)
+                    if not path.exists():
+                        self._load_error = f"Model file not found: {self.pkl_path}"
+                        log.warning("⚡ %s", self._load_error)
+                        return False
+
+                    self._artifact = joblib.load(path)
+
+                    m = self._artifact.get("test_metrics", {})
+                    log.info(
+                        "⚡ ElectricityModel loaded locally type=%s  R²=%s  MAE=%s MW  "
+                        "trained=%s",
+                        self._artifact.get("model_type", "unknown"),
+                        m.get("R2", "N/A"),
+                        m.get("MAE", "N/A"),
+                        str(self._artifact.get("trained_at", "unknown"))[:19],
+                    )
+                    return True
+                except Exception as local_exc:
+                    self._load_error = str(local_exc)
+                    log.error("⚡ Failed to load electricity model entirely: %s", local_exc)
+                    return False
+
+    @property
+    def artifact(self) -> Optional[dict]:
+        # Provides access to the loaded model dictionary, returning None if the load hasn't happened or failed.
+        return self._artifact
+
+    def is_available(self) -> bool:
+        # Verifies whether our model artifact is successfully loaded and ready for prediction.
+        return self.load()
+
+    def get_model_info(self) -> dict:
+        # Pulls out comprehensive model metadata—including evaluation metrics and top feature importances—for our health dashboard.
+        if not self.load():
+            return ModelMetadataInfo(
+                available=False,
+                pkl_path=self.pkl_path,
+                error=self._load_error,
+            ).to_dict()
+        art = self._artifact
+        m = art.get("test_metrics", {})
+        top = dict(
+            sorted(
+                art.get("feature_importances", {}).items(),
+                key=lambda x: -x[1],
+            )[:10]
+        )
+        # We return a structured dictionary of model metadata, including availability, performance metrics, and feature importance rankings, 
+        # to support our health monitoring dashboard.
+        res = ModelMetadataInfo(
+            available=True,
+            pkl_path=self.pkl_path,
+            model_type=art.get("model_type", "unknown"),
+            version=art.get("version", "1.0"),
+            trained_at=str(art.get("trained_at", "unknown"))[:19],
+            target=art.get("target", "unknown"),
+            num_features=len(art.get("feature_names", [])),
+            feature_names=art.get("feature_names", []),
+            test_metrics=m,
+            train_metrics=art.get("train_metrics", {}),
+            top_features=top,
+        )
+        return res.to_dict()

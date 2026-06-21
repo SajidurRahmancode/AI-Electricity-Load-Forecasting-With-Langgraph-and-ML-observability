@@ -103,6 +103,15 @@ backend/2120352_Spring_Internship_2026_Sajidur_Rahman.zip
 # Model Artifacts
 *.pkl
 
+# Data Files (Downloaded/Scraped Data)
+# Keep: shared/data/tepco_real_multiyear.csv (combined file)
+# Ignore: Daily/individual data files (regenerate via notebooks)
+shared/data/tepco real data/
+shared/data/jma_raw/
+shared/data/*.parquet
+shared/data/*.json
+shared/data/.tmp_*
+
 # Diff & Scratch files
 *.diff
 *.old
