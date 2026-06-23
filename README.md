@@ -239,6 +239,7 @@ For detailed testing documentation, see `docs/TESTING_GUIDE.md`
 - **Data Management**: `docs/DATA_MANAGEMENT.md` - Data files, Git strategy, regeneration guide
 - **Testing Guide**: `docs/TESTING_GUIDE.md` - Comprehensive testing documentation
 - **Databricks Pipeline**: `docs/DATABRICKS_PIPELINE_SETUP.md` - Databricks notebook setup
+- **Databricks Git Sync**: `ml/databricks/notebooks/README_GIT_SYNC.md` - Automatic Git synchronization for jobs
 - **API Testing**: `docs/CURL_TESTS.md` - cURL examples for API testing
 
 ### Domain Documentation

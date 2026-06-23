@@ -98,6 +98,10 @@ Correct_Sample_overleaf.pdf
 LangGraph_overview.md
 viva_test_guide.md
 STARTUP_GUIDE.md
+
+# Git Sync Notebook (auto-generated, contains job automation)
+ml/databricks/notebooks/00_Git_Sync.py
+ml/databricks/notebooks/00_Git_Sync.ipynb
 /backend/Sajidur Rahman 2120352
 backend/2120352_Spring_Internship_2026_Sajidur_Rahman.zip
 

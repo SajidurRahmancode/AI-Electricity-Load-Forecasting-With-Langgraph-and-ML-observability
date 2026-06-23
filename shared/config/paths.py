@@ -40,8 +40,8 @@ class ProjectPaths:
     # Computed paths
     @classmethod
     def get_data_path(cls) -> str:
-        """Get full path to data directory."""
-        return f"{cls.WORKSPACE_BASE}/{cls.DATA_DIR}"
+        """Get full path to data directory (works with both Git and Workspace sources)."""
+        return str(Path(cls.WORKSPACE_BASE) / cls.DATA_DIR)
     
     @classmethod
     def get_tepco_data_file(cls) -> str:

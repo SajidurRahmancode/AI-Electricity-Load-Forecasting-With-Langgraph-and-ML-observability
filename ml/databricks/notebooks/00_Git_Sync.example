@@ -1,0 +1,100 @@
+# Databricks notebook source
+# MAGIC %md
+# MAGIC # Auto Git Sync from GitHub
+# MAGIC 
+# MAGIC This notebook automatically pulls the latest code from the `main` branch before each job run.
+# MAGIC 
+# MAGIC **Repository**: https://github.com/SajidurRahmancode/AI-Electricity-Load-Forecasting-With-Langgraph-and-ML-observability.git
+# MAGIC 
+# MAGIC **What it does**:
+# MAGIC 1. Navigates to the Git folder in workspace
+# MAGIC 2. Pulls latest changes from GitHub `main` branch
+# MAGIC 3. Ensures all downstream tasks use the most recent code
+# MAGIC 
+# MAGIC **Run Status**: This task must complete successfully before ETL tasks start.
+# MAGIC 
+# MAGIC ---
+# MAGIC 
+# MAGIC ## 🛠️ Setup Instructions
+# MAGIC 
+# MAGIC **BEFORE USING THIS NOTEBOOK:**
+# MAGIC 
+# MAGIC 1. **Copy this file** to create `00_Git_Sync` (without `.example` extension)
+# MAGIC 2. **Find your repo ID** by running this code in any notebook:
+# MAGIC    ```python
+# MAGIC    from databricks.sdk import WorkspaceClient
+# MAGIC    w = WorkspaceClient()
+# MAGIC    
+# MAGIC    # List all repos and find yours
+# MAGIC    for repo in w.repos.list():
+# MAGIC        print(f"Repo: {repo.path}")
+# MAGIC        print(f"  ID: {repo.id}")
+# MAGIC        print(f"  Branch: {repo.branch}")
+# MAGIC        print()
+# MAGIC    ```
+# MAGIC 3. **Update `repo_id`** in the code cell below with your actual repo ID
+# MAGIC 4. **Add to job** as the first task with key `git_sync`
+# MAGIC 5. **Make other tasks depend on it**
+# MAGIC 
+# MAGIC See `README_GIT_SYNC.md` for detailed setup instructions.
+
+# COMMAND ----------
+
+# Git sync: Pull latest code from main branch using Databricks SDK
+from databricks.sdk import WorkspaceClient
+import sys
+import os
+from pathlib import Path
+
+# Dynamically detect repo path (works for any user)
+current_notebook = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+repo_path = str(Path(current_notebook).parent.parent.parent.parent)  # Go up to repo root
+
+# ⚠️ REPLACE THIS WITH YOUR ACTUAL REPO ID
+# Run the code in the markdown cell above to find your repo ID
+repo_id = 0000000000000000  # ← CHANGE THIS!
+
+print("🔄 Starting Git sync via Databricks API...")
+print(f"Repository: {repo_path}")
+print(f"Branch: main")
+print("=" * 80)
+
+if repo_id == 0000000000000000:
+    print("❌ ERROR: Please update repo_id with your actual repository ID!")
+    print("\nSee the markdown cell above for instructions on finding your repo ID.")
+    print("Or check README_GIT_SYNC.md for setup instructions.")
+    sys.exit(1)
+
+try:
+    w = WorkspaceClient()
+    
+    # Get current repo status
+    print("\n🔍 Checking current status...")
+    repo = w.repos.get(repo_id=repo_id)
+    print(f"Current branch: {repo.branch}")
+    print(f"Current commit: {repo.head_commit_id[:8] if repo.head_commit_id else 'unknown'}...")
+    
+    # Pull latest changes
+    print("\n⬇️ Pulling latest changes from GitHub...")
+    updated_repo = w.repos.update(
+        repo_id=repo_id,
+        branch="main"
+    )
+    
+    print("✅ Git pull successful!")
+    print(f"\n📌 Updated to commit: {updated_repo.head_commit_id[:8] if updated_repo.head_commit_id else 'unknown'}...")
+    
+    print("\n" + "=" * 80)
+    print("✅ All ETL tasks will now use the latest code from GitHub main branch!")
+    print("=" * 80)
+    
+except Exception as e:
+    print(f"\n❌ Git sync failed: {e}")
+    print("\n⚠️  This may happen if:")
+    print("  1. There are uncommitted local changes in the workspace")
+    print("  2. GitHub credentials need to be refreshed")
+    print("  3. Network connectivity issues")
+    print("  4. Incorrect repo_id (did you update it?)")
+    print("\nContinuing with existing code...")
+    # Don't fail the job - continue with current code
+    # sys.exit(1)
