@@ -35,21 +35,21 @@ class ModelArtifactLoader:
     # exactly once into memory, preventing duplicate file reads during concurrent API requests.
 
     DEFAULT_PKL_PATH = "shared/data/electricity_model_gb.pkl"
+    _global_artifact: Optional[dict] = None
+    _global_lock = threading.Lock()
 
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up the loader with the target pickle path, falling back to our default model if none is provided.
         self.pkl_path = pkl_path or self.DEFAULT_PKL_PATH
-        self._artifact: Optional[dict] = None
-        self._lock = threading.Lock()
         self._load_error: Optional[str] = None
 
     def load(self) -> bool:
         # Deserializes the model artifact from MLflow on the first call
-        if self._artifact is not None:
+        if ModelArtifactLoader._global_artifact is not None:
             return True
 
-        with self._lock:
-            if self._artifact is not None:
+        with ModelArtifactLoader._global_lock:
+            if ModelArtifactLoader._global_artifact is not None:
                 return True
             try:
                 import mlflow
@@ -112,7 +112,7 @@ class ModelArtifactLoader:
                 except Exception as e:
                     log.warning("⚡ Could not extract feature importances from MLflow pipeline: %s", e)
 
-                self._artifact = {
+                ModelArtifactLoader._global_artifact = {
                     "pipeline": pipe,
                     "model_type": run.data.params.get("model_type", "unknown"),
                     "trained_at": run.info.start_time,
@@ -124,11 +124,11 @@ class ModelArtifactLoader:
                     "feature_importances": feature_importances
                 }
 
-                m = self._artifact.get("test_metrics", {})
+                m = ModelArtifactLoader._global_artifact.get("test_metrics", {})
                 log.info(
                     "⚡ ElectricityModel loaded from MLflow  type=%s  R²=%s  MAE=%s MW  "
                     "version=%s",
-                    self._artifact.get("model_type", "unknown"),
+                    ModelArtifactLoader._global_artifact.get("model_type", "unknown"),
                     m.get("R2", "N/A"),
                     m.get("MAE", "N/A"),
                     prod_model.version,
@@ -144,16 +144,16 @@ class ModelArtifactLoader:
                         log.warning("⚡ %s", self._load_error)
                         return False
 
-                    self._artifact = joblib.load(path)
+                    ModelArtifactLoader._global_artifact = joblib.load(path)
 
-                    m = self._artifact.get("test_metrics", {})
+                    m = ModelArtifactLoader._global_artifact.get("test_metrics", {})
                     log.info(
                         "⚡ ElectricityModel loaded locally type=%s  R²=%s  MAE=%s MW  "
                         "trained=%s",
-                        self._artifact.get("model_type", "unknown"),
+                        ModelArtifactLoader._global_artifact.get("model_type", "unknown"),
                         m.get("R2", "N/A"),
                         m.get("MAE", "N/A"),
-                        str(self._artifact.get("trained_at", "unknown"))[:19],
+                        str(ModelArtifactLoader._global_artifact.get("trained_at", "unknown"))[:19],
                     )
                     return True
                 except Exception as local_exc:
@@ -164,7 +164,7 @@ class ModelArtifactLoader:
     @property
     def artifact(self) -> Optional[dict]:
         # Provides access to the loaded model dictionary, returning None if the load hasn't happened or failed.
-        return self._artifact
+        return ModelArtifactLoader._global_artifact
 
     def is_available(self) -> bool:
         # Verifies whether our model artifact is successfully loaded and ready for prediction.
@@ -178,7 +178,7 @@ class ModelArtifactLoader:
                 pkl_path=self.pkl_path,
                 error=self._load_error,
             ).to_dict()
-        art = self._artifact
+        art = ModelArtifactLoader._global_artifact
         m = art.get("test_metrics", {})
         top = dict(
             sorted(

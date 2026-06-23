@@ -23,6 +23,7 @@ def resolve_secret(env_name: str, display_name: str) -> str:
         return value
     if IS_PRODUCTION:
         raise RuntimeError(f"Missing required secret: {env_name}")
-    generated = secrets.token_urlsafe(48)
-    logger.warning("%s not set; generated ephemeral secret for this process.", env_name)
-    return generated
+    # For local development, use a static default so sessions aren't invalidated on every server restart
+    static_dev_secret = "dev_secret_key_do_not_use_in_prod_" + env_name
+    logger.warning("%s not set; using static dev secret. DO NOT USE IN PRODUCTION.", env_name)
+    return static_dev_secret

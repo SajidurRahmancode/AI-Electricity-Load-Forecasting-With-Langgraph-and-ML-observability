@@ -20,15 +20,18 @@ router = APIRouter()
 
 from app.backend.models.schemas import ForecastRequest
 
+from app.backend.infrastructure.ml_observability import get_observability, MLObservabilityService
+
 @router.post('/forecast/electricity-orchestrated')
 @router.post('/forecast/electricity', dependencies=[Depends(enforce_rate_limit)])
 # This endpoint triggers our electricity load forecasting workflow, 
 # which is orchestrated by LangGraph to handle complex multi-step processes including data retrieval, feature engineering, model inference, and result aggregation.
-async def forecast_electricity_load(
+def forecast_electricity_load(
     request: Request,
     payload: ForecastRequest = Body(default_factory=ForecastRequest),
     current_user: User = Depends(require_auth),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    observability_service: MLObservabilityService = Depends(get_observability)
 ):
     # Triggers our LangGraph-orchestrated electricity load forecasting workflow for the requested location and days.
     location = payload.location
@@ -71,6 +74,7 @@ async def forecast_electricity_load(
         result = em.predict_for_weather_orchestrated(
             location=location,
             days=days,
+            observability_service=observability_service,
             request_data=data,
             **kwargs
         )
@@ -129,7 +133,7 @@ async def forecast_electricity_load(
 @router.get('/electricity/model-status')
 # This endpoint provides real-time health and availability status of our electricity forecasting model, 
 # along with metadata about the current model version and training data.
-async def electricity_model_status(current_user: User = Depends(require_auth)):
+def electricity_model_status(current_user: User = Depends(require_auth)):
     # Returns current health status, availability, and training metadata for our electricity forecasting model.
     try:
         primary = ElectricityModelService()
@@ -149,11 +153,13 @@ async def electricity_model_status(current_user: User = Depends(require_auth)):
 
 @router.get('/observability/metrics')
 # This endpoint returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
-def ml_observability_metrics(db: Session = Depends(get_db), current_user: User = Depends(require_auth)):
+def ml_observability_metrics(
+    db: Session = Depends(get_db), 
+    current_user: User = Depends(require_auth),
+    observability_service: MLObservabilityService = Depends(get_observability)
+):
     # Returns live MLOps telemetry including rolling latency percentiles, success rates, and method breakdown.
-    from app.backend.infrastructure.ml_observability import observability
-    
-    metrics = observability.get_dashboard_metrics()
+    metrics = observability_service.get_dashboard_metrics()
     
     # Calculate Advanced Telemetry (Weekday vs Weekend, Duck Curve, Confidence Decay)
     try:

@@ -412,3 +412,7 @@ class MLObservabilityService:
 
 # Global singleton
 observability = MLObservabilityService()
+
+def get_observability() -> MLObservabilityService:
+    # FastAPI dependency injector to avoid direct singleton coupling in the API layer.
+    return observability

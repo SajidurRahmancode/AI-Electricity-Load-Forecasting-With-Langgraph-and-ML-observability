@@ -290,17 +290,25 @@ class ElectricityModelService:
                 }
                 # Databricks Serving Endpoints accept the "inputs" format or "dataframe_split"
                 payload = {"inputs": [dbx_features]}
-                try:
+                from app.backend.infrastructure.circuit_breaker import circuit_breakers
+                
+                def call_dbx():
                     response = requests.post(DATABRICKS_ENDPOINT, headers=headers, json=payload, timeout=10.0)
                     response.raise_for_status()
                     resp_json = response.json()
-                    
-                    # Depending on the Databricks MLflow model signature, the response is usually under "predictions"
                     if "predictions" in resp_json:
-                        pred = float(resp_json["predictions"][0])
+                        return float(resp_json["predictions"][0])
                     else:
-                        pred = float(resp_json[0])
-                    log.info("Databricks prediction successful.")
+                        return float(resp_json[0])
+
+                try:
+                    res, used_fallback = circuit_breakers.databricks.call(
+                        fn=call_dbx,
+                        fallback=lambda: None
+                    )
+                    if res is not None:
+                        pred = res
+                        log.info("Databricks prediction successful.")
                 except Exception as e:
                     log.warning("Databricks endpoint failed (%s). Falling back to local model.", e)
             

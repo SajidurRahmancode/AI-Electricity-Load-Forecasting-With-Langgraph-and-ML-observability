@@ -268,11 +268,16 @@ class AIServiceCircuitBreakers:
             "ensemble",
             BreakerConfig(failure_threshold=5, success_threshold=2, timeout_seconds=90.0),
         )
+        self.databricks = CircuitBreaker(
+            "databricks",
+            BreakerConfig(failure_threshold=3, success_threshold=1, timeout_seconds=60.0),
+        )
 
         self._all = {
             "groq":        self.groq,
             "langgraph":   self.langgraph,
             "ensemble":    self.ensemble,
+            "databricks":  self.databricks,
         }
 
     def get(self, name: str) -> Optional[CircuitBreaker]:
