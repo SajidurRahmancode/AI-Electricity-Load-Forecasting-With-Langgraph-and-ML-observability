@@ -242,10 +242,10 @@ class ElectricityModelService:
             # Fetch point-in-time lag features
             def get_load_at_time(timestamp):
                 query = """
-                    SELECT Real_Used_Volume 
-                    FROM electricity_loads 
-                    WHERE datetime(Datetime) <= datetime(?)
-                    ORDER BY datetime(Datetime) DESC 
+                    SELECT actual_load_mw 
+                    FROM actual_load_record 
+                    WHERE datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') <= datetime(?)
+                    ORDER BY datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') DESC 
                     LIMIT 1
                 """
                 cursor.execute(query, (timestamp.isoformat(),))
@@ -256,11 +256,11 @@ class ElectricityModelService:
             def get_loads_for_window(hours_back):
                 start_time = now - timedelta(hours=hours_back)
                 query = """
-                    SELECT Real_Used_Volume 
-                    FROM electricity_loads 
-                    WHERE datetime(Datetime) >= datetime(?) 
-                    AND datetime(Datetime) <= datetime(?)
-                    ORDER BY datetime(Datetime) DESC
+                    SELECT actual_load_mw 
+                    FROM actual_load_record 
+                    WHERE datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') >= datetime(?) 
+                    AND datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') <= datetime(?)
+                    ORDER BY datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') DESC
                 """
                 cursor.execute(query, (start_time.isoformat(), now.isoformat()))
                 results = cursor.fetchall()

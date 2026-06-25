@@ -2,6 +2,8 @@
 # Quick Test Script - Copy this to test_databricks_endpoint.py if needed
 import os
 import requests
+from dotenv import load_dotenv
+load_dotenv()
 from datetime import datetime
 import numpy as np
 
