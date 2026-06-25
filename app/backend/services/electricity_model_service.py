@@ -198,6 +198,108 @@ class ElectricityModelService:
             return observability
         except Exception:
             return None
+    
+    def _fetch_historical_loads(self) -> dict:
+        """
+        Fetch historical load data from the database for feature engineering.
+        
+        This method queries the electricity_load_db.sqlite database to retrieve
+        historical load values at specific lag intervals (1h, 2h, 24h, 48h, 168h ago)
+        and rolling window data (3h, 6h, 12h, 7d, 14d, 30d).
+        
+        Returns:
+            Dictionary with historical load data:
+            - 'load_1h_ago': float
+            - 'load_2h_ago': float
+            - 'load_24h_ago': float
+            - 'load_48h_ago': float
+            - 'load_168h_ago': float
+            - 'loads_last_3h': list[float]
+            - 'loads_last_6h': list[float]
+            - 'loads_last_12h': list[float]
+            - 'loads_last_7d': list[float]
+            - 'loads_last_14d': list[float]
+            - 'loads_last_30d': list[float]
+        """
+        import sqlite3
+        from datetime import datetime, timedelta
+        
+        try:
+            # Connect to the SQLite database
+            # TODO: Replace with your actual database connection
+            db_path = "electricity_load_db.sqlite"
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+            
+            # Calculate timestamps for lag features
+            now = datetime.now()
+            time_1h_ago = now - timedelta(hours=1)
+            time_2h_ago = now - timedelta(hours=2)
+            time_24h_ago = now - timedelta(hours=24)
+            time_48h_ago = now - timedelta(hours=48)
+            time_168h_ago = now - timedelta(hours=168)
+            
+            # Fetch point-in-time lag features
+            def get_load_at_time(timestamp):
+                query = """
+                    SELECT Real_Used_Volume 
+                    FROM electricity_loads 
+                    WHERE datetime(Datetime) <= datetime(?)
+                    ORDER BY datetime(Datetime) DESC 
+                    LIMIT 1
+                """
+                cursor.execute(query, (timestamp.isoformat(),))
+                result = cursor.fetchone()
+                return float(result[0]) if result else 30000.0
+            
+            # Fetch rolling window data
+            def get_loads_for_window(hours_back):
+                start_time = now - timedelta(hours=hours_back)
+                query = """
+                    SELECT Real_Used_Volume 
+                    FROM electricity_loads 
+                    WHERE datetime(Datetime) >= datetime(?) 
+                    AND datetime(Datetime) <= datetime(?)
+                    ORDER BY datetime(Datetime) DESC
+                """
+                cursor.execute(query, (start_time.isoformat(), now.isoformat()))
+                results = cursor.fetchall()
+                return [float(row[0]) for row in results] if results else []
+            
+            historical_loads = {
+                'load_1h_ago': get_load_at_time(time_1h_ago),
+                'load_2h_ago': get_load_at_time(time_2h_ago),
+                'load_24h_ago': get_load_at_time(time_24h_ago),
+                'load_48h_ago': get_load_at_time(time_48h_ago),
+                'load_168h_ago': get_load_at_time(time_168h_ago),
+                'loads_last_3h': get_loads_for_window(3),
+                'loads_last_6h': get_loads_for_window(6),
+                'loads_last_12h': get_loads_for_window(12),
+                'loads_last_7d': get_loads_for_window(24 * 7),
+                'loads_last_14d': get_loads_for_window(24 * 14),
+                'loads_last_30d': get_loads_for_window(24 * 30),
+            }
+            
+            conn.close()
+            log.debug("Successfully fetched historical loads for feature engineering")
+            return historical_loads
+            
+        except Exception as e:
+            log.warning(f"Failed to fetch historical loads from database: {e}. Using default values.")
+            # Return default/fallback values if database query fails
+            return {
+                'load_1h_ago': 30000.0,
+                'load_2h_ago': 29500.0,
+                'load_24h_ago': 28500.0,
+                'load_48h_ago': 29200.0,
+                'load_168h_ago': 27800.0,
+                'loads_last_3h': [29800.0, 29900.0, 30000.0],
+                'loads_last_6h': [28500.0, 29000.0, 29500.0, 30000.0, 30500.0, 31000.0],
+                'loads_last_12h': [29000.0] * 12,
+                'loads_last_7d': [28500.0] * (24 * 7),
+                'loads_last_14d': [28300.0] * (24 * 14),
+                'loads_last_30d': [28000.0] * (24 * 30),
+            }
 
     def _assemble_extra_kwargs(
         self,
@@ -263,6 +365,7 @@ class ElectricityModelService:
             features_hash = hashlib.sha256(json.dumps(serializable_features, sort_keys=True).encode()).hexdigest()
 
             import requests
+            from ml.feature_engineering.feature_engineering import ElectricityFeatureCalculator
             
             DATABRICKS_ENDPOINT = "https://dbc-a7d1fef9-bb47.cloud.databricks.com/serving-endpoints/electricity-load-forecast-endpoint/invocations"
             
@@ -272,24 +375,21 @@ class ElectricityModelService:
                     "Authorization": f"Bearer {DATABRICKS_TOKEN}",
                     "Content-Type": "application/json"
                 }
-                # Map to strict Databricks schema
-                dbx_features = {
-                    "load_lag_1h": float(serializable_features.get("lag_24h_load", 1100.0)),
-                    "load_lag_24h": float(serializable_features.get("lag_24h_load", 1100.0)),
-                    "load_lag_48h": float(serializable_features.get("lag_168h_load", 1100.0)),
-                    "load_rolling_mean_7d": 1100.0,
-                    "load_rolling_mean_14d": 1100.0,
-                    "hour": int(serializable_features.get("hour", 12)),
-                    "Is_Weekend": int(serializable_features.get("Is_Weekend", 0)),
-                    "hour_sin": float(serializable_features.get("hour_sin", 0.0)),
-                    "hour_cos": float(serializable_features.get("hour_cos", 0.0)),
-                    "temperature": float(serializable_features.get("Forecast_Temperature(°C)", 25.0)),
-                    "precipitation_prob": float(params.forecast_rain) * 10.0,
-                    "is_sunny": 1 if float(serializable_features.get("Forecast_CloudCover(0-10)", 5)) <= 3 else 0,
-                    "is_cloudy": 1 if float(serializable_features.get("Forecast_CloudCover(0-10)", 5)) >= 7 else 0,
-                }
-                # Databricks Serving Endpoints accept the "inputs" format or "dataframe_split"
-                payload = {"inputs": [dbx_features]}
+                
+                # Fetch historical load data for feature engineering
+                # TODO: Replace with actual database query to get historical loads
+                historical_loads = self._fetch_historical_loads()
+                
+                # Initialize feature calculator with historical data
+                calculator = ElectricityFeatureCalculator(historical_loads)
+                
+                # Calculate all 33 features using the production schema
+                dbx_features = calculator.calculate_features(
+                    timestamp=raw_df["Datetime"].iloc[0]
+                )
+                
+                # Databricks Serving Endpoints accept the "dataframe_records" format
+                payload = {"dataframe_records": [dbx_features]}
                 from app.backend.infrastructure.circuit_breaker import circuit_breakers
                 
                 def call_dbx():
