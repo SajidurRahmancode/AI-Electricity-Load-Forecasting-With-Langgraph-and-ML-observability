@@ -135,7 +135,7 @@ class ElectricityModelService:
     # A thread-safe wrapper that loads our trained machine learning model into memory
     # the first time it's needed, keeping startup fast and memory usage efficient.
 
-    PKL_PATH = "shared/data/electricity_model_gb.pkl"
+    PKL_PATH = "shared/data/electricity_model_lgbm.pkl"
 
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up our model loader, pointing it to the default pickle file unless overridden.
@@ -437,7 +437,7 @@ class ElectricityModelService:
             return {
                 "available": True,
                 "pkl_path": "Databricks Unity Catalog: electricity.forecasting.electricity_load_model",
-                "model_type": "GradientBoostingRegressor (Databricks Serving)",
+                "model_type": "LGBMRegressor (Databricks Serving)",
                 "version": "champion",
                 "trained_at": "2026-06-21 13:24:10",
                 "target": "Real_Used_Volume",

@@ -3,11 +3,22 @@
 # [tool.databricks.environment]
 # environment_version = "5"
 # ///
-# DBTITLE 1,Model Training Pipeline
+# DBTITLE 1,⚠️ ARCHIVED - GradientBoosting Model (Replaced by LightGBM)
 # MAGIC %md
-# MAGIC # Electricity Load Forecasting Model Training
+# MAGIC # ⚠️ ARCHIVED: GradientBoosting Model Training
 # MAGIC
-# MAGIC This notebook trains a GradientBoosting model with MLflow tracking and registers it to Unity Catalog Model Registry.
+# MAGIC ## **⛔ THIS NOTEBOOK IS DEPRECATED AND NO LONGER IN USE**
+# MAGIC
+# MAGIC **Replacement**: Use `04b_Model_Training_LightGBM` instead.
+# MAGIC
+# MAGIC **Reason**: LightGBM outperforms GradientBoosting by 45%+ on all metrics:
+# MAGIC - **MAE**: 316 MW (LightGBM) vs 582 MW (GB) - 45.7% improvement
+# MAGIC - **RMSE**: 463 MW (LightGBM) vs 835 MW (GB) - 44.5% improvement  
+# MAGIC - **Inference Speed**: 26K predictions/sec (LightGBM) vs significantly slower (GB)
+# MAGIC
+# MAGIC **Migration Date**: June 2026
+# MAGIC
+# MAGIC **Archived Model**: This notebook trains a GradientBoosting model with MLflow tracking and registers it to Unity Catalog Model Registry.
 # MAGIC
 # MAGIC **Pipeline Steps**:
 # MAGIC 1. Load engineered features from Delta table

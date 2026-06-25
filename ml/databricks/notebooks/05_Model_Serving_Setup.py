@@ -15,7 +15,7 @@
 # MAGIC 3. Deploy endpoint
 # MAGIC 4. Test endpoint with sample requests
 # MAGIC
-# MAGIC **Model**: `main.electricity_forecasting.electricity_load_model@champion`
+# MAGIC **Model**: `electricity.forecasting.electricity_load_forecasting_lgbm@production_candidate`
 # MAGIC
 # MAGIC **Endpoint Name**: `electricity-load-forecast-endpoint`
 
@@ -34,8 +34,29 @@ token = dbutils.notebook.entry_point.getDbutils().notebook().getContext().apiTok
 # Configuration
 CATALOG = "electricity"
 SCHEMA = "forecasting"
-MODEL_NAME = f"{CATALOG}.{SCHEMA}.electricity_load_model"
+MODEL_NAME = f"{CATALOG}.{SCHEMA}.electricity_load_forecasting_lgbm"
+MODEL_ALIAS = "production_candidate"  # MLflow UC model alias
 ENDPOINT_NAME = "electricity-load-forecast-endpoint"
+
+# Get the model version for production_candidate alias
+import mlflow
+from mlflow import MlflowClient
+mlflow.set_registry_uri("databricks-uc")
+client = MlflowClient()
+
+# Get version from alias
+versions = client.search_model_versions(f"name='{MODEL_NAME}'")
+MODEL_VERSION = None
+for v in versions:
+    model_version = client.get_model_version(MODEL_NAME, v.version)
+    aliases = client.get_model_version_by_alias(MODEL_NAME, MODEL_ALIAS)
+    if aliases and aliases.version == v.version:
+        MODEL_VERSION = v.version
+        break
+
+if not MODEL_VERSION:
+    # Fallback: get the latest version
+    MODEL_VERSION = str(max([int(v.version) for v in versions]))
 
 print(f"Workspace URL: {workspace_url}")
 print(f"Model: {MODEL_NAME}")
@@ -54,19 +75,21 @@ try:
     if not versions:
         raise Exception(f"Model {MODEL_NAME} not found. Please run the training notebook first.")
     
-    # Get champion alias
-    champion_versions = [v for v in versions if "champion" in [alias.alias for alias in v.aliases]]
+    # Get production_candidate alias
+    candidate_versions = [v for v in versions if MODEL_ALIAS in [alias.alias for alias in v.aliases]]
     
-    if champion_versions:
-        champion_version = champion_versions[0]
+    if candidate_versions:
+        candidate_version = candidate_versions[0]
         print(f"✅ Model found: {MODEL_NAME}")
-        print(f"   Version: {champion_version.version}")
-        print(f"   Alias: champion")
-        print(f"   Status: {champion_version.status}")
+        print(f"   Version: {candidate_version.version}")
+        print(f"   Alias: {MODEL_ALIAS}")
+        print(f"   Status: {candidate_version.status}")
+        print(f"   Run ID: {candidate_version.run_id}")
     else:
-        print(f"⚠️ Model exists but 'champion' alias not found")
+        print(f"⚠️ Model exists but '{MODEL_ALIAS}' alias not found")
         latest_version = max([int(v.version) for v in versions])
         print(f"   Latest version: {latest_version}")
+        print(f"   Hint: Set alias with: client.set_registered_model_alias(name=MODEL_NAME, alias=MODEL_ALIAS, version=latest_version)")
 except Exception as e:
     print(f"❌ Error: {e}")
 
@@ -79,9 +102,9 @@ endpoint_config = {
     "config": {
         "served_entities": [
             {
-                "name": "electricity_load_model_champion",
+                "name": f"lgbm_model_{MODEL_ALIAS}",
                 "entity_name": MODEL_NAME,
-                "entity_version": "1",  # Will be updated to latest
+                "entity_version": MODEL_VERSION,  # Dynamically use production_candidate version
                 "workload_size": "Small",
                 "scale_to_zero_enabled": True
             }
@@ -89,7 +112,7 @@ endpoint_config = {
         "traffic_config": {
             "routes": [
                 {
-                    "served_model_name": "electricity_load_model_champion",
+                    "served_model_name": f"lgbm_model_{MODEL_ALIAS}",
                     "traffic_percentage": 100
                 }
             ]
@@ -119,8 +142,22 @@ get_response = requests.get(
 
 if get_response.status_code == 200:
     print(f"⚠️ Endpoint '{ENDPOINT_NAME}' already exists")
-    print("   Use the Serving UI to update or delete it if needed")
-    endpoint_exists = True
+    print(f"🔄 Updating endpoint to use Model Version {MODEL_VERSION}...")
+    
+    # Update endpoint configuration
+    update_response = requests.put(
+        f"{api_url}/{ENDPOINT_NAME}/config",
+        headers=headers,
+        json=endpoint_config["config"]
+    )
+    
+    if update_response.status_code in [200, 201]:
+        print(f"✅ Endpoint updated successfully to Version {MODEL_VERSION}!")
+        endpoint_exists = True
+    else:
+        print(f"❌ Error updating endpoint: {update_response.status_code}")
+        print(update_response.text)
+        endpoint_exists = False
 elif get_response.status_code == 404:
     print(f"🚀 Creating new endpoint '{ENDPOINT_NAME}'...")
     

@@ -59,10 +59,10 @@ class ModelArtifactLoader:
 
                 mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
                 
-                # Extract region from pkl_path (e.g. data/electricity_model_gb_osaka.pkl -> osaka)
+                # Extract region from pkl_path (e.g. data/electricity_model_lgbm_osaka.pkl -> osaka)
                 filename = Path(self.pkl_path).stem
                 region_slug = "Tokyo"
-                for base in ["electricity_model_gb", "electricity_model_rf", "electricity_load_model"]:
+                for base in ["electricity_model_lgbm", "electricity_load_model"]:
                     if filename.startswith(base + "_"):
                         possible_slug = filename[len(base)+1:]
                         if possible_slug not in ["short", "medium", "long", "quantiles"]:

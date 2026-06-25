@@ -161,12 +161,12 @@ Scans raw data directories, decodes files, converts units to MW, hydrates JMA cl
 python app/backend/scripts/build_tepco_dataset.py
 ```
 
-### 3. Train GradientBoosting Model
-Trains the core scikit-learn regressor pipeline using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
+### 3. Train LightGBM Model
+Trains the LightGBM regressor using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
 ```powershell
 python ml/training/train_electricity_model.py --csv shared/data/tepco_real_multiyear.csv
 ```
-*(To overwrite or ignore quality gates, check the script's `argparse` options).*
+*(Note: GradientBoosting model was deprecated in June 2026 in favor of LightGBM due to 45%+ performance improvements. See `ARCHIVED_04_Model_Training_GradientBoosting` notebook for legacy implementation.)*
 
 ### 4. Run Application
 Starts the FastAPI application and the background APScheduler:

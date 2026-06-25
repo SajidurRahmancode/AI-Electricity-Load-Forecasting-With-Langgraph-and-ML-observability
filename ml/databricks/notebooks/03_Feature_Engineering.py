@@ -115,18 +115,47 @@ window_spec = Window.orderBy("Datetime")
 # Create lag features for electricity load
 # Lags: 1 hour, 24 hours (1 day), 48 hours (2 days), 168 hours (1 week)
 feature_df = joined_df \
-    .withColumn("load_lag_1h", F.lag("Real_Used_Volume", 2).over(window_spec)) \
-    .withColumn("load_lag_24h", F.lag("Real_Used_Volume", 48).over(window_spec)) \
-    .withColumn("load_lag_48h", F.lag("Real_Used_Volume", 96).over(window_spec)) \
-    .withColumn("load_lag_168h", F.lag("Real_Used_Volume", 336).over(window_spec))
+    .withColumn("load_lag_1h", F.lag("Real_Used_Volume", 1).over(window_spec)) \
+    .withColumn("load_lag_24h", F.lag("Real_Used_Volume", 24).over(window_spec)) \
+    .withColumn("load_lag_48h", F.lag("Real_Used_Volume", 48).over(window_spec)) \
+    .withColumn("load_lag_168h", F.lag("Real_Used_Volume", 168).over(window_spec))
 
-# NOTE: TEPCO data is half-hourly, so:
-# - 1 hour = 2 periods
-# - 24 hours = 48 periods
-# - 48 hours = 96 periods
-# - 168 hours (1 week) = 336 periods
+# NOTE: TEPCO data is HOURLY (not half-hourly), so:
+# - 1 hour = 1 period
+# - 24 hours = 24 periods
+# - 48 hours = 48 periods
+# - 168 hours (1 week) = 168 periods
 
 print("✅ Created lag features")
+
+# COMMAND ----------
+
+# DBTITLE 1,Create Gradient Features (Phase 1 Enhancement)
+# ============================================================================
+# PHASE 1 ENHANCEMENT: Gradient Features for Peak Hour Performance
+# Target: 15-25% reduction in peak hour MAE
+# ============================================================================
+
+# Create lag for 2 hours back (needed for gradient calculation)
+feature_df = feature_df \
+    .withColumn("load_lag_2h", F.lag("Real_Used_Volume", 2).over(window_spec))
+
+# Create gradient features (rate of change)
+# load_change_1h: Change between t-1 and t-2 (velocity)
+feature_df = feature_df \
+    .withColumn(
+        "load_change_1h",
+        F.col("load_lag_1h") - F.col("load_lag_2h")
+    )
+
+# load_change_24h: Day-over-day change at same hour
+feature_df = feature_df \
+    .withColumn(
+        "load_change_24h",
+        F.col("load_lag_1h") - F.col("load_lag_24h")
+    )
+
+print("✅ Phase 1: Created gradient features (load_change_1h, load_change_24h)")
 
 # COMMAND ----------
 
@@ -149,6 +178,37 @@ feature_df = feature_df \
     .withColumn("load_rolling_std_14d", F.stddev("Real_Used_Volume").over(window_14d))
 
 print("✅ Created rolling mean and std features")
+
+# COMMAND ----------
+
+# DBTITLE 1,Create Short-Term Rolling Features (Phase 2)
+# ============================================================================
+# PHASE 2 ENHANCEMENT: Short-term rolling windows for rapid changes
+# Target: Additional 10-15% MAE reduction, especially during morning ramp-up
+# ============================================================================
+
+# Short-term rolling windows (3h, 6h, 12h) to capture rapid changes
+# Especially critical for 8-10am ramp-up period identified as high-error
+window_3h = Window.orderBy("Datetime").rowsBetween(-3, -1)   # 3 hours
+window_6h = Window.orderBy("Datetime").rowsBetween(-6, -1)   # 6 hours
+window_12h = Window.orderBy("Datetime").rowsBetween(-12, -1) # 12 hours
+
+feature_df = feature_df \
+    .withColumn("load_rolling_mean_3h", F.avg("Real_Used_Volume").over(window_3h)) \
+    .withColumn("load_rolling_std_3h", F.stddev("Real_Used_Volume").over(window_3h)) \
+    .withColumn("load_rolling_max_6h", F.max("Real_Used_Volume").over(window_6h)) \
+    .withColumn("load_rolling_min_6h", F.min("Real_Used_Volume").over(window_6h)) \
+    .withColumn("load_rolling_range_6h", 
+                F.col("load_rolling_max_6h") - F.col("load_rolling_min_6h")) \
+    .withColumn("load_rolling_mean_12h", F.avg("Real_Used_Volume").over(window_12h))
+
+print("✅ Phase 2: Created short-term rolling features")
+print("   - load_rolling_mean_3h")
+print("   - load_rolling_std_3h")
+print("   - load_rolling_max_6h")
+print("   - load_rolling_min_6h")
+print("   - load_rolling_range_6h")
+print("   - load_rolling_mean_12h")
 
 # COMMAND ----------
 
@@ -178,6 +238,43 @@ print("✅ Created time-based and interaction features")
 
 # COMMAND ----------
 
+# DBTITLE 1,Create Peak Hour Features & Interactions (Phase 1)
+# ============================================================================
+# PHASE 1 ENHANCEMENT: Peak Hour Indicator & Interaction Features
+# Target: Address 82.5% performance gap between peak and off-peak hours
+# ============================================================================
+
+# Create peak hour indicator (9am-6pm)
+feature_df = feature_df \
+    .withColumn(
+        "is_peak_hour",
+        F.when((F.col("hour") >= 9) & (F.col("hour") <= 18), 1).otherwise(0)
+    )
+
+# Create peak hour interaction features
+# These allow the model to learn peak-specific patterns
+feature_df = feature_df \
+    .withColumn(
+        "load_lag_1h_x_peak",
+        F.col("load_lag_1h") * F.col("is_peak_hour")
+    ) \
+    .withColumn(
+        "load_lag_24h_x_hour",
+        F.col("load_lag_24h") * F.col("hour")
+    ) \
+    .withColumn(
+        "load_change_1h_x_peak",
+        F.col("load_change_1h") * F.col("is_peak_hour")
+    )
+
+print("✅ Phase 1: Created peak hour indicator and interaction features")
+print("   - is_peak_hour (binary: 9am-6pm)")
+print("   - load_lag_1h_x_peak")
+print("   - load_lag_24h_x_hour")
+print("   - load_change_1h_x_peak")
+
+# COMMAND ----------
+
 # DBTITLE 1,Create Weather Indicators
 # Create weather indicator features
 feature_df = feature_df \
@@ -194,7 +291,9 @@ print("✅ Created weather indicator features")
 # Remove rows where lag features are null (initial period where we don't have enough history)
 feature_df_clean = feature_df.filter(
     F.col("load_lag_1h").isNotNull() & 
-    F.col("load_rolling_mean_7d").isNotNull()
+    F.col("load_lag_2h").isNotNull() & 
+    F.col("load_rolling_mean_7d").isNotNull() & 
+    F.col("load_rolling_mean_3h").isNotNull()
 )
 
 # Select final feature columns
@@ -206,7 +305,7 @@ final_features = feature_df_clean.select(
     "Real_Used_Volume",
     
     # Lag features
-    "load_lag_1h", "load_lag_24h", "load_lag_48h", "load_lag_168h",
+    "load_lag_1h", "load_lag_2h", "load_lag_24h", "load_lag_48h", "load_lag_168h",
     
     # Rolling features
     "load_rolling_mean_7d", "load_rolling_mean_14d", "load_rolling_mean_30d",
@@ -222,7 +321,16 @@ final_features = feature_df_clean.select(
     "is_sunny", "is_cloudy", "is_rainy", "high_precip_risk",
     
     # Interaction features
-    "temp_x_hour", "temp_x_weekend"
+    "temp_x_hour", "temp_x_weekend",
+    
+    # PHASE 1 ENHANCEMENTS: Gradient and peak hour features
+    "load_change_1h", "load_change_24h",
+    "is_peak_hour", "load_lag_1h_x_peak", "load_lag_24h_x_hour", "load_change_1h_x_peak",
+    
+    # PHASE 2 ENHANCEMENTS: Short-term rolling windows
+    "load_rolling_mean_3h", "load_rolling_std_3h",
+    "load_rolling_max_6h", "load_rolling_min_6h", "load_rolling_range_6h",
+    "load_rolling_mean_12h"
 )
 
 print(f"✅ Final feature table: {final_features.count():,} records")
