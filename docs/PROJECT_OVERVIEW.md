@@ -64,22 +64,36 @@ A typical successful forecast API response includes:
 
 ---
 
-## Repository Layout (Condensed)
+## Repository Layout (Monorepo)
 
 ```text
-backend/
-  controllers/    # Thin HTTP route handlers & auth guards
-  services/       # Business domain logic, LangGraph orchestration, JMA scraping
-  ml/             # Artifact loading, MLflow integration, & feature engineering
-  scripts/        # Data import and synthetic weather utilities
-  infrastructure/ # APScheduler jobs, MLflow tracking, observability, & DB config
-  models/         # SQLAlchemy ORM entities
-  views/          # WTForms definitions
-frontend/
-  static/         # Vanilla JS, CSS, & Chart.js configurations
-  templates/      # Jinja2 Bootstrap 5 HTML views
-data/             # Real TEPCO CSVs & serialized MLflow artifacts
+ml/               # Machine Learning Domain
+  databricks/     # Notebooks for end-to-end pipelines
+  training/       # Training scripts and evaluation
+  feature_engineering/
+  models/
+  data/
+  monitoring/
+app/              # Application Domain
+  backend/        # FastAPI application (controllers, services, infrastructure)
+  frontend/       # Jinja2 + Bootstrap 5 HTML views
+  api_runners/    # Application entry points
+  workers/        # APScheduler background workers
+shared/           # Shared configurations, DB migrations, and data files
+tests/            # Test suite (unit, integration, e2e)
+docs/             # Project documentation
 ```
+
+---
+
+## 🕸️ Codebase Architecture (Graphify Insights)
+
+Based on the latest Graphify Knowledge Graph extraction, the architecture has several highly connected "God Nodes" acting as critical hubs:
+- **`MLObservabilityService`**: Bridges inference tracking, drift detection, and front-end metrics.
+- **`JMAScraperLog` & `ElectricityModelService`**: Serve as data anchors for weather features and model metadata.
+- **`DriftMonitor` & `RetrainPolicy`**: Core hubs inside the ML monitoring community.
+
+These insights ensure our monorepo boundaries remain clean while identifying which services handle the most cross-domain traffic.
 
 ---
 
@@ -91,22 +105,22 @@ data/             # Real TEPCO CSVs & serialized MLflow artifacts
 ```
 
 ### 2. Ingest Raw TEPCO Data & Build Training CSV
-Scans raw data directories, decodes files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `data/tepco_real_multiyear.csv`:
+Scans raw data directories, decodes files, converts units to MW, hydrates JMA climate normals, deduplicates timestamps, and exports the final `shared/data/tepco_real_multiyear.csv`:
 ```powershell
-python backend\scripts\build_tepco_dataset.py
+python app/backend/scripts/build_tepco_dataset.py
 ```
 
-### 3. Train GradientBoosting Model
-Trains the core scikit-learn regressor pipeline using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
+### 3. Train LightGBM Model
+Trains the core regressor pipeline using the multi-year real dataset, tracks experiments via MLflow, evaluates held-out test metrics ($R^2$, MAPE, MAE), and registers the model:
 ```powershell
-python train_electricity_model.py --csv data/tepco_real_multiyear.csv
+python ml/training/train_electricity_model.py --csv shared/data/tepco_real_multiyear.csv
 ```
 *(To overwrite or ignore quality gates, check the script's `argparse` options).*
 
 ### 4. Run Application
 Starts the FastAPI application and the background APScheduler:
 ```powershell
-python app.py
+python app/api_runners/app.py
 ```
 
 ---
@@ -116,7 +130,7 @@ python app.py
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python app.py
+python app/api_runners/app.py
 ```
 
 ### Live Application Views

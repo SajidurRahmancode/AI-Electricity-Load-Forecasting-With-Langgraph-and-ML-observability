@@ -440,7 +440,7 @@ databricks jobs get-run <run_id> --output JSON
 
 2. Update FastAPI service:
    ```python
-   # backend/services/electricity_model_service.py
+   # app/backend/services/electricity_model_service.py
    class ElectricityModelService:
        def __init__(self):
            self.endpoint_url = f"{os.getenv('DATABRICKS_WORKSPACE_URL')}/serving-endpoints/electricity-load-forecast-endpoint/invocations"

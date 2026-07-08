@@ -14,6 +14,65 @@ Production-focused FastAPI web application for electricity load forecasting feat
 
 ---
 
+## 🏗️ System Architecture Diagrams
+
+### 1. High-Level Domain Architecture
+```mermaid
+graph TD
+    subgraph Frontend [Frontend Interface]
+        UI[Jinja2 + Bootstrap 5 / Chart.js]
+    end
+
+    subgraph AppDomain [Application Domain app/]
+        Controllers[FastAPI Controllers]
+        Services[Services layer]
+        DB[(electricity_load.db)]
+        Jobs[APScheduler Background Jobs]
+        
+        Controllers --> Services
+        Services --> DB
+        Jobs --> DB
+    end
+
+    subgraph MLDomain [Machine Learning Domain ml/]
+        Pipeline[Databricks Pipeline]
+        Features[Feature Engineering]
+        Registry[(MLflow Registry mlflow.db)]
+        Monitor[Drift Monitor / Retrain Policy]
+        
+        Pipeline --> Features
+        Features --> Registry
+        Monitor --> Registry
+    end
+    
+    UI -->|HTTP requests| Controllers
+    Services -->|Loads model artifacts| Registry
+    Services -->|Logs inference telemetry| Monitor
+    Jobs -->|Triggers data ingestion| Features
+```
+
+### 2. Orchestrated Forecast Data Flow
+```mermaid
+flowchart LR
+    Req[POST /api/forecast/electricity] --> Ctrl[Electricity Controller]
+    Ctrl --> Orch[ForecastOrchestrationGraph]
+    Orch --> Pipe[ForecastPipeline]
+    
+    subgraph Pipeline Services
+        Pipe --> Scraper[JMAScraperService]
+        Pipe --> Mdl[ElectricityModelService]
+        Pipe --> Obs[MLObservabilityService]
+    end
+    
+    Scraper -.->|Weather Features| Mdl
+    Mdl -.->|Predicted Load| Pipe
+    Pipe -.->|Telemetry| Obs
+    
+    Pipe --> Res[Forecast Response with trace_id]
+```
+
+---
+
 ## LangGraph Orchestration (Current)
 
 The orchestrated forecast path is intentionally minimal and stable:
