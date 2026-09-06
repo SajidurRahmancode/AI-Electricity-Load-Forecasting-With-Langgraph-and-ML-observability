@@ -16,8 +16,9 @@ def is_school_break(day: date) -> bool:
 
     year = day.year
     ranges = [
+        (date(year, 1, 1), date(year, 1, 7)), # Tail of previous winter break
         (date(year, 7, 20), date(year, 8, 31)), # Summer break
-        (date(year, 12, 24), date(year + 1, 1, 7)), # Winter break
+        (date(year, 12, 24), date(year, 12, 31)), # Start of winter break
         (date(year, 3, 20), date(year, 4, 7)),# Spring break
     ]
     return _is_date_in_ranges(day, ranges)

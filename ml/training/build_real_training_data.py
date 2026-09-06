@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from app.backend.infrastructure.holiday_calendar import is_major_public_holiday_window
 from app.backend.infrastructure.jma_weather_features import (
     _jma_day_to_features,
     _match_prefecture,
@@ -111,7 +112,7 @@ def _build_row(
         "Forecast_Rainfall(mm)": weather.get("forecast_rain", 4.8),
         "Forecast_CloudCover(0-10)": weather.get("forecast_cloud", 3.3),
         "Day_of_Week": _DOW_NAMES[dow],
-        "Is_Holiday": 0,
+        "Is_Holiday": 1 if is_major_public_holiday_window(record_date) else 0,
         "Is_Weekend": 1 if dow >= 5 else 0,
         "Season": _SEASON_FOR_MONTH[dt.month],
         # Columns below are needed by build_features() but will be dropped

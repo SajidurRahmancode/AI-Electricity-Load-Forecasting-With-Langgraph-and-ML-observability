@@ -24,9 +24,10 @@ log = logging.getLogger(__name__)
 # The CSV has header rows then "DATE,TIME,実績(万kW)" columns.
 TEPCO_CSV_URL = "https://www.tepco.co.jp/forecast/html/images/juyo-dj.csv"
 
-# Realistic demand band for Tokyo region (万kW in TEPCO data → MW conversion)
-_MEAN_MW = 1100.0
-_AMP_MW = 200.0  # peak-to-trough half-amplitude
+# Realistic demand band for the Tokyo region, already in MW (real TEPCO
+# readings after the 万kW→MW conversion range roughly 25,000-40,000 MW).
+_MEAN_MW = 28500.0
+_AMP_MW = 5000.0  # peak-to-trough half-amplitude
 
 
 def _generate_synthetic_hourly(target_date: date) -> List[Dict[str, Any]]:
@@ -41,8 +42,8 @@ def _generate_synthetic_hourly(target_date: date) -> List[Dict[str, Any]]:
         # Cosine peak at hour 14, trough at hour 2
         factor = math.cos(2 * math.pi * (hour - 14) / 24)
         base = _MEAN_MW + _AMP_MW * factor * 0.5
-        noise = rng.gauss(0, 15)
-        load_mw = round(max(base + noise, 600.0), 1)
+        noise = rng.gauss(0, 300)
+        load_mw = round(max(base + noise, 15000.0), 1)
 
         rows.append({
             "hour": hour,
@@ -236,6 +237,7 @@ def ingest_actual_demand(
     matched = 0
     skipped_no_forecast = 0
     skipped_already_linked = 0
+    skipped_synthetic = 0
     errors = 0
 
     for rec in records:
@@ -245,6 +247,12 @@ def ingest_actual_demand(
 
         if hour is None or actual_mw is None or rec_date is None:
             errors += 1
+            continue
+
+        # Synthetic fallback data is not real ground truth — never let it feed
+        # drift detection / retrain decisions.
+        if rec.get("source") == "synthetic_fallback":
+            skipped_synthetic += 1
             continue
 
         try:
@@ -300,8 +308,8 @@ def ingest_actual_demand(
 
 
 
-    log.info("ingest_actual_demand done: matched=%d skipped_no_forecast=%d skipped_linked=%d errors=%d",
-             matched, skipped_no_forecast, skipped_already_linked, errors)
+    log.info("ingest_actual_demand done: matched=%d skipped_no_forecast=%d skipped_linked=%d skipped_synthetic=%d errors=%d",
+             matched, skipped_no_forecast, skipped_already_linked, skipped_synthetic, errors)
     return {
         "success": True,
         "region": region_key,
@@ -309,5 +317,6 @@ def ingest_actual_demand(
         "matched_and_ingested": matched,
         "skipped_no_forecast": skipped_no_forecast,
         "skipped_already_linked": skipped_already_linked,
+        "skipped_synthetic": skipped_synthetic,
         "errors": errors,
     }

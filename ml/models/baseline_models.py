@@ -36,14 +36,14 @@ def _series_with_fallback(values: np.ndarray, fallback_value: float) -> np.ndarr
 def last_day_baseline(
     full_series: pd.Series,
     test_index: pd.Index,
-    step_per_day: int = 48,
+    step_per_day: int = 24,
 ) -> np.ndarray:
     """Predict each step with the value from one day earlier.
 
     Args:
         full_series: Complete target series (train + test).
         test_index: Index slice to extract predictions for.
-        step_per_day: Time steps per day (48 = half-hourly data).
+        step_per_day: Time steps per day (24 = hourly data).
 
     Returns:
         Numpy array of predictions aligned to *test_index*.
@@ -58,14 +58,14 @@ def last_day_baseline(
 def last_week_same_hour_baseline(
     full_series: pd.Series,
     test_index: pd.Index,
-    step_per_day: int = 48,
+    step_per_day: int = 24,
 ) -> np.ndarray:
     """Predict each step with the value from one week earlier at the same half-hour.
 
     Args:
         full_series: Complete target series (train + test).
         test_index: Index slice to extract predictions for.
-        step_per_day: Time steps per day (48 = half-hourly data).
+        step_per_day: Time steps per day (24 = hourly data).
 
     Returns:
         Numpy array of predictions aligned to *test_index*.
@@ -115,7 +115,7 @@ def evaluate_baselines(
     train_df: pd.DataFrame,
     test_df: pd.DataFrame,
     target_col: str,
-    step_per_day: int = 48,
+    step_per_day: int = 24,
 ) -> BaselinePredictions:
     """Compute all three naive baseline predictions for a single CV fold.
 
@@ -124,7 +124,7 @@ def evaluate_baselines(
         train_df: Training split used by the seasonal-naive baseline.
         test_df: Test split whose index defines the prediction horizon.
         target_col: Name of the target column (e.g. ``Real_Used_Volume``).
-        step_per_day: Time steps per day (48 = half-hourly data).
+        step_per_day: Time steps per day (24 = hourly data).
 
     Returns:
         ``BaselinePredictions`` with last-day, last-week-same-hour, and

@@ -205,6 +205,10 @@ def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
         except (TypeError, ValueError):
             pass
     features.update(_weather_code_to_features(code_int))
+    if code_int is not None:
+        # Kept raw (not just the derived cloud/solar/rain) so callers that need
+        # the Databricks serving schema (weather_code, is_sunny/cloudy/rainy) can use it.
+        features["weather_code"] = code_int
 
     # Precipitation probability → adjust rain estimate
     precip_prob = _safe_float(day_record.get("precipitation_prob"))
@@ -214,6 +218,7 @@ def _jma_day_to_features(day_record: Dict[str, Any]) -> Dict[str, float]:
             features["forecast_rain"] = round(
                 features["forecast_rain"] * (precip_prob / 50.0), 1
             )
+        features["precipitation_prob"] = precip_prob
 
     # Humidity (JMA doesn't provide this directly)
     features["forecast_humidity"] = _estimate_humidity_from_weather(

@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -35,18 +36,39 @@ class ModelArtifactLoader:
     # exactly once into memory, preventing duplicate file reads during concurrent API requests.
 
     DEFAULT_PKL_PATH = "shared/data/electricity_model_gb.pkl"
+    FAILURE_CACHE_TTL_SECONDS = 60.0
     _global_artifact: Optional[dict] = None
     _global_lock = threading.Lock()
+    _global_load_error: Optional[str] = None
+    _global_last_failure_at: Optional[float] = None
 
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up the loader with the target pickle path, falling back to our default model if none is provided.
         self.pkl_path = pkl_path or self.DEFAULT_PKL_PATH
-        self._load_error: Optional[str] = None
+
+    @property
+    def _load_error(self) -> Optional[str]:
+        # Shared across instances, like _global_artifact, so callers see the real failure reason.
+        return ModelArtifactLoader._global_load_error
+
+    @_load_error.setter
+    def _load_error(self, value: Optional[str]) -> None:
+        ModelArtifactLoader._global_load_error = value
+
+    def _fail(self, message: str) -> bool:
+        # Records the failure and starts a short cooldown before the next retry is attempted.
+        self._load_error = message
+        ModelArtifactLoader._global_last_failure_at = time.monotonic()
+        return False
 
     def load(self) -> bool:
         # Deserializes the model artifact from MLflow on the first call
         if ModelArtifactLoader._global_artifact is not None:
             return True
+
+        last_failure = ModelArtifactLoader._global_last_failure_at
+        if last_failure is not None and (time.monotonic() - last_failure) < self.FAILURE_CACHE_TTL_SECONDS:
+            return False
 
         with ModelArtifactLoader._global_lock:
             if ModelArtifactLoader._global_artifact is not None:
@@ -78,9 +100,9 @@ class ModelArtifactLoader:
                     prod_model = client.get_model_version_by_alias(model_name, "Production")
                     run = client.get_run(prod_model.run_id)
                 except Exception as e:
-                    self._load_error = f"Model {model_name} with alias 'Production' not found in MLflow: {e}"
-                    log.warning("⚡ %s", self._load_error)
-                    return False
+                    message = f"Model {model_name} with alias 'Production' not found in MLflow: {e}"
+                    log.warning("⚡ %s", message)
+                    return self._fail(message)
 
                 # Load the pipeline
                 model_uri = f"models:/{model_name}@Production"
@@ -140,9 +162,9 @@ class ModelArtifactLoader:
                     import joblib
                     path = Path(self.pkl_path)
                     if not path.exists():
-                        self._load_error = f"Model file not found: {self.pkl_path}"
-                        log.warning("⚡ %s", self._load_error)
-                        return False
+                        message = f"Model file not found: {self.pkl_path}"
+                        log.warning("⚡ %s", message)
+                        return self._fail(message)
 
                     ModelArtifactLoader._global_artifact = joblib.load(path)
 
@@ -157,9 +179,8 @@ class ModelArtifactLoader:
                     )
                     return True
                 except Exception as local_exc:
-                    self._load_error = str(local_exc)
                     log.error("⚡ Failed to load electricity model entirely: %s", local_exc)
-                    return False
+                    return self._fail(str(local_exc))
 
     @property
     def artifact(self) -> Optional[dict]:

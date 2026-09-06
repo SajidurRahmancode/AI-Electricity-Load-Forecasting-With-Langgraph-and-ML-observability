@@ -7,6 +7,7 @@ from datetime import datetime
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
+from app.backend.infrastructure.holiday_calendar import is_major_public_holiday_window
 from app.backend.scripts.synthetic_weather import generate_day_features
 
 def get_season(month: int) -> str:
@@ -78,7 +79,9 @@ def main():
         # Add basic calendar features
         merged_df["Day_of_Week"] = merged_df["Datetime"].dt.day_name()
         merged_df["Is_Weekend"] = merged_df["Datetime"].dt.dayofweek.isin([5, 6]).astype(int)
-        merged_df["Is_Holiday"] = 0  # Placeholder, feature engineering usually handles this
+        merged_df["Is_Holiday"] = merged_df["Datetime"].dt.date.apply(
+            lambda d: 1 if is_major_public_holiday_window(d) else 0
+        )
         merged_df["Season"] = merged_df["Datetime"].dt.month.apply(get_season)
         merged_df["Plant_Area"] = "Tokyo"
         merged_df["Planned_Outage(MW)"] = 0.0

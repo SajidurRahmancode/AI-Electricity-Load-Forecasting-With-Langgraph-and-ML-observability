@@ -52,6 +52,8 @@ class DayWeather:
     cloud: Optional[float]
     solar: Optional[float]
     rain: Optional[float]
+    weather_code: Optional[int]
+    precipitation_prob: Optional[float]
 
 
 class ForecastPipeline:
@@ -125,12 +127,16 @@ class ForecastPipeline:
         day_cloud    = self._resolve_weather_value("forecast_cloud",    source)
         day_solar    = self._resolve_weather_value("forecast_solar",    source)
         day_rain     = self._resolve_weather_value("forecast_rain",     source)
+        day_code     = self._resolve_weather_value("weather_code",         source)
+        day_precip   = self._resolve_weather_value("precipitation_prob",   source)
         return DayWeather(
             temp=float(day_temp),
             humidity=float(day_humidity),
             cloud=float(day_cloud) if day_cloud is not None else None,
             solar=float(day_solar) if day_solar is not None else None,
             rain=float(day_rain) if day_rain is not None else None,
+            weather_code=int(day_code) if day_code is not None else None,
+            precipitation_prob=float(day_precip) if day_precip is not None else None,
         )
 
     #  Stage 1c: Per-slot kwargs builder 
@@ -144,6 +150,10 @@ class ForecastPipeline:
             slot_kwargs["forecast_solar"] = day_weather.solar
         if day_weather.rain is not None:
             slot_kwargs["forecast_rain"] = day_weather.rain
+        if day_weather.weather_code is not None:
+            slot_kwargs["weather_code"] = day_weather.weather_code
+        if day_weather.precipitation_prob is not None:
+            slot_kwargs["precipitation_prob"] = day_weather.precipitation_prob
         return slot_kwargs
 
     #  Stage 2: Prediction loop 

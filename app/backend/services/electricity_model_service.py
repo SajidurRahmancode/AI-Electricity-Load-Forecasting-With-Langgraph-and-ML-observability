@@ -3,7 +3,7 @@
 
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
 import pandas as pd
@@ -29,6 +29,8 @@ WEATHER_OVERRIDE_KEYS = (
     "forecast_wind",
     "forecast_rain",
     "forecast_cloud",
+    "weather_code",
+    "precipitation_prob",
 )
 
 
@@ -86,7 +88,7 @@ class RequestParams(BaseModel):
     location: str = "Tokyo" #
     day_of_week: str = ""
     season: str = ""
-    is_holiday: int = 0 # 0 or 1, where 1 means it's a holiday. Defaults to 0 (not a holiday) if not provided.
+    is_holiday: int = -1        # 1 means holiday, 0 means not, -1 means auto-detect from the datetime via the holiday calendar.
     is_weekend: int = -1        # 1 means it's a weekend, 0 means it's a weekday, -1 means auto-detect from the datetime because we want to support both explicit overrides and implicit detection based on the date.
 
     # Plant simulation defaults
@@ -105,6 +107,8 @@ class RequestParams(BaseModel):
     forecast_wind: float = 6.0 # Average wind speed in m/s, used as a baseline if daily weather data is not provided.
     forecast_rain: float = 4.8 # Average rainfall in mm, used as a baseline if daily weather data is not provided.
     forecast_cloud: float = 3.3 # Average cloud cover in oktas, used as a baseline if daily weather data is not provided.
+    weather_code: int = 100 # JMA weather code (100s=sunny, 200s=cloudy, 300s=rain); used for the Databricks serving schema.
+    precipitation_prob: float = 20.0 # Forecast precipitation probability (%); used for the Databricks serving schema.
 
     @classmethod
     def from_kwargs(cls, **kwargs) -> "RequestParams":
@@ -122,6 +126,8 @@ class WeatherFeaturesPayload:
     forecast_wind: float
     forecast_rain: float
     forecast_cloud: float
+    weather_code: int
+    precipitation_prob: float
 
 
 # Shared defaults instance — avoids creating a throwaway RequestParams() every time we need a fallback value.
@@ -142,13 +148,18 @@ class ElectricityModelService:
         self._loader = ModelArtifactLoader(pkl_path=pkl_path or self.PKL_PATH)
 
     # Internal helpers 
-    def _build_raw_df(self, params: RequestParams) -> pd.DataFrame:
+    def _build_raw_df(self, params: RequestParams, historical_loads: Optional[dict] = None) -> pd.DataFrame:
         # Builds a single-row DataFrame from a typed RequestParams object.
-        dt = pd.to_datetime(params.datetime_str or datetime.now().isoformat()) 
+        dt = pd.to_datetime(params.datetime_str or datetime.now().isoformat())
         month = dt.month
 
-        # Auto-detect weekend and day-of-week if not explicitly provided
+        # Auto-detect weekend/holiday and day-of-week if not explicitly provided
         is_weekend = params.is_weekend if params.is_weekend >= 0 else (1 if dt.weekday() >= 5 else 0)
+        if params.is_holiday >= 0:
+            is_holiday = params.is_holiday
+        else:
+            from app.backend.infrastructure.holiday_calendar import is_major_public_holiday_window
+            is_holiday = 1 if is_major_public_holiday_window(dt.date()) else 0
         day_of_week = params.day_of_week or dt.strftime("%A")
         season = params.season or SEASON_FOR_MONTH.get(month, "Spring")
 
@@ -168,11 +179,16 @@ class ElectricityModelService:
             "Forecast_Rainfall(mm)":           params.forecast_rain,
             "Forecast_CloudCover(0-10)":       params.forecast_cloud,
             "Weather_Variability_Index":       params.weather_var_idx,
-            "Is_Holiday":                      params.is_holiday,
+            "Is_Holiday":                      is_holiday,
             "Is_Weekend":                      is_weekend,
             "User_Amount":                     params.user_amount,
             "Season":                          season,
         }
+        if historical_loads:
+            if historical_loads.get("load_24h_ago") is not None:
+                row["lag_24h_load"] = historical_loads["load_24h_ago"]
+            if historical_loads.get("load_168h_ago") is not None:
+                row["lag_168h_load"] = historical_loads["load_168h_ago"]
         return pd.DataFrame([row])
 
     # Weather resolution helpers 
@@ -187,6 +203,8 @@ class ElectricityModelService:
             forecast_wind=float(day0.get("forecast_wind", DEFAULT_PARAMS.forecast_wind)),
             forecast_rain=float(day0.get("forecast_rain", DEFAULT_PARAMS.forecast_rain)),
             forecast_cloud=float(day0.get("forecast_cloud", DEFAULT_PARAMS.forecast_cloud)),
+            weather_code=int(day0.get("weather_code", DEFAULT_PARAMS.weather_code)),
+            precipitation_prob=float(day0.get("precipitation_prob", DEFAULT_PARAMS.precipitation_prob)),
         )
 
     def _load_observability_service(self, observability_service: Any) -> Any:
@@ -199,14 +217,28 @@ class ElectricityModelService:
         except Exception:
             return None
     
-    def _fetch_historical_loads(self) -> dict:
+    _HISTORICAL_LOAD_DEFAULTS = {
+        'load_1h_ago': 30000.0,
+        'load_2h_ago': 29500.0,
+        'load_24h_ago': 28500.0,
+        'load_48h_ago': 29200.0,
+        'load_168h_ago': 27800.0,
+        'loads_last_3h': [29800.0, 29900.0, 30000.0],
+        'loads_last_6h': [28500.0, 29000.0, 29500.0, 30000.0, 30500.0, 31000.0],
+        'loads_last_12h': [29000.0] * 12,
+        'loads_last_7d': [28500.0] * (24 * 7),
+        'loads_last_14d': [28300.0] * (24 * 14),
+        'loads_last_30d': [28000.0] * (24 * 30),
+    }
+
+    def _fetch_historical_loads(self, location: str = "Tokyo") -> dict:
         """
-        Fetch historical load data from the database for feature engineering.
-        
-        This method queries the electricity_load_db.sqlite database to retrieve
-        historical load values at specific lag intervals (1h, 2h, 24h, 48h, 168h ago)
-        and rolling window data (3h, 6h, 12h, 7d, 14d, 30d).
-        
+        Fetch historical load data from ActualLoadRecord for feature engineering.
+
+        Queries historical load values at specific lag intervals (1h, 2h, 24h,
+        48h, 168h ago) and rolling window data (3h, 6h, 12h, 7d, 14d, 30d).
+        Falls back to hardcoded defaults if the DB is unavailable or empty.
+
         Returns:
             Dictionary with historical load data:
             - 'load_1h_ago': float
@@ -221,85 +253,69 @@ class ElectricityModelService:
             - 'loads_last_14d': list[float]
             - 'loads_last_30d': list[float]
         """
-        import sqlite3
-        from datetime import datetime, timedelta
-        
         try:
-            # Connect to the SQLite database
-            # TODO: Replace with your actual database connection
-            db_path = "electricity_load_db.sqlite"
-            conn = sqlite3.connect(db_path)
-            cursor = conn.cursor()
-            
-            # Calculate timestamps for lag features
+            from app.backend.models import SessionLocal
+            from app.backend.models.actual_load import ActualLoadRecord
+            from ml.models.model_registry import normalize_region_slug
+
+            region_key = normalize_region_slug(location)
             now = datetime.now()
-            time_1h_ago = now - timedelta(hours=1)
-            time_2h_ago = now - timedelta(hours=2)
-            time_24h_ago = now - timedelta(hours=24)
-            time_48h_ago = now - timedelta(hours=48)
-            time_168h_ago = now - timedelta(hours=168)
-            
-            # Fetch point-in-time lag features
-            def get_load_at_time(timestamp):
-                query = """
-                    SELECT actual_load_mw 
-                    FROM actual_load_record 
-                    WHERE datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') <= datetime(?)
-                    ORDER BY datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') DESC 
-                    LIMIT 1
-                """
-                cursor.execute(query, (timestamp.isoformat(),))
-                result = cursor.fetchone()
-                return float(result[0]) if result else 30000.0
-            
-            # Fetch rolling window data
-            def get_loads_for_window(hours_back):
-                start_time = now - timedelta(hours=hours_back)
-                query = """
-                    SELECT actual_load_mw 
-                    FROM actual_load_record 
-                    WHERE datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') >= datetime(?) 
-                    AND datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') <= datetime(?)
-                    ORDER BY datetime(record_date || ' ' || printf('%02d', hour) || ':00:00') DESC
-                """
-                cursor.execute(query, (start_time.isoformat(), now.isoformat()))
-                results = cursor.fetchall()
-                return [float(row[0]) for row in results] if results else []
-            
-            historical_loads = {
-                'load_1h_ago': get_load_at_time(time_1h_ago),
-                'load_2h_ago': get_load_at_time(time_2h_ago),
-                'load_24h_ago': get_load_at_time(time_24h_ago),
-                'load_48h_ago': get_load_at_time(time_48h_ago),
-                'load_168h_ago': get_load_at_time(time_168h_ago),
-                'loads_last_3h': get_loads_for_window(3),
-                'loads_last_6h': get_loads_for_window(6),
-                'loads_last_12h': get_loads_for_window(12),
-                'loads_last_7d': get_loads_for_window(24 * 7),
-                'loads_last_14d': get_loads_for_window(24 * 14),
-                'loads_last_30d': get_loads_for_window(24 * 30),
-            }
-            
-            conn.close()
-            log.debug("Successfully fetched historical loads for feature engineering")
+            defaults = self._HISTORICAL_LOAD_DEFAULTS
+
+            def _load_at_or_before(db, target_dt: datetime) -> Optional[float]:
+                row = (
+                    db.query(ActualLoadRecord)
+                    .filter(ActualLoadRecord.region == region_key)
+                    .filter(
+                        (ActualLoadRecord.record_date < target_dt.date())
+                        | (
+                            (ActualLoadRecord.record_date == target_dt.date())
+                            & (ActualLoadRecord.hour <= target_dt.hour)
+                        )
+                    )
+                    .order_by(ActualLoadRecord.record_date.desc(), ActualLoadRecord.hour.desc())
+                    .first()
+                )
+                return float(row.actual_load_mw) if row else None
+
+            def _loads_in_window(db, hours_back: int) -> list:
+                start_dt = now - timedelta(hours=hours_back)
+                rows = (
+                    db.query(ActualLoadRecord)
+                    .filter(ActualLoadRecord.region == region_key)
+                    .filter(
+                        (ActualLoadRecord.record_date > start_dt.date())
+                        | (
+                            (ActualLoadRecord.record_date == start_dt.date())
+                            & (ActualLoadRecord.hour >= start_dt.hour)
+                        )
+                    )
+                    .order_by(ActualLoadRecord.record_date.desc(), ActualLoadRecord.hour.desc())
+                    .all()
+                )
+                return [float(r.actual_load_mw) for r in rows]
+
+            with SessionLocal() as db:
+                historical_loads = {
+                    'load_1h_ago': _load_at_or_before(db, now - timedelta(hours=1)) or defaults['load_1h_ago'],
+                    'load_2h_ago': _load_at_or_before(db, now - timedelta(hours=2)) or defaults['load_2h_ago'],
+                    'load_24h_ago': _load_at_or_before(db, now - timedelta(hours=24)) or defaults['load_24h_ago'],
+                    'load_48h_ago': _load_at_or_before(db, now - timedelta(hours=48)) or defaults['load_48h_ago'],
+                    'load_168h_ago': _load_at_or_before(db, now - timedelta(hours=168)) or defaults['load_168h_ago'],
+                    'loads_last_3h': _loads_in_window(db, 3) or defaults['loads_last_3h'],
+                    'loads_last_6h': _loads_in_window(db, 6) or defaults['loads_last_6h'],
+                    'loads_last_12h': _loads_in_window(db, 12) or defaults['loads_last_12h'],
+                    'loads_last_7d': _loads_in_window(db, 24 * 7) or defaults['loads_last_7d'],
+                    'loads_last_14d': _loads_in_window(db, 24 * 14) or defaults['loads_last_14d'],
+                    'loads_last_30d': _loads_in_window(db, 24 * 30) or defaults['loads_last_30d'],
+                }
+
+            log.debug("Successfully fetched historical loads for feature engineering (region=%s)", region_key)
             return historical_loads
-            
+
         except Exception as e:
             log.warning(f"Failed to fetch historical loads from database: {e}. Using default values.")
-            # Return default/fallback values if database query fails
-            return {
-                'load_1h_ago': 30000.0,
-                'load_2h_ago': 29500.0,
-                'load_24h_ago': 28500.0,
-                'load_48h_ago': 29200.0,
-                'load_168h_ago': 27800.0,
-                'loads_last_3h': [29800.0, 29900.0, 30000.0],
-                'loads_last_6h': [28500.0, 29000.0, 29500.0, 30000.0, 30500.0, 31000.0],
-                'loads_last_12h': [29000.0] * 12,
-                'loads_last_7d': [28500.0] * (24 * 7),
-                'loads_last_14d': [28300.0] * (24 * 14),
-                'loads_last_30d': [28000.0] * (24 * 30),
-            }
+            return dict(self._HISTORICAL_LOAD_DEFAULTS)
 
     def _assemble_extra_kwargs(
         self,
@@ -320,6 +336,8 @@ class ElectricityModelService:
             "forecast_wind": weather_features.forecast_wind,
             "forecast_rain": weather_features.forecast_rain,
             "forecast_cloud": weather_features.forecast_cloud,
+            "weather_code": weather_features.weather_code,
+            "precipitation_prob": weather_features.precipitation_prob,
         }
         extra_kwargs.update(cleaned_extra)
         return extra_kwargs
@@ -340,7 +358,8 @@ class ElectricityModelService:
 
         try:
             params = RequestParams.from_kwargs(**kwargs)
-            raw_df = self._build_raw_df(params)
+            historical_loads = self._fetch_historical_loads(location=params.location)
+            raw_df = self._build_raw_df(params, historical_loads=historical_loads)
             df = build_features(raw_df)
 
             if local_loaded:
@@ -375,17 +394,17 @@ class ElectricityModelService:
                     "Authorization": f"Bearer {DATABRICKS_TOKEN}",
                     "Content-Type": "application/json"
                 }
-                
-                # Fetch historical load data for feature engineering
-                # TODO: Replace with actual database query to get historical loads
-                historical_loads = self._fetch_historical_loads()
-                
-                # Initialize feature calculator with historical data
+
+                # Initialize feature calculator with the historical data fetched above
                 calculator = ElectricityFeatureCalculator(historical_loads)
-                
-                # Calculate all 33 features using the production schema
+
+                # Calculate the 26 features required by the Databricks serving schema
                 dbx_features = calculator.calculate_features(
-                    timestamp=raw_df["Datetime"].iloc[0]
+                    timestamp=raw_df["Datetime"].iloc[0],
+                    temperature=params.forecast_temp,
+                    weather_code=params.weather_code,
+                    precipitation_prob=params.precipitation_prob,
+                    is_weekend=int(raw_df["Is_Weekend"].iloc[0]),
                 )
                 
                 # Databricks Serving Endpoints accept the "dataframe_records" format
@@ -534,39 +553,21 @@ class ElectricityModelService:
         # Returns model metadata for status/monitoring endpoints.
         import os
         if os.environ.get("DATABRICKS_TOKEN"):
+            from ml.feature_engineering.feature_engineering import DATABRICKS_SERVING_FEATURES
             return {
                 "available": True,
                 "pkl_path": "Databricks Unity Catalog: electricity.forecasting.electricity_load_model",
                 "model_type": "LGBMRegressor (Databricks Serving)",
                 "version": "champion",
-                "trained_at": "2026-06-21 13:24:10",
+                "trained_at": "unknown",
                 "target": "Real_Used_Volume",
-                "num_features": 26,
-                "feature_names": [
-                    "load_lag_1h", "load_lag_24h", "load_lag_48h", "load_lag_168h", 
-                    "load_rolling_mean_7d", "load_rolling_mean_14d", "load_rolling_mean_30d", 
-                    "load_rolling_std_7d", "load_rolling_std_14d", "hour", "Is_Weekend", 
-                    "hour_sin", "hour_cos", "day_of_week_sin", "day_of_week_cos", "month_sin", 
-                    "month_cos", "temperature", "precipitation_prob", "weather_code", "is_sunny", 
-                    "is_cloudy", "is_rainy", "high_precip_risk", "temp_x_hour", "temp_x_weekend"
-                ],
-                "test_metrics": {
-                    "MAE (MW)": 581.80,
-                    "RMSE (MW)": 826.85,
-                    "R² Score": 0.9858,
-                    "MAPE": "1.79%"
-                },
-                "top_features": {
-                    "load_lag_24h": 0.412,
-                    "load_lag_1h": 0.285,
-                    "temperature": 0.121,
-                    "hour": 0.084,
-                    "Is_Weekend": 0.041,
-                    "load_rolling_mean_7d": 0.021,
-                    "temp_x_hour": 0.015,
-                    "load_lag_168h": 0.011,
-                    "is_sunny": 0.007,
-                    "precipitation_prob": 0.003
-                }
+                "num_features": len(DATABRICKS_SERVING_FEATURES),
+                "feature_names": DATABRICKS_SERVING_FEATURES,
+                # Real serving-side test metrics/feature importances aren't retrievable
+                # from the invocation endpoint, so we report them as unavailable
+                # rather than inventing numbers.
+                "test_metrics": {},
+                "metrics_status": "unavailable_remote_serving",
+                "top_features": {},
             }
         return self._loader.get_model_info()

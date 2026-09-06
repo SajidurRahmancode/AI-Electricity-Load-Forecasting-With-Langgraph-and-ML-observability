@@ -125,3 +125,4 @@ scratch_*.py
 /graphify-out
 /mlruns/1/models
 /.agents
+.getaibd/
