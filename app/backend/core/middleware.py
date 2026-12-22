@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
-from app.backend.core.config import resolve_secret
+from app.backend.core.config import resolve_cors_origins, resolve_secret
 
 logger = logging.getLogger(__name__)
 
@@ -12,10 +12,11 @@ IS_DB_READY = False
 
 def setup_middlewares(app: FastAPI):
     secret_key = resolve_secret('FASTAPI_SECRET_KEY', 'Session secret')
-    
+    allowed_origins = resolve_cors_origins()
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
