@@ -91,7 +91,6 @@ frontend/README.md
 # Removed files to not be tracked
 cross_check.py
 start_backend.sh
-tests/
 start_backend.ps1
 start_app.bat
 Correct_Sample_overleaf.pdf
