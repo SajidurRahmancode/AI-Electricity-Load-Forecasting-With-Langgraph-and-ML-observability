@@ -22,7 +22,10 @@ from app.backend.models.schemas import ForecastRequest
 
 from app.backend.infrastructure.ml_observability import get_observability, MLObservabilityService
 
-@router.post('/forecast/electricity-orchestrated')
+# Both paths must declare the rate limit: stacked route decorators register
+# independent routes and do not share dependencies, and the frontend calls the
+# -orchestrated alias.
+@router.post('/forecast/electricity-orchestrated', dependencies=[Depends(enforce_rate_limit)])
 @router.post('/forecast/electricity', dependencies=[Depends(enforce_rate_limit)])
 # This endpoint triggers our electricity load forecasting workflow, 
 # which is orchestrated by LangGraph to handle complex multi-step processes including data retrieval, feature engineering, model inference, and result aggregation.
