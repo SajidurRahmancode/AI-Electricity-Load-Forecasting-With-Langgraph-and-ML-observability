@@ -60,6 +60,10 @@ class DayWeather:
 class ForecastPipeline:
     # Manages the execution lifecycle of a multi-day electricity load forecast across distinct stages.
 
+    # Above this fraction of failed hourly slots the aggregate is not
+    # representative and the forecast fails rather than reporting success.
+    MAX_SKIPPED_SLOT_RATIO = 0.25
+
     def __init__(
         self,
         service: "ElectricityModelService",
@@ -242,10 +246,19 @@ class ForecastPipeline:
             )
 
         if self._state.skipped_slots:
+            total = len(self._state.results) + self._state.skipped_slots
+            skipped_ratio = self._state.skipped_slots / total
             log.warning(
-                "Aggregating %d slots; %d skipped",
-                len(self._state.results), self._state.skipped_slots,
+                "Aggregating %d of %d slots; %d skipped (%.0f%%)",
+                len(self._state.results), total, self._state.skipped_slots,
+                skipped_ratio * 100,
             )
+            # Aggregates over a small surviving subset are not a forecast.
+            if skipped_ratio > self.MAX_SKIPPED_SLOT_RATIO:
+                raise RuntimeError(
+                    f"Too many hourly slots failed: {self._state.skipped_slots} "
+                    f"of {total} skipped"
+                )
 
         self._state.avg  = round(float(np.mean(self._state.results)), 2)
         self._state.peak = round(float(np.max(self._state.results)), 2)
@@ -306,6 +319,11 @@ class ForecastPipeline:
                 "version":                 (art or {}).get("version", "1.0"),
             },
             "hourly_series": s.hourly_series,
+            # Makes a partially degraded forecast distinguishable from a clean
+            # one instead of hiding behind success=True.
+            "slots_predicted": len(s.results),
+            "slots_skipped":   s.skipped_slots,
+            "degraded_mode":   s.skipped_slots > 0,
             "error":         None,
         }
 

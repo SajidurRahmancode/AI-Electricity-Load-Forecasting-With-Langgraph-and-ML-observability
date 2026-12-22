@@ -300,9 +300,14 @@ class ElectricityModelService:
             return series[idx - 1][1] if idx else None
 
         def _loads_in_window(hours_back: int) -> list:
-            start_dt = as_of - timedelta(hours=hours_back)
+            # Rolling windows summarize observed history. For a slot in the
+            # future they must end at the last observed actual, otherwise the
+            # window is truncated from the right (a slot 3 days out would get
+            # ~4 days of "last 7 days").
+            window_end = min(as_of, timestamps[-1])
+            start_dt = window_end - timedelta(hours=hours_back)
             lo = bisect_right(timestamps, start_dt)
-            hi = bisect_right(timestamps, as_of)
+            hi = bisect_right(timestamps, window_end)
             return [load for _, load in series[lo:hi]]
 
         return {
@@ -410,11 +415,15 @@ class ElectricityModelService:
             # Anchor lag/rolling features to the slot being predicted, otherwise
             # every hourly slot in a multi-day forecast receives identical
             # features derived from wall-clock now.
-            slot_dt = (
-                pd.to_datetime(params.datetime_str).to_pydatetime()
-                if params.datetime_str
-                else datetime.now()
-            )
+            slot_dt = datetime.now()
+            if params.datetime_str:
+                parsed_dt = pd.to_datetime(params.datetime_str).to_pydatetime()
+                # The stored history is naive local time, and bisect cannot
+                # compare naive against aware datetimes, so drop any offset a
+                # caller supplied rather than falling back to defaults.
+                if parsed_dt.tzinfo is not None:
+                    parsed_dt = parsed_dt.replace(tzinfo=None)
+                slot_dt = parsed_dt
             historical_loads = self._fetch_historical_loads(
                 location=params.location, as_of=slot_dt
             )

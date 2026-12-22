@@ -19,7 +19,7 @@ class TestIsHolidayValidation:
     def test_explicit_null_is_accepted(self):
         assert ForecastRequest(is_holiday=None).is_holiday is None
 
-    @pytest.mark.parametrize("bad", ["x", "abc", 7, -1, [1]])
+    @pytest.mark.parametrize("bad", ["x", "abc", 7, -2, [1]])
     def test_invalid_values_rejected(self, bad):
         with pytest.raises(ValidationError):
             ForecastRequest(is_holiday=bad)
@@ -105,11 +105,46 @@ class TestAggregateGuard:
 
         pipeline = ForecastPipeline.__new__(ForecastPipeline)
         pipeline._state = PipelineState()
-        pipeline._state.results = [28000.0, 29000.0, 30000.0]
-        pipeline._state.skipped_slots = 21
+        # Within the tolerated skip ratio: 3 skipped out of 24.
+        pipeline._state.results = [28000.0, 29000.0, 30000.0] + [29000.0] * 18
+        pipeline._state.skipped_slots = 3
 
         pipeline._aggregate()
 
-        assert pipeline._state.avg == 29000.0
         assert pipeline._state.peak == 30000.0
         assert pipeline._state.low == 28000.0
+
+
+class TestSkipThreshold:
+    def _pipeline(self, predicted, skipped):
+        from app.backend.services.forecast_pipeline import (
+            ForecastPipeline,
+            PipelineState,
+        )
+
+        pipeline = ForecastPipeline.__new__(ForecastPipeline)
+        pipeline._state = PipelineState()
+        pipeline._state.results = [28000.0] * predicted
+        pipeline._state.skipped_slots = skipped
+        return pipeline
+
+    def test_mostly_failed_forecast_is_not_reported_as_success(self):
+        # 1 of 24 slots surviving is not a forecast.
+        pipeline = self._pipeline(predicted=1, skipped=23)
+
+        with pytest.raises(RuntimeError, match="Too many hourly slots failed"):
+            pipeline._aggregate()
+
+    def test_small_number_of_skips_is_tolerated(self):
+        pipeline = self._pipeline(predicted=23, skipped=1)
+
+        pipeline._aggregate()
+
+        assert pipeline._state.avg == 28000.0
+
+
+class TestIsHolidayAutoDetectSentinel:
+    def test_minus_one_is_accepted(self):
+        # -1 means "auto-detect from the holiday calendar"; rejecting it would
+        # break the documented contract.
+        assert ForecastRequest(is_holiday=-1).is_holiday == -1

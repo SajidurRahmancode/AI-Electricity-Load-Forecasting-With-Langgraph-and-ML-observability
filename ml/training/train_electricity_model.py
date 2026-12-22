@@ -269,7 +269,7 @@ def run_retrain_from_policy(
         region, source_csv, target_out,
     )
 
-    return train(
+    artifact = train(
         csv_path=source_csv,
         out_path=target_out,
         model_type=model_type,
@@ -277,6 +277,24 @@ def run_retrain_from_policy(
         train_quantiles=train_quantiles,
         forward_features_only=forward_features_only,
     )
+
+    # Serving caches artifacts per path in-process, so drop the cache or the
+    # freshly trained model is not picked up until a restart.
+    try:
+        from ml.models.artifact_loader import ModelArtifactLoader
+
+        ModelArtifactLoader.reset_cache()
+    except Exception as exc:  # pragma: no cover - cache clearing is best effort
+        log.warning("Could not reset the artifact cache after retraining: %s", exc)
+
+    log.warning(
+        "Retrained artifact written to %s. Serving reads "
+        "ElectricityModelService.PKL_PATH, so this artifact is only used once it "
+        "is promoted to that path or registered in MLflow.",
+        target_out,
+    )
+
+    return artifact
 
 
 def main():

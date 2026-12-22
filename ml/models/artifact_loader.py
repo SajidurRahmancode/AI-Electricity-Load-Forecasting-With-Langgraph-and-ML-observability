@@ -45,7 +45,9 @@ class ModelArtifactLoader:
     # for a regional model silently served whichever artifact was loaded first,
     # while still reporting its own pkl_path from get_model_info().
     _global_artifacts: Dict[str, dict] = {}
-    _global_lock = threading.Lock()
+    # Reentrant: load() holds this while reading _cached_artifact, which may in
+    # turn take it to evict an expired entry.
+    _global_lock = threading.RLock()
     _global_load_errors: Dict[str, Optional[str]] = {}
     _global_last_failure_at: Dict[str, float] = {}
     _global_loaded_at: Dict[str, float] = {}
@@ -72,8 +74,12 @@ class ModelArtifactLoader:
 
         loaded_at = ModelArtifactLoader._global_loaded_at.get(self.pkl_path)
         if loaded_at is not None and (time.monotonic() - loaded_at) > self.ARTIFACT_TTL_SECONDS:
-            ModelArtifactLoader._global_artifacts.pop(self.pkl_path, None)
-            ModelArtifactLoader._global_loaded_at.pop(self.pkl_path, None)
+            # Evict under the lock; concurrent predictions read these dicts.
+            with ModelArtifactLoader._global_lock:
+                cached_at = ModelArtifactLoader._global_loaded_at.get(self.pkl_path)
+                if cached_at is not None and (time.monotonic() - cached_at) > self.ARTIFACT_TTL_SECONDS:
+                    ModelArtifactLoader._global_artifacts.pop(self.pkl_path, None)
+                    ModelArtifactLoader._global_loaded_at.pop(self.pkl_path, None)
             return None
 
         return artifact
@@ -223,7 +229,12 @@ class ModelArtifactLoader:
     @property
     def artifact(self) -> Optional[dict]:
         # Provides access to the loaded model dictionary, returning None if the load hasn't happened or failed.
-        return self._cached_artifact
+        # Goes through load() so that an entry evicted by the TTL is reloaded
+        # rather than surfacing as None to callers that never call load().
+        cached = self._cached_artifact
+        if cached is not None:
+            return cached
+        return self._cached_artifact if self.load() else None
 
     def is_available(self) -> bool:
         # Verifies whether our model artifact is successfully loaded and ready for prediction.

@@ -29,10 +29,15 @@ jobs:
           pip install -r requirements.txt
           pip install pytest
 
-      - name: Verify the API imports without dev extras
+      # Both entry points must import: the worker pulls in apscheduler and the
+      # scheduled jobs, which the API process never touches.
+      - name: Verify both entry points import
         env:
           APP_ENV: development
-        run: python -c "import app.api_runners.run_api; print('API imports cleanly')"
+        run: |
+          python -c "import app.api_runners.run_api; print('API imports cleanly')"
+          python -c "import app.workers.run_worker; print('worker imports cleanly')"
+          python -c "import apscheduler, requests; print('scheduler deps present')"
 
       - name: Run tests
         env:

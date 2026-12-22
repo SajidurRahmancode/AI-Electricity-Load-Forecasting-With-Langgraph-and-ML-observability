@@ -7,7 +7,8 @@ class ForecastRequest(BaseModel):
     # Declared so Pydantic rejects a bad value with a 422 instead of the
     # service raising TypeError on int(None) and surfacing as a 500.
     is_holiday: Optional[int] = Field(
-        default=None, description="1 if the forecast day is a public holiday, else 0"
+        default=None,
+        description="1 for a public holiday, 0 for not, -1 to auto-detect from the calendar",
     )
 
     model_config = {
@@ -31,9 +32,11 @@ class ForecastRequest(BaseModel):
         try:
             parsed = int(v)
         except (ValueError, TypeError):
-            raise ValueError("is_holiday must be 0 or 1")
-        if parsed not in (0, 1):
-            raise ValueError("is_holiday must be 0 or 1")
+            raise ValueError("is_holiday must be -1, 0 or 1")
+        # -1 is the documented "auto-detect from the holiday calendar" sentinel
+        # (see RequestParams.is_holiday), so it must stay accepted.
+        if parsed not in (-1, 0, 1):
+            raise ValueError("is_holiday must be -1, 0 or 1")
         return parsed
 
 class ScraperRunRequest(BaseModel):

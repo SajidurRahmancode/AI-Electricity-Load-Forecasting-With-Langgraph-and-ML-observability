@@ -70,7 +70,8 @@ class ConnectionManager:
         try:
             loop.run_until_complete(self.broadcast(message))
         finally:
-            asyncio.set_event_loop(None)
+            # Only close what we created. Calling set_event_loop(None) here
+            # would clear a loop this thread may have configured elsewhere.
             loop.close()
 
 manager = ConnectionManager()

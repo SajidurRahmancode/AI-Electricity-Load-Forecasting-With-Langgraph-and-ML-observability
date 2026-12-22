@@ -131,9 +131,14 @@ class RetrainPolicy:
             }
 
         with self._p._lock:
-            self._p._drift_windows_by_region = {}
-            for region_key, entries in rebuilt_by_region.items():
-                self._p._drift_windows_by_region[region_key] = entries[-self._p._drift_window_size:]
+            # Only replace the windows when records were actually read. A state
+            # snapshot can exist while the prediction table is empty or pruned,
+            # and wiping the windows then would discard whatever this process
+            # has already accumulated.
+            if total_rows:
+                self._p._drift_windows_by_region = {}
+                for region_key, entries in rebuilt_by_region.items():
+                    self._p._drift_windows_by_region[region_key] = entries[-self._p._drift_window_size:]
 
             self._p._reference_profiles_by_region = (
                 snapshot_payload.get("reference_profiles")
