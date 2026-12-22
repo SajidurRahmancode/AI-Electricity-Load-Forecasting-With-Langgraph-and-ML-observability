@@ -12,7 +12,10 @@ from typing import Any, Dict, Optional
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_PROFILE_PATH = "shared/shared/config/diurnal_profile.json"
+# Resolve against the repo root rather than the process CWD, which varies
+# between the API, the worker and the Databricks notebooks.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_PROFILE_PATH = _REPO_ROOT / "shared" / "config" / "diurnal_profile.json"
 _PROFILE_CACHE: Optional[Dict[str, Any]] = None
 
 
