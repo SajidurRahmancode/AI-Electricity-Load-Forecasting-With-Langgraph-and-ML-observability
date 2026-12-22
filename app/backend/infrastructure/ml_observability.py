@@ -288,20 +288,58 @@ class MLObservabilityService:
         )
 
         if success and result:
-            predicted_load = result.get("predicted_load_mw")
-            if predicted_load is not None:
+            self._record_predictions_from_result(trace, result)
+
+        return trace
+
+    def _record_predictions_from_result(self, trace, result: Dict) -> None:
+        """Feed forecast output into the drift windows.
+
+        The orchestrated pipeline returns per-hour slots in ``hourly_series``
+        plus aggregates (``predicted_avg_mw`` and friends); it has no top-level
+        ``predicted_load_mw``. Record each hourly slot so that drift windows
+        carry a ``forecast_datetime`` the hourly TEPCO actuals can be matched
+        against, and fall back to the aggregate for callers that report a
+        single prediction.
+        """
+        degraded = result.get("degraded_mode", False)
+        hourly_series = result.get("hourly_series")
+
+        if isinstance(hourly_series, list) and hourly_series:
+            for slot in hourly_series:
+                if not isinstance(slot, dict):
+                    continue
+                load_mw = slot.get("load_mw")
+                if load_mw is None:
+                    continue
                 self.record_load_prediction(
                     region=trace.location,
                     forecast_id=result.get("forecast_id"),
-                    forecast_datetime=result.get("forecast_datetime"),
+                    forecast_datetime=slot.get("datetime"),
                     horizon_hours=result.get("horizon_hours"),
-                    predicted_load_mw=predicted_load,
+                    predicted_load_mw=load_mw,
                     method=trace.method,
-                    features=result.get("features", {}),
-                    degraded_mode=result.get("degraded_mode", False),
+                    features=slot.get("features", {}),
+                    degraded_mode=degraded,
                 )
+            return
 
-        return trace
+        predicted_load = result.get("predicted_load_mw")
+        if predicted_load is None:
+            predicted_load = result.get("predicted_avg_mw")
+        if predicted_load is None:
+            return
+
+        self.record_load_prediction(
+            region=trace.location,
+            forecast_id=result.get("forecast_id"),
+            forecast_datetime=result.get("forecast_datetime"),
+            horizon_hours=result.get("horizon_hours"),
+            predicted_load_mw=predicted_load,
+            method=trace.method,
+            features=result.get("features", {}),
+            degraded_mode=degraded,
+        )
 
     # Dashboard
     def get_dashboard_metrics(self) -> Dict:
