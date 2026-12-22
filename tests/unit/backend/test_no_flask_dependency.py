@@ -44,24 +44,38 @@ def test_no_source_file_imports_flask():
     )
 
 
-def test_observability_imports_without_flask(monkeypatch):
-    """The observability singleton must import on a Flask-free install."""
-    import builtins
+def test_observability_imports_with_flask_absent(monkeypatch):
+    """Importing the observability chain must not require Flask.
 
-    real_import = builtins.__import__
-
-    def blocked_import(name, *args, **kwargs):
-        if name == "flask" or name.startswith("flask."):
-            raise ModuleNotFoundError("No module named 'flask'")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", blocked_import)
-
+    Blocks Flask at the sys.modules level, which (unlike patching
+    builtins.__import__) also applies to importlib-driven imports.
+    """
     import importlib
+    import sys
+
+    monkeypatch.setitem(sys.modules, "flask", None)
 
     for module_name in (
         "ml.monitoring.drift_detection",
         "app.backend.infrastructure.observability_retrain",
+        "app.backend.infrastructure.ml_observability",
     ):
-        module = importlib.import_module(module_name)
-        importlib.reload(module)
+        sys.modules.pop(module_name, None)
+
+    try:
+        for module_name in (
+            "ml.monitoring.drift_detection",
+            "app.backend.infrastructure.observability_retrain",
+            "app.backend.infrastructure.ml_observability",
+        ):
+            assert importlib.import_module(module_name) is not None
+    finally:
+        # Leave a clean, Flask-free-import-tested state for later tests.
+        monkeypatch.undo()
+        for module_name in (
+            "ml.monitoring.drift_detection",
+            "app.backend.infrastructure.observability_retrain",
+            "app.backend.infrastructure.ml_observability",
+        ):
+            sys.modules.pop(module_name, None)
+            importlib.import_module(module_name)

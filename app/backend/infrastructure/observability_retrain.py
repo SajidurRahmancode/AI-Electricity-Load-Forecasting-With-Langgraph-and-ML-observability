@@ -100,20 +100,35 @@ class RetrainPolicy:
         safe_limit = int(max_records or os.getenv("OBSERVABILITY_HYDRATE_MAX_RECORDS", "4000"))
 
         # Hydration runs at startup, so a missing or unreachable DB must degrade
-        # to empty in-memory state rather than prevent the service from booting.
+        # gracefully rather than prevent the service from booting. The loaders
+        # swallow their own errors and return empty, so an exception here is
+        # only a last resort.
         try:
             rebuilt_by_region = _dd.load_predictions_from_db(safe_limit)
             snapshot_payload = _dd.load_state_snapshot_from_db()
         except Exception as exc:
-            logger.warning("Observability hydration skipped: %s", exc)
+            # Do not echo the exception text: SQLAlchemy errors can embed the DSN.
+            logger.warning("Observability hydration failed: %s", type(exc).__name__)
             return {
                 "success": False,
                 "hydrated": False,
-                "reason": f"db_unavailable: {exc}",
+                "reason": f"db_unavailable: {type(exc).__name__}",
                 "records_loaded": 0,
             }
 
         total_rows = sum(len(v) for v in rebuilt_by_region.values())
+
+        # Nothing was read: either the DB is unreachable or there is no history
+        # yet. Either way, leave the in-memory state alone instead of wiping
+        # windows that this process may already have accumulated.
+        if not total_rows and not snapshot_payload:
+            logger.info("Observability hydration found no persisted state; keeping current state")
+            return {
+                "success": False,
+                "hydrated": False,
+                "reason": "no_persisted_state",
+                "records_loaded": 0,
+            }
 
         with self._p._lock:
             self._p._drift_windows_by_region = {}

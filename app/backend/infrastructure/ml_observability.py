@@ -295,50 +295,42 @@ class MLObservabilityService:
     def _record_predictions_from_result(self, trace, result: Dict) -> None:
         """Feed forecast output into the drift windows.
 
-        The orchestrated pipeline returns per-hour slots in ``hourly_series``
-        plus aggregates (``predicted_avg_mw`` and friends); it has no top-level
-        ``predicted_load_mw``. Record each hourly slot so that drift windows
-        carry a ``forecast_datetime`` the hourly TEPCO actuals can be matched
-        against, and fall back to the aggregate for callers that report a
-        single prediction.
+        The orchestrated pipeline has no top-level ``predicted_load_mw``; it
+        reports aggregates (``predicted_avg_mw`` and friends) plus per-hour
+        slots in ``hourly_series``. Reading the missing key meant nothing was
+        ever recorded.
+
+        Exactly one entry is recorded per forecast. Recording all 72 hourly
+        slots would flood a window that is capped at ``_drift_window_size`` and
+        is also written to by actual-load ingestion, evicting the matched
+        predicted/actual pairs that the health metrics and the error-drift
+        signal depend on.
         """
-        degraded = result.get("degraded_mode", False)
-        hourly_series = result.get("hourly_series")
-
-        if isinstance(hourly_series, list) and hourly_series:
-            for slot in hourly_series:
-                if not isinstance(slot, dict):
-                    continue
-                load_mw = slot.get("load_mw")
-                if load_mw is None:
-                    continue
-                self.record_load_prediction(
-                    region=trace.location,
-                    forecast_id=result.get("forecast_id"),
-                    forecast_datetime=slot.get("datetime"),
-                    horizon_hours=result.get("horizon_hours"),
-                    predicted_load_mw=load_mw,
-                    method=trace.method,
-                    features=slot.get("features", {}),
-                    degraded_mode=degraded,
-                )
-            return
-
         predicted_load = result.get("predicted_load_mw")
         if predicted_load is None:
             predicted_load = result.get("predicted_avg_mw")
         if predicted_load is None:
             return
 
+        # Match the slug actual-load ingestion records under, otherwise
+        # predictions and actuals land in two disjoint windows (for example
+        # "tokyo area" vs "tokyo_area").
+        try:
+            from ml.models.model_registry import normalize_region_slug
+
+            region = normalize_region_slug(trace.location)
+        except Exception:
+            region = trace.location
+
         self.record_load_prediction(
-            region=trace.location,
+            region=region,
             forecast_id=result.get("forecast_id"),
             forecast_datetime=result.get("forecast_datetime"),
             horizon_hours=result.get("horizon_hours"),
             predicted_load_mw=predicted_load,
             method=trace.method,
             features=result.get("features", {}),
-            degraded_mode=degraded,
+            degraded_mode=result.get("degraded_mode", False),
         )
 
     # Dashboard

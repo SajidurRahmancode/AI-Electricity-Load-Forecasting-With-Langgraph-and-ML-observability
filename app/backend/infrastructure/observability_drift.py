@@ -97,11 +97,28 @@ class DriftMonitor:
                 self._p._drift_windows_by_region[region_key] = window[-self._p._drift_window_size:]
                 window = self._p._drift_windows_by_region[region_key]
 
-            if region_key not in self._p._reference_profiles_by_region and len(window) >= self._p._drift_reference_min:
+            existing_profile = self._p._reference_profiles_by_region.get(region_key)
+            reference_min = self._p._drift_reference_min
+
+            if existing_profile is None and len(window) >= reference_min:
                 self._p._reference_profiles_by_region[region_key] = self._build_reference_profile(
-                    window[: self._p._drift_reference_min]
+                    window[:reference_min]
                 )
                 logger.info("Drift reference profile initialized for region=%s", region_key)
+            elif existing_profile is not None and existing_profile.get("error_mean") is None:
+                # The profile latches once. If it was built from prediction-only
+                # entries it carries no error baseline, which would disable the
+                # error-drift signal permanently. Rebuild it from matched
+                # predicted/actual pairs as soon as enough exist.
+                matched = [e for e in window if _to_float(e.get("error_pct")) is not None]
+                if len(matched) >= reference_min:
+                    self._p._reference_profiles_by_region[region_key] = self._build_reference_profile(
+                        matched[:reference_min]
+                    )
+                    logger.info(
+                        "Drift reference profile rebuilt with error baseline for region=%s",
+                        region_key,
+                    )
 
         self._persist_prediction_record(region_key=region_key, entry=entry)
 
