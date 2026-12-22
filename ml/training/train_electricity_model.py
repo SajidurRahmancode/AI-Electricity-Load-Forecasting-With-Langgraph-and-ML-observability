@@ -39,7 +39,8 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # Default dataset configuration
-DEFAULT_CSV = Path(__file__).parent.parent.parent / "data" / "tepco_real_multiyear.csv"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CSV = _REPO_ROOT / "shared" / "data" / "tepco_real_multiyear.csv"
 DEFAULT_PKL = "shared/data/electricity_model_gb.pkl"
 
 
@@ -242,6 +243,42 @@ def train(
 
 
 # Parses command-line arguments and runs one supported training path.
+def run_retrain_from_policy(
+    region: str,
+    csv_path: Optional[str] = None,
+    out_path: Optional[str] = None,
+    real_data_path: Optional[str] = None,
+    model_type: str = "GradientBoosting",
+    forward_features_only: bool = True,
+    train_quantiles: bool = True,
+) -> dict:
+    """Retrain one region's model in response to a drift-policy trigger.
+
+    Called by the drift retrain scheduler. Resolves the region's artifact path
+    from the registry so a regional retrain does not overwrite the shared
+    default artifact, and returns the artifact dict produced by ``train``.
+    """
+    from ml.models.model_registry import regional_artifact_path
+
+    source_csv = str(csv_path or DEFAULT_CSV)
+    base_out = out_path or os.getenv("RETRAIN_OUT_PATH", DEFAULT_PKL)
+    target_out = regional_artifact_path(base_out, region)
+
+    log.info(
+        "Drift-triggered retrain: region=%s source=%s out=%s",
+        region, source_csv, target_out,
+    )
+
+    return train(
+        csv_path=source_csv,
+        out_path=target_out,
+        model_type=model_type,
+        real_data_path=real_data_path,
+        train_quantiles=train_quantiles,
+        forward_features_only=forward_features_only,
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description="Train electricity load forecasting model")
     p.add_argument("--csv",     default=DEFAULT_CSV, help="Path to source CSV")

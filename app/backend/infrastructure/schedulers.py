@@ -108,7 +108,7 @@ def _run_drift_retrain_check_job():
 
         from ml.training.train_electricity_model import run_retrain_from_policy
 
-        csv_path = os.getenv("RETRAIN_CSV_PATH", "shared/data/Generated_electricity_load_japan_past365days.csv")
+        csv_path = os.getenv("RETRAIN_CSV_PATH", "shared/data/tepco_real_multiyear.csv")
         real_data_path = os.getenv("RETRAIN_REAL_DATA_PATH", "shared/data/real_training_data.csv") or None
         model_type = os.getenv("RETRAIN_MODEL_TYPE", "GradientBoosting")
         forward_features = _is_truthy_env("RETRAIN_FORWARD_FEATURES", "true")

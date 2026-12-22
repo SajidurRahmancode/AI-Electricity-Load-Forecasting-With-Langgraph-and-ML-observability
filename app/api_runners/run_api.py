@@ -30,6 +30,28 @@ async def lifespan(app: FastAPI):
         mw.IS_DB_READY = True
     except Exception as e:
         logger.error("Database init failed: %s", e)
+
+    # Restore drift windows persisted by previous runs, otherwise the retrain
+    # policy starts from an empty window on every boot.
+    if mw.IS_DB_READY:
+        try:
+            from app.backend.infrastructure.ml_observability import get_observability
+
+            hydration = get_observability().hydrate_state_from_db()
+            if hydration.get("hydrated"):
+                logger.info(
+                    "Observability state hydrated: %d records across %s",
+                    hydration.get("records_loaded", 0),
+                    hydration.get("regions_loaded", []),
+                )
+            else:
+                logger.info(
+                    "Observability hydration skipped: %s",
+                    hydration.get("reason", "unknown"),
+                )
+        except Exception as e:
+            logger.warning("Observability hydration failed: %s", e)
+
     yield
 
 app = FastAPI(lifespan=lifespan)

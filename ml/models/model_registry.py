@@ -46,6 +46,27 @@ def resolve_regional_model_path(default_model_path: str, region: str | None) -> 
     return default_model_path
 
 
+def regional_artifact_path(default_model_path: str, region: str | None) -> str:
+    """Path a region's artifact should be *written* to.
+
+    ``resolve_regional_model_path`` is a read-side resolver: it falls back to
+    the shared default artifact when a regional one does not exist yet. Writing
+    through it would make the first retrain of any region silently overwrite
+    the shared default, so retraining uses this deterministic path instead.
+    """
+
+    slug = normalize_region_slug(region)
+    if slug == "default":
+        # Return the caller's string as-is rather than round-tripping through
+        # Path, which would rewrite separators on Windows.
+        return default_model_path
+
+    default_path = Path(default_model_path)
+    return str(
+        default_path.with_name(f"{default_path.stem}_{slug}{default_path.suffix}")
+    )
+
+
 def resolve_horizon_model_path(default_model_path: str, horizon_hours: int) -> str:
     """Resolve best model artifact for a prediction horizon.
 

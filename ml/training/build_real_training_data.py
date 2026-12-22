@@ -46,7 +46,7 @@ _DOW_NAMES = [
 
 def _query_actual_load_records(db_session, region: str) -> List[Dict[str, Any]]:
     """Fetch all ActualLoadRecord rows for a region."""
-    from backend.models.actual_load import ActualLoadRecord
+    from app.backend.models.actual_load import ActualLoadRecord
     rows = (
         db_session.query(ActualLoadRecord)
         .filter(ActualLoadRecord.region == region)
@@ -62,7 +62,7 @@ def _query_jma_scrapes_by_date(db_session, prefecture: str) -> Dict[str, Dict]:
     For each calendar date, picks the latest scrape and extracts weather
     features using the existing JMA bridge functions.
     """
-    from backend.models.scraper import JMAScraperLog
+    from app.backend.models.scraper import JMAScraperLog
 
     all_rows = (
         db_session.query(JMAScraperLog)
@@ -131,7 +131,7 @@ def build_real_training_csv(
 
     Returns metadata dict with row_count, date_range, and output_path.
     """
-    from backend.models import SessionLocal
+    from app.backend.models import SessionLocal
 
     log.info("ETL: building real training CSV for region=%s", region)
 
