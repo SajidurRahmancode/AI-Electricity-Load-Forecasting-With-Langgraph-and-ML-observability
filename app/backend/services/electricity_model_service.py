@@ -2,6 +2,7 @@
 # model artifact loading and feature engineering so callers don't have to worry about the plumbing.
 
 import logging
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
@@ -146,6 +147,8 @@ class ElectricityModelService:
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up our model loader, pointing it to the default pickle file unless overridden.
         self._loader = ModelArtifactLoader(pkl_path=pkl_path or self.PKL_PATH)
+        # region slug -> (fetched_at, [(datetime, load_mw), ...])
+        self._history_cache: Dict[str, Any] = {}
 
     # Internal helpers 
     def _build_raw_df(self, params: RequestParams, historical_loads: Optional[dict] = None) -> pd.DataFrame:
@@ -231,13 +234,107 @@ class ElectricityModelService:
         'loads_last_30d': [28000.0] * (24 * 30),
     }
 
-    def _fetch_historical_loads(self, location: str = "Tokyo") -> dict:
+    # Widest window the features need (30d rolling) plus the longest lag (168h).
+    _HISTORY_LOOKBACK_HOURS = 24 * 30 + 168
+
+    # A forecast run asks for one slot per hour, so the series is fetched once
+    # per region and reused; the TTL keeps a long-lived service from serving
+    # stale history.
+    _HISTORY_CACHE_TTL_SECONDS = 300
+
+    def _load_history_series(self, region_key: str) -> list:
+        """Return the region's recent actual loads as (datetime, mw), ascending.
+
+        Issued as a single query per region per request instead of eleven
+        queries per hourly slot.
+        """
+        cached = self._history_cache.get(region_key)
+        if cached is not None:
+            fetched_at, series = cached
+            if (datetime.now() - fetched_at).total_seconds() < self._HISTORY_CACHE_TTL_SECONDS:
+                return series
+
+        from app.backend.models import SessionLocal
+        from app.backend.models.actual_load import ActualLoadRecord
+
+        start_dt = datetime.now() - timedelta(hours=self._HISTORY_LOOKBACK_HOURS)
+        with SessionLocal() as db:
+            rows = (
+                db.query(ActualLoadRecord)
+                .filter(ActualLoadRecord.region == region_key)
+                .filter(ActualLoadRecord.record_date >= start_dt.date())
+                .order_by(ActualLoadRecord.record_date.asc(), ActualLoadRecord.hour.asc())
+                .all()
+            )
+
+        series = [
+            (
+                datetime.combine(row.record_date, datetime.min.time())
+                + timedelta(hours=int(row.hour)),
+                float(row.actual_load_mw),
+            )
+            for row in rows
+            if row.actual_load_mw is not None
+        ]
+
+        self._history_cache[region_key] = (datetime.now(), series)
+        log.debug(
+            "Fetched %d historical load rows for region=%s", len(series), region_key
+        )
+        return series
+
+    def _derive_historical_loads(self, series: list, as_of: datetime) -> dict:
+        """Derive lag and rolling-window features for a single slot timestamp.
+
+        Lags are anchored to ``as_of`` (the slot being predicted) rather than
+        wall-clock now, so each hourly slot gets its own feature values.
+        """
+        defaults = self._HISTORICAL_LOAD_DEFAULTS
+        if not series:
+            return dict(defaults)
+
+        timestamps = [ts for ts, _ in series]
+
+        def _load_at_or_before(target_dt: datetime) -> Optional[float]:
+            idx = bisect_right(timestamps, target_dt)
+            return series[idx - 1][1] if idx else None
+
+        def _loads_in_window(hours_back: int) -> list:
+            start_dt = as_of - timedelta(hours=hours_back)
+            lo = bisect_right(timestamps, start_dt)
+            hi = bisect_right(timestamps, as_of)
+            return [load for _, load in series[lo:hi]]
+
+        return {
+            'load_1h_ago': _load_at_or_before(as_of - timedelta(hours=1)) or defaults['load_1h_ago'],
+            'load_2h_ago': _load_at_or_before(as_of - timedelta(hours=2)) or defaults['load_2h_ago'],
+            'load_24h_ago': _load_at_or_before(as_of - timedelta(hours=24)) or defaults['load_24h_ago'],
+            'load_48h_ago': _load_at_or_before(as_of - timedelta(hours=48)) or defaults['load_48h_ago'],
+            'load_168h_ago': _load_at_or_before(as_of - timedelta(hours=168)) or defaults['load_168h_ago'],
+            'loads_last_3h': _loads_in_window(3) or defaults['loads_last_3h'],
+            'loads_last_6h': _loads_in_window(6) or defaults['loads_last_6h'],
+            'loads_last_12h': _loads_in_window(12) or defaults['loads_last_12h'],
+            'loads_last_7d': _loads_in_window(24 * 7) or defaults['loads_last_7d'],
+            'loads_last_14d': _loads_in_window(24 * 14) or defaults['loads_last_14d'],
+            'loads_last_30d': _loads_in_window(24 * 30) or defaults['loads_last_30d'],
+        }
+
+    def _fetch_historical_loads(
+        self,
+        location: str = "Tokyo",
+        as_of: Optional[datetime] = None,
+    ) -> dict:
         """
         Fetch historical load data from ActualLoadRecord for feature engineering.
 
-        Queries historical load values at specific lag intervals (1h, 2h, 24h,
-        48h, 168h ago) and rolling window data (3h, 6h, 12h, 7d, 14d, 30d).
-        Falls back to hardcoded defaults if the DB is unavailable or empty.
+        Resolves historical load values at the lag intervals (1h, 2h, 24h, 48h,
+        168h before ``as_of``) and rolling window data (3h, 6h, 12h, 7d, 14d,
+        30d up to ``as_of``). Falls back to hardcoded defaults if the DB is
+        unavailable or empty.
+
+        Args:
+            location: Region name, normalized to a region slug.
+            as_of: Timestamp the lags are anchored to. Defaults to now.
 
         Returns:
             Dictionary with historical load data:
@@ -254,64 +351,11 @@ class ElectricityModelService:
             - 'loads_last_30d': list[float]
         """
         try:
-            from app.backend.models import SessionLocal
-            from app.backend.models.actual_load import ActualLoadRecord
             from ml.models.model_registry import normalize_region_slug
 
             region_key = normalize_region_slug(location)
-            now = datetime.now()
-            defaults = self._HISTORICAL_LOAD_DEFAULTS
-
-            def _load_at_or_before(db, target_dt: datetime) -> Optional[float]:
-                row = (
-                    db.query(ActualLoadRecord)
-                    .filter(ActualLoadRecord.region == region_key)
-                    .filter(
-                        (ActualLoadRecord.record_date < target_dt.date())
-                        | (
-                            (ActualLoadRecord.record_date == target_dt.date())
-                            & (ActualLoadRecord.hour <= target_dt.hour)
-                        )
-                    )
-                    .order_by(ActualLoadRecord.record_date.desc(), ActualLoadRecord.hour.desc())
-                    .first()
-                )
-                return float(row.actual_load_mw) if row else None
-
-            def _loads_in_window(db, hours_back: int) -> list:
-                start_dt = now - timedelta(hours=hours_back)
-                rows = (
-                    db.query(ActualLoadRecord)
-                    .filter(ActualLoadRecord.region == region_key)
-                    .filter(
-                        (ActualLoadRecord.record_date > start_dt.date())
-                        | (
-                            (ActualLoadRecord.record_date == start_dt.date())
-                            & (ActualLoadRecord.hour >= start_dt.hour)
-                        )
-                    )
-                    .order_by(ActualLoadRecord.record_date.desc(), ActualLoadRecord.hour.desc())
-                    .all()
-                )
-                return [float(r.actual_load_mw) for r in rows]
-
-            with SessionLocal() as db:
-                historical_loads = {
-                    'load_1h_ago': _load_at_or_before(db, now - timedelta(hours=1)) or defaults['load_1h_ago'],
-                    'load_2h_ago': _load_at_or_before(db, now - timedelta(hours=2)) or defaults['load_2h_ago'],
-                    'load_24h_ago': _load_at_or_before(db, now - timedelta(hours=24)) or defaults['load_24h_ago'],
-                    'load_48h_ago': _load_at_or_before(db, now - timedelta(hours=48)) or defaults['load_48h_ago'],
-                    'load_168h_ago': _load_at_or_before(db, now - timedelta(hours=168)) or defaults['load_168h_ago'],
-                    'loads_last_3h': _loads_in_window(db, 3) or defaults['loads_last_3h'],
-                    'loads_last_6h': _loads_in_window(db, 6) or defaults['loads_last_6h'],
-                    'loads_last_12h': _loads_in_window(db, 12) or defaults['loads_last_12h'],
-                    'loads_last_7d': _loads_in_window(db, 24 * 7) or defaults['loads_last_7d'],
-                    'loads_last_14d': _loads_in_window(db, 24 * 14) or defaults['loads_last_14d'],
-                    'loads_last_30d': _loads_in_window(db, 24 * 30) or defaults['loads_last_30d'],
-                }
-
-            log.debug("Successfully fetched historical loads for feature engineering (region=%s)", region_key)
-            return historical_loads
+            series = self._load_history_series(region_key)
+            return self._derive_historical_loads(series, as_of or datetime.now())
 
         except Exception as e:
             log.warning(f"Failed to fetch historical loads from database: {e}. Using default values.")
@@ -358,7 +402,17 @@ class ElectricityModelService:
 
         try:
             params = RequestParams.from_kwargs(**kwargs)
-            historical_loads = self._fetch_historical_loads(location=params.location)
+            # Anchor lag/rolling features to the slot being predicted, otherwise
+            # every hourly slot in a multi-day forecast receives identical
+            # features derived from wall-clock now.
+            slot_dt = (
+                pd.to_datetime(params.datetime_str).to_pydatetime()
+                if params.datetime_str
+                else datetime.now()
+            )
+            historical_loads = self._fetch_historical_loads(
+                location=params.location, as_of=slot_dt
+            )
             raw_df = self._build_raw_df(params, historical_loads=historical_loads)
             df = build_features(raw_df)
 
