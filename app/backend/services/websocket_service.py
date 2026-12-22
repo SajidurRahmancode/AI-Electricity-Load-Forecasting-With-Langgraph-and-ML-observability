@@ -40,15 +40,37 @@ class ConnectionManager:
             self.disconnect(dead)
 
     def broadcast_sync(self, message: dict):
+        """Broadcast from synchronous code (for example an APScheduler job).
+
+        Only reaches clients connected to *this* process. The schedulers run in
+        a separate worker process (app/workers/run_worker.py), where this
+        manager holds no connections, so worker-originated DRIFT_UPDATE and
+        JMA_UPDATE events do not reach browsers. Delivering those requires a
+        shared channel (Redis pub/sub or a polled table) between the worker and
+        the API process.
+        """
+        if not self.active_connections:
+            logger.debug(
+                "broadcast_sync: no connections in this process; message dropped"
+            )
+            return
+
         try:
-            loop = asyncio.get_event_loop()
+            running_loop = asyncio.get_running_loop()
         except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            
-        if loop.is_running():
-            asyncio.create_task(self.broadcast(message))
-        else:
+            running_loop = None
+
+        if running_loop is not None:
+            running_loop.create_task(self.broadcast(message))
+            return
+
+        # No loop in this thread: run to completion and always close the loop
+        # we created, otherwise every scheduler tick leaks one.
+        loop = asyncio.new_event_loop()
+        try:
             loop.run_until_complete(self.broadcast(message))
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
 
 manager = ConnectionManager()

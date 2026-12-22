@@ -305,12 +305,17 @@ def load_predictions_from_db(max_records: int) -> Dict[str, List[Dict[str, Any]]
     safe_limit = max(100, min(int(max_records), 20000))
     try:
         with SessionLocal() as db:
+            # Take the NEWEST safe_limit rows: ordering ascending meant that
+            # once the table grew past the limit, hydration permanently
+            # restored the earliest history and never the recent predictions
+            # the drift windows actually need.
             rows = (
                 db.query(ObservabilityPredictionRecord)
-                .order_by(ObservabilityPredictionRecord.recorded_at.asc())
+                .order_by(ObservabilityPredictionRecord.recorded_at.desc())
                 .limit(safe_limit)
                 .all()
             )
+            rows.reverse()  # back to chronological order for window rebuild
             # detach instances so we can use them outside session
             db.expunge_all()
     except Exception as exc:

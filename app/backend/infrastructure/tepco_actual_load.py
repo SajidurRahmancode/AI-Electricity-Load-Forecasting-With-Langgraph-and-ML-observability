@@ -224,13 +224,32 @@ def ingest_actual_demand(
 
     For each hourly record, looks up the corresponding ``LoadForecast`` row
     and calls ``observability.record_actual_load_observation()`` if found.
+
+    Owns the database session only when the caller did not supply one, so the
+    scheduled ingestion job no longer leaks a connection per run.
     """
+    if db_session is not None:
+        return _ingest_actual_demand(
+            records, region, db_session=db_session, observability=observability
+        )
+
+    from app.backend.models import SessionLocal
+
+    with SessionLocal() as owned_session:
+        return _ingest_actual_demand(
+            records, region, db_session=owned_session, observability=observability
+        )
+
+
+def _ingest_actual_demand(
+    records: List[Dict[str, Any]],
+    region: str = "tokyo",
+    *,
+    db_session: Any = None,
+    observability: Optional[Any] = None,
+) -> Dict[str, Any]:
     from app.backend.models import LoadForecast
     from ml.models.model_registry import normalize_region_slug
-
-    if db_session is None:
-        from app.backend.models import SessionLocal
-        db_session = SessionLocal()
 
     region_key = normalize_region_slug(region)
     log.info("ingest_actual_demand: region=%s records=%d", region_key, len(records))

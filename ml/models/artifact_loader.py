@@ -37,41 +37,79 @@ class ModelArtifactLoader:
 
     DEFAULT_PKL_PATH = "shared/data/electricity_model_gb.pkl"
     FAILURE_CACHE_TTL_SECONDS = 60.0
-    _global_artifact: Optional[dict] = None
+    # Bound how long a loaded artifact is reused so a retrained model is picked
+    # up without restarting the process.
+    ARTIFACT_TTL_SECONDS = 900.0
+
+    # Caches are keyed by artifact path: a single shared slot meant a loader
+    # for a regional model silently served whichever artifact was loaded first,
+    # while still reporting its own pkl_path from get_model_info().
+    _global_artifacts: Dict[str, dict] = {}
     _global_lock = threading.Lock()
-    _global_load_error: Optional[str] = None
-    _global_last_failure_at: Optional[float] = None
+    _global_load_errors: Dict[str, Optional[str]] = {}
+    _global_last_failure_at: Dict[str, float] = {}
+    _global_loaded_at: Dict[str, float] = {}
 
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up the loader with the target pickle path, falling back to our default model if none is provided.
         self.pkl_path = pkl_path or self.DEFAULT_PKL_PATH
 
+    @classmethod
+    def reset_cache(cls) -> None:
+        """Drop every cached artifact. Primarily for tests and after retraining."""
+        with cls._global_lock:
+            cls._global_artifacts.clear()
+            cls._global_load_errors.clear()
+            cls._global_last_failure_at.clear()
+            cls._global_loaded_at.clear()
+
+    @property
+    def _cached_artifact(self) -> Optional[dict]:
+        """The artifact cached for this loader's path, if still fresh."""
+        artifact = ModelArtifactLoader._global_artifacts.get(self.pkl_path)
+        if artifact is None:
+            return None
+
+        loaded_at = ModelArtifactLoader._global_loaded_at.get(self.pkl_path)
+        if loaded_at is not None and (time.monotonic() - loaded_at) > self.ARTIFACT_TTL_SECONDS:
+            ModelArtifactLoader._global_artifacts.pop(self.pkl_path, None)
+            ModelArtifactLoader._global_loaded_at.pop(self.pkl_path, None)
+            return None
+
+        return artifact
+
+    def _store_artifact(self, artifact: dict) -> None:
+        ModelArtifactLoader._global_artifacts[self.pkl_path] = artifact
+        ModelArtifactLoader._global_loaded_at[self.pkl_path] = time.monotonic()
+        ModelArtifactLoader._global_load_errors.pop(self.pkl_path, None)
+        ModelArtifactLoader._global_last_failure_at.pop(self.pkl_path, None)
+
     @property
     def _load_error(self) -> Optional[str]:
-        # Shared across instances, like _global_artifact, so callers see the real failure reason.
-        return ModelArtifactLoader._global_load_error
+        # Per-path, so callers see the failure reason for their own artifact.
+        return ModelArtifactLoader._global_load_errors.get(self.pkl_path)
 
     @_load_error.setter
     def _load_error(self, value: Optional[str]) -> None:
-        ModelArtifactLoader._global_load_error = value
+        ModelArtifactLoader._global_load_errors[self.pkl_path] = value
 
     def _fail(self, message: str) -> bool:
         # Records the failure and starts a short cooldown before the next retry is attempted.
         self._load_error = message
-        ModelArtifactLoader._global_last_failure_at = time.monotonic()
+        ModelArtifactLoader._global_last_failure_at[self.pkl_path] = time.monotonic()
         return False
 
     def load(self) -> bool:
         # Deserializes the model artifact from MLflow on the first call
-        if ModelArtifactLoader._global_artifact is not None:
+        if self._cached_artifact is not None:
             return True
 
-        last_failure = ModelArtifactLoader._global_last_failure_at
+        last_failure = ModelArtifactLoader._global_last_failure_at.get(self.pkl_path)
         if last_failure is not None and (time.monotonic() - last_failure) < self.FAILURE_CACHE_TTL_SECONDS:
             return False
 
         with ModelArtifactLoader._global_lock:
-            if ModelArtifactLoader._global_artifact is not None:
+            if self._cached_artifact is not None:
                 return True
             try:
                 import mlflow
@@ -134,7 +172,7 @@ class ModelArtifactLoader:
                 except Exception as e:
                     log.warning("⚡ Could not extract feature importances from MLflow pipeline: %s", e)
 
-                ModelArtifactLoader._global_artifact = {
+                self._store_artifact({
                     "pipeline": pipe,
                     "model_type": run.data.params.get("model_type", "unknown"),
                     "trained_at": run.info.start_time,
@@ -143,14 +181,14 @@ class ModelArtifactLoader:
                     "target": "Real_Used_Volume",
                     "feature_names": feature_names,
                     "train_metrics": {},
-                    "feature_importances": feature_importances
-                }
+                    "feature_importances": feature_importances,
+                })
 
-                m = ModelArtifactLoader._global_artifact.get("test_metrics", {})
+                m = (self._cached_artifact or {}).get("test_metrics", {})
                 log.info(
                     "⚡ ElectricityModel loaded from MLflow  type=%s  R²=%s  MAE=%s MW  "
                     "version=%s",
-                    ModelArtifactLoader._global_artifact.get("model_type", "unknown"),
+                    (self._cached_artifact or {}).get("model_type", "unknown"),
                     m.get("R2", "N/A"),
                     m.get("MAE", "N/A"),
                     prod_model.version,
@@ -166,16 +204,16 @@ class ModelArtifactLoader:
                         log.warning("⚡ %s", message)
                         return self._fail(message)
 
-                    ModelArtifactLoader._global_artifact = joblib.load(path)
+                    self._store_artifact(joblib.load(path))
 
-                    m = ModelArtifactLoader._global_artifact.get("test_metrics", {})
+                    m = (self._cached_artifact or {}).get("test_metrics", {})
                     log.info(
                         "⚡ ElectricityModel loaded locally type=%s  R²=%s  MAE=%s MW  "
                         "trained=%s",
-                        ModelArtifactLoader._global_artifact.get("model_type", "unknown"),
+                        (self._cached_artifact or {}).get("model_type", "unknown"),
                         m.get("R2", "N/A"),
                         m.get("MAE", "N/A"),
-                        str(ModelArtifactLoader._global_artifact.get("trained_at", "unknown"))[:19],
+                        str((self._cached_artifact or {}).get("trained_at", "unknown"))[:19],
                     )
                     return True
                 except Exception as local_exc:
@@ -185,7 +223,7 @@ class ModelArtifactLoader:
     @property
     def artifact(self) -> Optional[dict]:
         # Provides access to the loaded model dictionary, returning None if the load hasn't happened or failed.
-        return ModelArtifactLoader._global_artifact
+        return self._cached_artifact
 
     def is_available(self) -> bool:
         # Verifies whether our model artifact is successfully loaded and ready for prediction.
@@ -199,7 +237,7 @@ class ModelArtifactLoader:
                 pkl_path=self.pkl_path,
                 error=self._load_error,
             ).to_dict()
-        art = ModelArtifactLoader._global_artifact
+        art = self._cached_artifact or {}
         m = art.get("test_metrics", {})
         top = dict(
             sorted(
