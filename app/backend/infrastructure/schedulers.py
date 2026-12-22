@@ -103,6 +103,11 @@ def _run_drift_retrain_check_job():
                 )
             else:
                 logger.info("📊 Pre-retrain ETL skipped: %s (will use existing CSV)", etl_result.get("reason", "unknown"))
+        except (ImportError, AttributeError, NameError) as etl_exc:
+            logger.error(
+                "Pre-retrain ETL is misconfigured and cannot run: %s",
+                etl_exc, exc_info=True,
+            )
         except Exception as etl_exc:
             logger.warning("⚠️ Pre-retrain ETL failed (non-fatal, using existing CSV): %s", etl_exc)
 
@@ -144,6 +149,14 @@ def _run_drift_retrain_check_job():
                     region_key,
                     retrain_exc,
                 )
+    except (ImportError, AttributeError, NameError) as exc:
+        # Wiring errors (a missing module or symbol) are bugs, not transient
+        # failures. Downgrading them to a warning is how a missing retrain
+        # entry point stayed invisible while retraining never ran.
+        logger.error(
+            "Drift retrain job is misconfigured and cannot run: %s",
+            exc, exc_info=True,
+        )
     except Exception as exc:
         logger.warning("⚠️ Drift retrain job failed: %s", exc)
 
@@ -236,9 +249,19 @@ def _run_actual_load_ingestion_job():
                 )
             else:
                 logger.info("📊 ETL skipped: %s", etl_result.get("reason", "unknown"))
+        except (ImportError, AttributeError, NameError) as etl_exc:
+            logger.error(
+                "ETL rebuild is misconfigured and cannot run: %s",
+                etl_exc, exc_info=True,
+            )
         except Exception as etl_exc:
             logger.warning("⚠️ ETL rebuild failed (non-fatal): %s", etl_exc)
 
+    except (ImportError, AttributeError, NameError) as exc:
+        logger.error(
+            "Actual-load ingestion job is misconfigured and cannot run: %s",
+            exc, exc_info=True,
+        )
     except Exception as exc:
         logger.warning("⚠️ Scheduled actual-load ingestion failed: %s", exc)
 

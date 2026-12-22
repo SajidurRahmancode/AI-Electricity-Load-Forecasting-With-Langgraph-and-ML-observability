@@ -4,7 +4,12 @@ from typing import Optional, Dict, Any
 class ForecastRequest(BaseModel):
     location: str = Field(default="Tokyo", description="The region to forecast for")
     days: int = Field(default=3, description="Number of days to forecast (1-3)")
-    
+    # Declared so Pydantic rejects a bad value with a 422 instead of the
+    # service raising TypeError on int(None) and surfacing as a 500.
+    is_holiday: Optional[int] = Field(
+        default=None, description="1 if the forecast day is a public holiday, else 0"
+    )
+
     model_config = {
         "extra": "allow"
     }
@@ -17,6 +22,19 @@ class ForecastRequest(BaseModel):
             return max(1, min(val, 3))
         except (ValueError, TypeError):
             return 3
+
+    @field_validator('is_holiday', mode='before')
+    @classmethod
+    def validate_is_holiday(cls, v):
+        if v is None:
+            return None
+        try:
+            parsed = int(v)
+        except (ValueError, TypeError):
+            raise ValueError("is_holiday must be 0 or 1")
+        if parsed not in (0, 1):
+            raise ValueError("is_holiday must be 0 or 1")
+        return parsed
 
 class ScraperRunRequest(BaseModel):
     prefectures: Optional[list[str]] = Field(default=None, description="List of prefectures to scrape, or None for all")

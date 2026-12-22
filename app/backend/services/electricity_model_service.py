@@ -369,7 +369,12 @@ class ElectricityModelService:
         extra: dict,
     ) -> dict:
         # Merges all optional overrides into a single flat dict for the graph run.
-        is_holiday = int(request_data.get("is_holiday", extra.get("is_holiday", DEFAULT_PARAMS.is_holiday)))
+        # is_holiday is an optional schema field, so an omitted value arrives as
+        # None rather than being absent; fall back before coercing.
+        raw_is_holiday = request_data.get("is_holiday")
+        if raw_is_holiday is None:
+            raw_is_holiday = extra.get("is_holiday", DEFAULT_PARAMS.is_holiday)
+        is_holiday = int(raw_is_holiday)
         cleaned_extra = {k: v for k, v in extra.items() if k not in WEATHER_OVERRIDE_KEYS}
         extra_kwargs = {
             "is_holiday":      is_holiday,

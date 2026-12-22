@@ -31,6 +31,7 @@ class PipelineState:
     results: List[float] = field(default_factory=list)
     slot_details: List[dict] = field(default_factory=list)
     hourly_series: List[dict] = field(default_factory=list)
+    skipped_slots: int = 0
 
     # Stage 3 outputs — aggregation
     avg: float = 0.0
@@ -187,18 +188,26 @@ class ForecastPipeline:
             dt = day_dt.replace(hour=hour, minute=0, second=0, microsecond=0)
             slot_extra = self._build_slot_kwargs(day_weather)
 
-            pred = self._service.predict(
-                location=self._location,
-                datetime_str=dt.isoformat(),
-                season=self._season,
-                day_of_week=dt.strftime("%A"),
-                forecast_temp=day_weather.temp,
-                forecast_humidity=day_weather.humidity,
-                is_weekend=1 if dt.weekday() >= 5 else 0,
-                **slot_extra,
-            )
+            # predict() raises on a bad slot (implausible value, transient DB or
+            # feature error). Skip that hour instead of discarding the whole
+            # multi-day forecast; _aggregate() fails if nothing survives.
+            try:
+                pred = self._service.predict(
+                    location=self._location,
+                    datetime_str=dt.isoformat(),
+                    season=self._season,
+                    day_of_week=dt.strftime("%A"),
+                    forecast_temp=day_weather.temp,
+                    forecast_humidity=day_weather.humidity,
+                    is_weekend=1 if dt.weekday() >= 5 else 0,
+                    **slot_extra,
+                )
+            except Exception as exc:
+                self._state.skipped_slots += 1
+                log.warning("Skipping slot %s: %s", dt.isoformat(), exc)
+                continue
 
-            if pred["success"]:
+            if pred.get("success"):
                 from ml.feature_engineering.diurnal_profile import multiplier
                 mult = multiplier(hour, self._season)
                 
@@ -224,6 +233,20 @@ class ForecastPipeline:
 
     def _aggregate(self) -> None:
         # Calculates average, peak, and minimum load statistics across all predicted hourly slots.
+        if not self._state.results:
+            # np.mean([]) is NaN, which would silently produce a "successful"
+            # forecast of NaN MW.
+            raise RuntimeError(
+                f"No hourly slots could be predicted "
+                f"({self._state.skipped_slots} slot(s) skipped)"
+            )
+
+        if self._state.skipped_slots:
+            log.warning(
+                "Aggregating %d slots; %d skipped",
+                len(self._state.results), self._state.skipped_slots,
+            )
+
         self._state.avg  = round(float(np.mean(self._state.results)), 2)
         self._state.peak = round(float(np.max(self._state.results)), 2)
         self._state.low  = round(float(np.min(self._state.results)), 2)
