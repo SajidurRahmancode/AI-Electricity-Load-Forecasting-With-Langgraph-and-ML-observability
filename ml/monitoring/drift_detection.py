@@ -15,8 +15,6 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from flask import has_app_context
-
 def _to_float(val: Any) -> Optional[float]:
     if val is None:
         return None

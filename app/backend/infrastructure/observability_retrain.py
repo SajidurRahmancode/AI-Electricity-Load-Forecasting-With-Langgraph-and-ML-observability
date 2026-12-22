@@ -14,8 +14,6 @@ import os
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from flask import has_app_context
-
 from ml.monitoring import drift_detection as _dd
 
 if TYPE_CHECKING:
@@ -99,12 +97,22 @@ class RetrainPolicy:
             }
 
     def hydrate_state_from_db(self, max_records: Optional[int] = None) -> Dict[str, Any]:
-        if not has_app_context():
-            return {"success": False, "hydrated": False, "reason": "no_app_context", "records_loaded": 0}
-
         safe_limit = int(max_records or os.getenv("OBSERVABILITY_HYDRATE_MAX_RECORDS", "4000"))
-        rebuilt_by_region = _dd.load_predictions_from_db(safe_limit)
-        snapshot_payload = _dd.load_state_snapshot_from_db()
+
+        # Hydration runs at startup, so a missing or unreachable DB must degrade
+        # to empty in-memory state rather than prevent the service from booting.
+        try:
+            rebuilt_by_region = _dd.load_predictions_from_db(safe_limit)
+            snapshot_payload = _dd.load_state_snapshot_from_db()
+        except Exception as exc:
+            logger.warning("Observability hydration skipped: %s", exc)
+            return {
+                "success": False,
+                "hydrated": False,
+                "reason": f"db_unavailable: {exc}",
+                "records_loaded": 0,
+            }
+
         total_rows = sum(len(v) for v in rebuilt_by_region.values())
 
         with self._p._lock:
