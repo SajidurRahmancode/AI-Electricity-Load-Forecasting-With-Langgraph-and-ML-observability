@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Clean install and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # Installing only from requirements.txt is the point of this job: it
+      # catches modules that import a package the requirements do not declare,
+      # which previously broke startup on a fresh environment.
+      - name: Install declared dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Verify the API imports without dev extras
+        env:
+          APP_ENV: development
+        run: python -c "import app.api_runners.run_api; print('API imports cleanly')"
+
+      - name: Run tests
+        env:
+          APP_ENV: development
+          OBSERVABILITY_DB_PERSIST: 'false'
+        run: python -m pytest
