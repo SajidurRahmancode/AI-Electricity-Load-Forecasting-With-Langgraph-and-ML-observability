@@ -140,25 +140,18 @@ class RetrainPolicy:
                 for region_key, entries in rebuilt_by_region.items():
                     self._p._drift_windows_by_region[region_key] = entries[-self._p._drift_window_size:]
 
-            self._p._reference_profiles_by_region = (
-                snapshot_payload.get("reference_profiles")
-                if isinstance(snapshot_payload.get("reference_profiles"), dict)
-                else {}
-            )
-            self._p._drift_state_by_region = (
-                snapshot_payload.get("drift_state")
-                if isinstance(snapshot_payload.get("drift_state"), dict)
-                else {}
-            )
-
-            retrain_events = snapshot_payload.get("retrain_events")
-            self._p._retrain_events = retrain_events[-200:] if isinstance(retrain_events, list) else []
-
-            self._p._last_retrain_check = (
-                snapshot_payload.get("last_retrain_check")
-                if isinstance(snapshot_payload.get("last_retrain_check"), dict)
-                else None
-            )
+            # Restore only the keys the snapshot actually carries. Overwriting
+            # unconditionally would reset live state to {}/None whenever the
+            # snapshot is partial, which is the same wipe the window guard
+            # above exists to prevent.
+            if isinstance(snapshot_payload.get("reference_profiles"), dict):
+                self._p._reference_profiles_by_region = snapshot_payload["reference_profiles"]
+            if isinstance(snapshot_payload.get("drift_state"), dict):
+                self._p._drift_state_by_region = snapshot_payload["drift_state"]
+            if isinstance(snapshot_payload.get("retrain_events"), list):
+                self._p._retrain_events = snapshot_payload["retrain_events"][-200:]
+            if isinstance(snapshot_payload.get("last_retrain_check"), dict):
+                self._p._last_retrain_check = snapshot_payload["last_retrain_check"]
 
             self._p._last_hydration_meta = {
                 "hydrated": True,
@@ -167,11 +160,13 @@ class RetrainPolicy:
                 "regions_loaded": sorted(self._p._drift_windows_by_region.keys()),
             }
 
+        # Report the regions actually held, matching _last_hydration_meta,
+        # rather than only those read in this call.
         return {
             "success": True,
             "hydrated": True,
             "records_loaded": total_rows,
-            "regions_loaded": sorted(rebuilt_by_region.keys()),
+            "regions_loaded": sorted(self._p._drift_windows_by_region.keys()),
         }
 
     def _persist_state_snapshot_locked(self) -> None:

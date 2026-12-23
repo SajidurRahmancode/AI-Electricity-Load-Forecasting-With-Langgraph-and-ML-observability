@@ -273,6 +273,87 @@ def persist_prediction_records(region_key: str, entries: List[Dict[str, Any]]) -
         logger.debug("Observability prediction persistence skipped: %s", exc)
 
 
+def match_prediction_record_in_db(
+    region_key: str,
+    actual_load_mw: float,
+    forecast_id: Optional[int] = None,
+    forecast_datetime: Optional[Any] = None,
+    horizon_hours: Optional[int] = None,
+    method: str = "actual_submission",
+) -> Optional[Dict[str, Any]]:
+    """Attach an actual to a persisted prediction row and return the match.
+
+    Predictions are recorded by the API process while actual-load ingestion
+    runs in the worker process, and the drift windows are per-process. Without
+    this DB-side match the worker never sees a forecast made after its own
+    boot, so it would insert a duplicate row and leave the original prediction
+    unmatched forever.
+
+    Returns a dict with the predicted value when a row was updated, else None.
+    """
+    if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
+        return None
+    if forecast_id is None and forecast_datetime is None:
+        return None
+
+    try:
+        from app.backend.models import SessionLocal
+        from app.backend.models.observability import ObservabilityPredictionRecord
+
+        with SessionLocal() as db:
+            query = db.query(ObservabilityPredictionRecord).filter(
+                ObservabilityPredictionRecord.region == (region_key or "default").strip().lower(),
+                ObservabilityPredictionRecord.actual_load_mw.is_(None),
+            )
+
+            if forecast_id is not None:
+                query = query.filter(
+                    ObservabilityPredictionRecord.forecast_id == int(forecast_id)
+                )
+                matched_by = "forecast_id_db"
+            else:
+                parsed_dt = forecast_datetime
+                if not isinstance(parsed_dt, datetime):
+                    try:
+                        parsed_dt = datetime.fromisoformat(
+                            str(forecast_datetime).replace("Z", "+00:00")
+                        ).replace(tzinfo=None)
+                    except ValueError:
+                        return None
+                query = query.filter(
+                    ObservabilityPredictionRecord.forecast_datetime == parsed_dt
+                )
+                if horizon_hours is not None:
+                    query = query.filter(
+                        ObservabilityPredictionRecord.horizon_hours == int(horizon_hours)
+                    )
+                matched_by = "composite_key_db"
+
+            row = query.order_by(ObservabilityPredictionRecord.recorded_at.desc()).first()
+            if row is None:
+                return None
+
+            predicted = float(row.predicted_load_mw or 0.0)
+            if predicted <= 0:
+                return None
+
+            row.actual_load_mw = float(actual_load_mw)
+            row.error_pct = abs(float(actual_load_mw) - predicted) / float(actual_load_mw)
+            db.commit()
+
+            return {
+                "predicted_load_mw": predicted,
+                "error_pct": row.error_pct,
+                "match_method": matched_by,
+                "forecast_id": row.forecast_id,
+                "forecast_datetime": row.forecast_datetime.isoformat() if row.forecast_datetime else None,
+                "horizon_hours": row.horizon_hours,
+            }
+    except Exception as exc:
+        logger.debug("Observability DB match skipped: %s", exc)
+        return None
+
+
 def persist_state_snapshot(
     reference_profiles: Dict,
     drift_state: Dict,

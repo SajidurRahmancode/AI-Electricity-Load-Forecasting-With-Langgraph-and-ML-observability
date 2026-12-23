@@ -72,18 +72,40 @@ def test_default_training_csv_exists():
     assert Path(DEFAULT_CSV).exists(), f"training CSV missing at {DEFAULT_CSV}"
 
 
-def test_scheduler_default_csv_exists():
-    """The scheduler's fallback dataset must be a file that ships with the repo."""
+def test_scheduler_defers_to_the_repo_anchored_default_csv():
+    """The scheduler must not hardcode a CWD-relative dataset path.
+
+    A relative default was always passed through, so run_retrain_from_policy
+    never reached its repo-root-anchored DEFAULT_CSV and every retrain failed
+    unless the worker happened to start in the repo root.
+    """
     source = (
         REPO_ROOT / "app" / "backend" / "infrastructure" / "schedulers.py"
     ).read_text(encoding="utf-8")
 
     import re
 
-    match = re.search(r'RETRAIN_CSV_PATH",\s*"([^"]+)"', source)
-    assert match, "RETRAIN_CSV_PATH default not found"
-    assert (REPO_ROOT / match.group(1)).exists(), (
-        f"scheduler default CSV missing: {match.group(1)}"
+    assert not re.search(r'RETRAIN_CSV_PATH"\s*,\s*"[^"]+"', source), (
+        "scheduler still hardcodes a relative RETRAIN_CSV_PATH default"
+    )
+    assert 'os.getenv("RETRAIN_CSV_PATH") or None' in source
+
+
+def test_retrain_falls_back_to_default_csv_when_unset(monkeypatch):
+    import ml.training.train_electricity_model as tem
+
+    captured = {}
+
+    def fake_train(**kwargs):
+        captured.update(kwargs)
+        return {"model_type": "GradientBoosting", "trained_at": "now", "test_metrics": {}}
+
+    monkeypatch.setattr(tem, "train", fake_train)
+
+    tem.run_retrain_from_policy(region="Tokyo", csv_path=None)
+
+    assert Path(captured["csv_path"]).exists(), (
+        f"fallback CSV does not exist: {captured['csv_path']}"
     )
 
 

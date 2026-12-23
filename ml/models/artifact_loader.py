@@ -1,6 +1,7 @@
 # We handle the thread-safe loading and caching of our serialized machine learning models here.
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field, asdict
@@ -37,9 +38,12 @@ class ModelArtifactLoader:
 
     DEFAULT_PKL_PATH = "shared/data/electricity_model_gb.pkl"
     FAILURE_CACHE_TTL_SECONDS = 60.0
-    # Bound how long a loaded artifact is reused so a retrained model is picked
-    # up without restarting the process.
-    ARTIFACT_TTL_SECONDS = 900.0
+    # How long a loaded artifact is reused. Disabled by default: expiry forces
+    # load() to re-run the MLflow registry lookup (no timeout) while holding
+    # _global_lock, stalling every concurrent predict(). Retraining calls
+    # reset_cache() explicitly, so a TTL is only needed when artifacts are
+    # replaced out-of-band. Set ARTIFACT_TTL_SECONDS>0 to enable.
+    ARTIFACT_TTL_SECONDS = float(os.getenv("ARTIFACT_TTL_SECONDS", "0"))
 
     # Caches are keyed by artifact path: a single shared slot meant a loader
     # for a regional model silently served whichever artifact was loaded first,
@@ -72,12 +76,16 @@ class ModelArtifactLoader:
         if artifact is None:
             return None
 
+        ttl = self.ARTIFACT_TTL_SECONDS
+        if ttl <= 0:
+            return artifact
+
         loaded_at = ModelArtifactLoader._global_loaded_at.get(self.pkl_path)
-        if loaded_at is not None and (time.monotonic() - loaded_at) > self.ARTIFACT_TTL_SECONDS:
+        if loaded_at is not None and (time.monotonic() - loaded_at) > ttl:
             # Evict under the lock; concurrent predictions read these dicts.
             with ModelArtifactLoader._global_lock:
                 cached_at = ModelArtifactLoader._global_loaded_at.get(self.pkl_path)
-                if cached_at is not None and (time.monotonic() - cached_at) > self.ARTIFACT_TTL_SECONDS:
+                if cached_at is not None and (time.monotonic() - cached_at) > ttl:
                     ModelArtifactLoader._global_artifacts.pop(self.pkl_path, None)
                     ModelArtifactLoader._global_loaded_at.pop(self.pkl_path, None)
             return None

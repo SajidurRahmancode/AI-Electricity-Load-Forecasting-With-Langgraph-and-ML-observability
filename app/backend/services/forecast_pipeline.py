@@ -95,7 +95,12 @@ class ForecastPipeline:
         self._run_prediction_loop()
 
         if not self._state.results:
-            raise RuntimeError(f"Pipeline produced no prediction slots for {self._location}")
+            # Report the skip count here: this check precedes _aggregate(), so
+            # its own empty-results guard never fires for a total failure.
+            raise RuntimeError(
+                f"Pipeline produced no prediction slots for {self._location} "
+                f"({self._state.skipped_slots} slot(s) skipped)"
+            )
 
         self._aggregate()
         self._extract_model_metrics()

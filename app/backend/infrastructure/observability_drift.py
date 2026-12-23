@@ -141,11 +141,20 @@ class DriftMonitor:
                     window[:reference_min]
                 )
                 logger.info("Drift reference profile initialized for region=%s", region_key)
-            elif existing_profile is not None and existing_profile.get("error_mean") is None:
+            elif (
+                existing_profile is not None
+                and existing_profile.get("error_mean") is None
+                and error_pct is not None
+            ):
                 # The profile latches once. If it was built from prediction-only
                 # entries it carries no error baseline, which would disable the
                 # error-drift signal permanently. Rebuild it from matched
                 # predicted/actual pairs as soon as enough exist.
+                #
+                # Only scan when THIS entry contributes a matched pair: a
+                # prediction-only entry cannot change the count, and scanning a
+                # 20k window on every recorded slot would hold the lock that
+                # also serializes tracing and the metrics endpoint.
                 matched = [e for e in window if _to_float(e.get("error_pct")) is not None]
                 if len(matched) >= reference_min:
                     self._p._reference_profiles_by_region[region_key] = self._build_reference_profile(
@@ -249,6 +258,44 @@ class DriftMonitor:
                     matched_existing = True
                     match_method = "latest_unmatched_fallback"
                     break
+
+        if not matched_existing:
+            # The prediction was very likely recorded by the API process, whose
+            # drift window this process cannot see. Match against the persisted
+            # row before falling back to inserting a new entry, otherwise every
+            # forecast made after this process booted becomes a duplicate.
+            db_match = _dd.match_prediction_record_in_db(
+                region_key=region_key,
+                actual_load_mw=actual,
+                forecast_id=forecast_id_int,
+                forecast_datetime=forecast_datetime_iso,
+                horizon_hours=horizon_hours_int,
+                method=method,
+            )
+            if db_match:
+                predicted = db_match["predicted_load_mw"]
+                match_method = db_match["match_method"]
+                matched_existing = True
+
+                # Mirror the matched pair into this process's window so drift
+                # and health metrics see it without waiting for a restart.
+                with self._p._lock:
+                    window = self._p._drift_windows_by_region.setdefault(region_key, [])
+                    window.append({
+                        "ts": datetime.now().isoformat(),
+                        "predicted_load_mw": predicted,
+                        "actual_load_mw": actual,
+                        "error_pct": db_match["error_pct"],
+                        "forecast_id": db_match.get("forecast_id"),
+                        "forecast_datetime": db_match.get("forecast_datetime"),
+                        "horizon_hours": db_match.get("horizon_hours"),
+                        "features": {},
+                        "degraded_mode": bool(degraded_mode),
+                        "method": method,
+                        "actual_recorded_at": datetime.now().isoformat(),
+                        "actual_source_method": method,
+                    })
+                    self._prune_window_locked(region_key)
 
         if predicted is None:
             return {
