@@ -23,6 +23,19 @@ SEASON_FOR_MONTH = {
     10: "Autumn", 11: "Autumn", 12: "Winter",
 }
 
+# Features reported to drift monitoring. Deliberately excludes cyclical and
+# calendar features (hour_sin/cos, month_sin/cos, Is_Weekend, ...): their mean
+# is near-constant once aggregated over whole days, and compute_region_drift
+# averages the per-feature scores unweighted, so including them would dilute
+# the signal toward zero and mask real drift in the features that do move.
+DRIFT_FEATURE_COLUMNS = (
+    "Forecast_Temperature(°C)",
+    "Forecast_Humidity(%)",
+    "Forecast_CloudCover(0-10)",
+    "lag_24h_load",
+    "lag_168h_load",
+)
+
 WEATHER_OVERRIDE_KEYS = (
     "forecast_temp",
     "forecast_humidity",
@@ -72,6 +85,8 @@ class PredictionResponse:
     metrics: ModelMetricsPayload = field(default_factory=ModelMetricsPayload)
     artifact_info: ArtifactInfoPayload = field(default_factory=ArtifactInfoPayload)
     features_hash: Optional[str] = None
+    # Numeric subset reported to drift monitoring (see DRIFT_FEATURE_COLUMNS).
+    drift_features: Dict[str, float] = field(default_factory=dict)
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -451,6 +466,21 @@ class ElectricityModelService:
             serializable_features = {k: float(v) if pd.notnull(v) and isinstance(v, (int, float)) else str(v) for k, v in feature_dict.items()}
             features_hash = hashlib.sha256(json.dumps(serializable_features, sort_keys=True).encode()).hexdigest()
 
+            # Numeric features for drift monitoring. Without these the
+            # reference profile carries no feature stats and feature drift can
+            # never breach its threshold.
+            drift_features: Dict[str, float] = {}
+            for column in DRIFT_FEATURE_COLUMNS:
+                if column not in df.columns:
+                    continue
+                value = df[column].iloc[0]
+                if pd.isnull(value):
+                    continue
+                try:
+                    drift_features[column] = float(value)
+                except (TypeError, ValueError):
+                    continue
+
             import requests
             from ml.feature_engineering.feature_engineering import ElectricityFeatureCalculator
             
@@ -543,6 +573,7 @@ class ElectricityModelService:
                     model_path=model_path,
                 ),
                 features_hash=features_hash,
+                drift_features=drift_features,
                 error=None,
             )
             return res.to_dict()

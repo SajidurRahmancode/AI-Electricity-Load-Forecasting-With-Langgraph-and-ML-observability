@@ -236,6 +236,9 @@ class ForecastPipeline:
                     "datetime": dt.isoformat(),
                     "load_mw":  round(load_mw, 2),
                     "features_hash": features_hash,
+                    # Consumed by the controller when reporting rows to drift
+                    # monitoring; features_hash alone is not comparable.
+                    "drift_features": pred.get("drift_features") or {},
                 })
 
     #  Stage 3: Aggregation 
