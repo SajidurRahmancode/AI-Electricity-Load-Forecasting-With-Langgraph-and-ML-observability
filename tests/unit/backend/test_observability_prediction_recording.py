@@ -1,11 +1,11 @@
-"""Regression tests for wiring forecast output into the drift windows.
+"""Forecast predictions must reach the drift windows with matchable ids.
 
-end_trace previously read a top-level ``predicted_load_mw`` that the
-orchestrated pipeline never emits, so drift monitoring never saw a single
-prediction.
+Recording used to happen in end_trace, which runs before the controller
+commits its LoadForecast rows, so no forecast_id existed and every entry was
+permanently unmatchable against actual-load ingestion.
 """
 
-from types import SimpleNamespace
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -23,86 +23,94 @@ def service(tmp_path):
     return MLObservabilityService(log_file=str(tmp_path / "obs.jsonl"))
 
 
-@pytest.fixture
-def trace():
-    return SimpleNamespace(location="Tokyo", method="electricity_langgraph_orchestration")
+def _rows(count=3, start_id=100):
+    base = datetime(2026, 12, 22, 0, 0, 0)
+    return [
+        {
+            "forecast_id": start_id + i,
+            "forecast_datetime": (base + timedelta(hours=i)).isoformat(),
+            "horizon_hours": 72,
+            "predicted_load_mw": 28000.0 + i,
+        }
+        for i in range(count)
+    ]
 
 
-def _recorded(service, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        service, "record_load_prediction", lambda **kwargs: calls.append(kwargs)
-    )
-    return calls
+def test_records_every_committed_row(service):
+    recorded = service.record_forecast_rows(region="Tokyo", rows=_rows(3))
+
+    assert recorded == 3
+    window = service._drift_windows_by_region["tokyo"]
+    assert len(window) == 3
 
 
-def test_records_aggregate_prediction(service, trace, monkeypatch):
-    calls = _recorded(service, monkeypatch)
-    result = {
-        "predicted_avg_mw": 30000.0,
-        "hourly_series": [
-            {"datetime": "2026-12-22T00:00:00", "load_mw": 28000.0},
-            {"datetime": "2026-12-22T01:00:00", "load_mw": 27500.0},
-        ],
-    }
+def test_entries_carry_the_forecast_id_actuals_match_on(service):
+    """Without forecast_id, ingestion always takes the new_entry path."""
+    service.record_forecast_rows(region="Tokyo", rows=_rows(3))
 
-    service._record_predictions_from_result(trace, result)
-
-    assert len(calls) == 1
-    assert calls[0]["predicted_load_mw"] == 30000.0
+    window = service._drift_windows_by_region["tokyo"]
+    assert [e["forecast_id"] for e in window] == [100, 101, 102]
+    assert all(e["forecast_datetime"] is not None for e in window)
+    assert all(e["horizon_hours"] == 72 for e in window)
 
 
-def test_does_not_flood_window_with_hourly_slots(service, trace):
-    """72 slots per request would evict the matched predicted/actual pairs."""
-    result = {
-        "predicted_avg_mw": 30000.0,
-        "hourly_series": [
-            {"datetime": f"2026-12-22T{hour:02d}:00:00", "load_mw": 28000.0 + hour}
-            for hour in range(24)
-        ],
-    }
+def test_recorded_prediction_matches_a_later_actual(service):
+    """End to end: a recorded prediction is matched, not duplicated."""
+    rows = _rows(1, start_id=500)
+    service.record_forecast_rows(region="Tokyo", rows=rows)
 
-    service._record_predictions_from_result(trace, result)
-
-    window = service._drift_windows_by_region.get("tokyo", [])
-    assert len(window) == 1, "one entry per forecast, not one per hourly slot"
-
-
-def test_prefers_explicit_single_prediction(service, trace, monkeypatch):
-    calls = _recorded(service, monkeypatch)
-
-    service._record_predictions_from_result(
-        trace, {"predicted_load_mw": 999.0, "predicted_avg_mw": 31234.0}
+    result = service.record_actual_load_observation(
+        region="Tokyo",
+        actual_load_mw=29000.0,
+        forecast_id=500,
     )
 
-    assert len(calls) == 1
-    assert calls[0]["predicted_load_mw"] == 999.0
+    assert result["success"] is True
+    assert result.get("match_method") != "new_entry"
+    window = service._drift_windows_by_region["tokyo"]
+    assert len(window) == 1, "actual should update the entry, not append a new one"
+    assert window[0]["actual_load_mw"] == 29000.0
+    assert window[0]["error_pct"] is not None
 
 
-def test_region_uses_the_same_slug_as_actual_ingestion(service, monkeypatch):
-    """Predictions and actuals must land in the same drift window."""
+def test_region_uses_the_same_slug_as_actual_ingestion(service):
     from ml.models.model_registry import normalize_region_slug
 
-    calls = _recorded(service, monkeypatch)
-    trace = SimpleNamespace(location="Tokyo Area", method="m")
+    service.record_forecast_rows(region="Tokyo Area", rows=_rows(1))
 
-    service._record_predictions_from_result(trace, {"predicted_avg_mw": 100.0})
-
-    assert calls[0]["region"] == normalize_region_slug("Tokyo Area")
+    assert normalize_region_slug("Tokyo Area") in service._drift_windows_by_region
 
 
-def test_no_prediction_data_records_nothing(service, trace, monkeypatch):
-    calls = _recorded(service, monkeypatch)
+def test_rows_without_a_prediction_are_skipped(service):
+    rows = _rows(2) + [{"forecast_id": 999, "forecast_datetime": None}]
 
-    service._record_predictions_from_result(trace, {"success": True})
+    recorded = service.record_forecast_rows(region="Tokyo", rows=rows)
 
-    assert calls == []
+    assert recorded == 2
 
 
-def test_drift_window_populated_end_to_end(service, trace):
-    """Without monkeypatching, the real path must fill the drift window."""
-    service._record_predictions_from_result(trace, {"predicted_avg_mw": 28000.0})
+def test_empty_rows_record_nothing(service):
+    assert service.record_forecast_rows(region="Tokyo", rows=[]) == 0
+    assert service._drift_windows_by_region.get("tokyo") in (None, [])
 
-    window = service._drift_windows_by_region.get("tokyo", [])
-    assert len(window) == 1
-    assert window[0]["predicted_load_mw"] == 28000.0
+
+def test_features_are_carried_through(service):
+    rows = _rows(1)
+    rows[0]["features"] = {"forecast_temp": 12.5, "load_lag_24h": 27000.0}
+
+    service.record_forecast_rows(region="Tokyo", rows=rows)
+
+    entry = service._drift_windows_by_region["tokyo"][0]
+    assert entry["features"] == {"forecast_temp": 12.5, "load_lag_24h": 27000.0}
+
+
+def test_end_trace_no_longer_records_predictions(service):
+    """end_trace runs pre-commit, so it must not write to the drift window."""
+    trace = service.start_trace(location="Tokyo", days=3, method="test")
+    service.end_trace(
+        trace,
+        success=True,
+        result={"predicted_avg_mw": 30000.0, "hourly_series": [{"load_mw": 1.0}]},
+    )
+
+    assert not service._drift_windows_by_region.get("tokyo")

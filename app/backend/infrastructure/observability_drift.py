@@ -49,6 +49,43 @@ class DriftMonitor:
     def __init__(self, parent: MLObservabilityService) -> None:
         self._p = parent
 
+    def _prune_window_locked(self, region_key: str) -> List[Dict]:
+        """Trim a region's window by age, then by a hard size backstop.
+
+        Matching a forecast to its actual takes as long as the horizon, so the
+        window must be retained by time rather than by count: a purely
+        count-based cap let a busy day evict predictions before their actuals
+        ever arrived. Callers must already hold ``self._p._lock``.
+        """
+        window = self._p._drift_windows_by_region.get(region_key)
+        if not window:
+            return window or []
+
+        cutoff = datetime.now() - timedelta(days=self._p._drift_retention_days)
+
+        # Entries are appended chronologically, so expired ones are a prefix.
+        expired = 0
+        for item in window:
+            ts = item.get("ts")
+            if not ts:
+                break
+            try:
+                if datetime.fromisoformat(str(ts).replace("Z", "+00:00")).replace(tzinfo=None) >= cutoff:
+                    break
+            except ValueError:
+                break
+            expired += 1
+
+        if expired:
+            del window[:expired]
+
+        # Memory backstop for a region that receives more than the retention
+        # window can hold.
+        if len(window) > self._p._drift_window_size:
+            del window[: len(window) - self._p._drift_window_size]
+
+        return window
+
     def record_load_prediction(
         self,
         region: str,
@@ -60,11 +97,12 @@ class DriftMonitor:
         horizon_hours: Optional[int] = None,
         degraded_mode: bool = False,
         method: str = "unknown",
-    ) -> None:
+        persist: bool = True,
+    ) -> Optional[Dict[str, Any]]:
         region_key = (region or "default").strip().lower()
         predicted = _to_float(predicted_load_mw)
         if predicted is None:
-            return
+            return None
 
         feature_payload = {}
         for key, value in (features or {}).items():
@@ -93,9 +131,7 @@ class DriftMonitor:
         with self._p._lock:
             window = self._p._drift_windows_by_region.setdefault(region_key, [])
             window.append(entry)
-            if len(window) > self._p._drift_window_size:
-                self._p._drift_windows_by_region[region_key] = window[-self._p._drift_window_size:]
-                window = self._p._drift_windows_by_region[region_key]
+            window = self._prune_window_locked(region_key)
 
             existing_profile = self._p._reference_profiles_by_region.get(region_key)
             reference_min = self._p._drift_reference_min
@@ -120,7 +156,12 @@ class DriftMonitor:
                         region_key,
                     )
 
-        self._persist_prediction_record(region_key=region_key, entry=entry)
+        if persist:
+            self._persist_prediction_record(region_key=region_key, entry=entry)
+
+        # Returned so a caller recording many rows can batch the DB write
+        # itself rather than paying one session and commit per row.
+        return entry
 
     def record_actual_load_observation(
         self,

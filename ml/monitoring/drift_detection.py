@@ -210,46 +210,64 @@ def evaluate_retrain_decision(
 
 # ── DB persistence ────────────────────────────────────────────────────────────
 
+def _build_prediction_row(region_key: str, entry: Dict[str, Any]):
+    """Map one in-memory drift entry to an ObservabilityPredictionRecord."""
+    from app.backend.models.observability import ObservabilityPredictionRecord
+
+    recorded_at = datetime.now()
+    try:
+        raw_ts = entry.get("ts")
+        if raw_ts:
+            recorded_at = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        recorded_at = datetime.now()
+
+    forecast_datetime = None
+    try:
+        raw_forecast_dt = entry.get("forecast_datetime")
+        if raw_forecast_dt:
+            forecast_datetime = datetime.fromisoformat(str(raw_forecast_dt).replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        forecast_datetime = None
+
+    return ObservabilityPredictionRecord(
+        region=(region_key or "default").strip().lower(),
+        forecast_id=int(entry.get("forecast_id")) if _to_float(entry.get("forecast_id")) is not None else None,
+        forecast_datetime=forecast_datetime,
+        horizon_hours=int(entry.get("horizon_hours")) if _to_float(entry.get("horizon_hours")) is not None else None,
+        predicted_load_mw=float(_to_float(entry.get("predicted_load_mw")) or 0.0),
+        actual_load_mw=_to_float(entry.get("actual_load_mw")),
+        error_pct=_to_float(entry.get("error_pct")),
+        features_json=json.dumps(entry.get("features") or {}, sort_keys=True),
+        degraded_mode=bool(entry.get("degraded_mode")),
+        method=str(entry.get("method") or "unknown"),
+        recorded_at=recorded_at,
+    )
+
+
 def persist_prediction_record(region_key: str, entry: Dict[str, Any]) -> None:
     """Persist one prediction/actual row for restart-safe observability state."""
+    persist_prediction_records(region_key, [entry])
+
+
+def persist_prediction_records(region_key: str, entries: List[Dict[str, Any]]) -> None:
+    """Persist several prediction rows in a single session and commit.
+
+    A multi-day forecast records one row per hour; inserting each in its own
+    session turned a single insert into dozens of open/insert/commit cycles
+    inside the request path.
+    """
     if os.getenv("OBSERVABILITY_DB_PERSIST", "true").strip().lower() != "true":
+        return
+    if not entries:
         return
 
     try:
         from app.backend.models import SessionLocal
-        from app.backend.models.observability import ObservabilityPredictionRecord
 
-        recorded_at = datetime.now()
-        try:
-            raw_ts = entry.get("ts")
-            if raw_ts:
-                recorded_at = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            recorded_at = datetime.now()
-
-        forecast_datetime = None
-        try:
-            raw_forecast_dt = entry.get("forecast_datetime")
-            if raw_forecast_dt:
-                forecast_datetime = datetime.fromisoformat(str(raw_forecast_dt).replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            forecast_datetime = None
-
-        row = ObservabilityPredictionRecord(
-            region=(region_key or "default").strip().lower(),
-            forecast_id=int(entry.get("forecast_id")) if _to_float(entry.get("forecast_id")) is not None else None,
-            forecast_datetime=forecast_datetime,
-            horizon_hours=int(entry.get("horizon_hours")) if _to_float(entry.get("horizon_hours")) is not None else None,
-            predicted_load_mw=float(_to_float(entry.get("predicted_load_mw")) or 0.0),
-            actual_load_mw=_to_float(entry.get("actual_load_mw")),
-            error_pct=_to_float(entry.get("error_pct")),
-            features_json=json.dumps(entry.get("features") or {}, sort_keys=True),
-            degraded_mode=bool(entry.get("degraded_mode")),
-            method=str(entry.get("method") or "unknown"),
-            recorded_at=recorded_at,
-        )
+        rows = [_build_prediction_row(region_key, entry) for entry in entries]
         with SessionLocal() as db:
-            db.add(row)
+            db.add_all(rows)
             db.commit()
     except Exception as exc:
         logger.debug("Observability prediction persistence skipped: %s", exc)

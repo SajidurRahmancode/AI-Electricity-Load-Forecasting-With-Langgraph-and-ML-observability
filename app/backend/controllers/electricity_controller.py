@@ -94,24 +94,29 @@ def forecast_electricity_load(
             model_version = model_info.get('version', '1.0')
             trace_id = result.get('orchestration_trace', {}).get('trace_id')
             
+            # Collected here and recorded into the drift windows only after the
+            # commit succeeds, so the ids we report are guaranteed to exist.
+            recorded_rows = []
+
             for item in hourly_series:
                 dt_str = item.get('datetime')
                 load_mw = item.get('load_mw')
                 features_hash = item.get('features_hash')
-                
+
                 if not dt_str or load_mw is None:
                     continue
-                    
+
+                forecast_datetime = datetime.fromisoformat(dt_str)
                 forecast = LoadForecast(
                     location=location,
-                    forecast_datetime=datetime.fromisoformat(dt_str),
+                    forecast_datetime=forecast_datetime,
                     horizon_hours=days * 24,
                     method=method,
                     predicted_load_mw=load_mw
                 )
                 db.add(forecast)
                 db.flush() # flush to get the id
-                
+
                 audit = LoadForecastAudit(
                     forecast_id=forecast.id,
                     region=location,
@@ -122,9 +127,28 @@ def forecast_electricity_load(
                     actor_id=current_user.id
                 )
                 db.add(audit)
-                
+
+                recorded_rows.append({
+                    'forecast_id': forecast.id,
+                    'forecast_datetime': dt_str,
+                    'horizon_hours': days * 24,
+                    'predicted_load_mw': load_mw,
+                    'features': item.get('drift_features') or {},
+                })
+
             db.commit()
-            
+
+            # Observability must never break a successful forecast response.
+            try:
+                observability_service.record_forecast_rows(
+                    region=location,
+                    rows=recorded_rows,
+                    method=method,
+                    degraded_mode=bool(result.get('degraded_mode', False)),
+                )
+            except Exception as exc:
+                logger.warning('Failed to record forecast predictions: %s', exc)
+
         return result
     # Error handling for the orchestrated prediction
     except Exception as e:

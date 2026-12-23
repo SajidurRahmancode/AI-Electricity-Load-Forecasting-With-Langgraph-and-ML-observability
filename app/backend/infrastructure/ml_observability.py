@@ -177,7 +177,11 @@ class MLObservabilityService:
         self._drift_state_by_region: Dict[str, Dict] = {}
         self._retrain_events: List[Dict] = []
 
-        self._drift_window_size = int(os.getenv("DRIFT_WINDOW_SIZE", "500"))
+        # A forecast run records one entry per hour, so the count cap is only a
+        # memory backstop; retention is primarily by age, because an actual can
+        # only be matched once the forecast hour has passed.
+        self._drift_window_size = int(os.getenv("DRIFT_WINDOW_SIZE", "20000"))
+        self._drift_retention_days = int(os.getenv("DRIFT_RETENTION_DAYS", "30"))
         self._drift_reference_min = int(os.getenv("DRIFT_REFERENCE_MIN", "120"))
         self._feature_drift_threshold = float(os.getenv("FEATURE_DRIFT_THRESHOLD", "0.35"))
         self._prediction_drift_threshold = float(os.getenv("PREDICTION_DRIFT_THRESHOLD", "0.30"))
@@ -287,51 +291,71 @@ class MLObservabilityService:
             len(trace.errors),
         )
 
-        if success and result:
-            self._record_predictions_from_result(trace, result)
-
+        # Predictions are NOT recorded here. end_trace runs in the orchestration
+        # graph's finally block, which completes before the controller persists
+        # LoadForecast rows, so no forecast_id exists yet and every entry would
+        # be permanently unmatchable against actual-load ingestion. The
+        # controller records them after committing, via record_forecast_rows().
         return trace
 
-    def _record_predictions_from_result(self, trace, result: Dict) -> None:
-        """Feed forecast output into the drift windows.
+    def record_forecast_rows(
+        self,
+        region: str,
+        rows: List[Dict[str, Any]],
+        method: str = "unknown",
+        degraded_mode: bool = False,
+    ) -> int:
+        """Record committed forecast rows into the drift windows.
 
-        The orchestrated pipeline has no top-level ``predicted_load_mw``; it
-        reports aggregates (``predicted_avg_mw`` and friends) plus per-hour
-        slots in ``hourly_series``. Reading the missing key meant nothing was
-        ever recorded.
+        Call this *after* the LoadForecast rows are committed, passing each
+        row's database id. The id is what ``record_actual_load_observation``
+        matches on, so recording before the commit (as end_trace used to) left
+        every entry permanently unmatched.
 
-        Exactly one entry is recorded per forecast. Recording all 72 hourly
-        slots would flood a window that is capped at ``_drift_window_size`` and
-        is also written to by actual-load ingestion, evicting the matched
-        predicted/actual pairs that the health metrics and the error-drift
-        signal depend on.
+        Each row accepts ``forecast_id``, ``forecast_datetime``,
+        ``predicted_load_mw``, optional ``horizon_hours`` and optional
+        ``features``.
         """
-        predicted_load = result.get("predicted_load_mw")
-        if predicted_load is None:
-            predicted_load = result.get("predicted_avg_mw")
-        if predicted_load is None:
-            return
-
-        # Match the slug actual-load ingestion records under, otherwise
+        # Use the same slug actual-load ingestion records under, otherwise
         # predictions and actuals land in two disjoint windows (for example
         # "tokyo area" vs "tokyo_area").
         try:
             from ml.models.model_registry import normalize_region_slug
 
-            region = normalize_region_slug(trace.location)
+            region_key = normalize_region_slug(region)
         except Exception:
-            region = trace.location
+            region_key = region
 
-        self.record_load_prediction(
-            region=region,
-            forecast_id=result.get("forecast_id"),
-            forecast_datetime=result.get("forecast_datetime"),
-            horizon_hours=result.get("horizon_hours"),
-            predicted_load_mw=predicted_load,
-            method=trace.method,
-            features=result.get("features", {}),
-            degraded_mode=result.get("degraded_mode", False),
-        )
+        entries = []
+        for row in rows:
+            predicted = row.get("predicted_load_mw")
+            if predicted is None:
+                continue
+            entry = self.record_load_prediction(
+                region=region_key,
+                forecast_id=row.get("forecast_id"),
+                forecast_datetime=row.get("forecast_datetime"),
+                horizon_hours=row.get("horizon_hours"),
+                predicted_load_mw=predicted,
+                method=method,
+                features=row.get("features") or {},
+                degraded_mode=degraded_mode,
+                # Batched into a single session below instead of one
+                # open/insert/commit cycle per hourly row.
+                persist=False,
+            )
+            if entry is not None:
+                entries.append(entry)
+
+        if entries:
+            from ml.monitoring.drift_detection import persist_prediction_records
+
+            persist_prediction_records(region_key, entries)
+            logger.info(
+                "Recorded %d forecast prediction(s) for region=%s",
+                len(entries), region_key,
+            )
+        return len(entries)
 
     # Dashboard
     def get_dashboard_metrics(self) -> Dict:
@@ -414,7 +438,7 @@ class MLObservabilityService:
     # Delegated: Drift monitoring
     # ------------------------------------------------------------------
 
-    def record_load_prediction(self, **kwargs) -> None:
+    def record_load_prediction(self, **kwargs):
         return self._drift.record_load_prediction(**kwargs)
 
     def record_actual_load_observation(self, **kwargs) -> Dict[str, Any]:
