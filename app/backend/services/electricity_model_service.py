@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional
 import pandas as pd
 
 from ml.models.artifact_loader import ModelArtifactLoader
+from ml.models.model_registry import SERVING_MODEL_PATH
 from ml.feature_engineering.feature_engineering import build_features
 from app.backend.scripts.synthetic_weather import generate_daily_series
 from app.backend.services.model_metrics import extract_model_metrics, confidence_level_for_r2
@@ -157,7 +158,8 @@ class ElectricityModelService:
     # A thread-safe wrapper that loads our trained machine learning model into memory
     # the first time it's needed, keeping startup fast and memory usage efficient.
 
-    PKL_PATH = "shared/data/electricity_model_lgbm.pkl"
+    # Shared with training via the registry so the two cannot drift apart.
+    PKL_PATH = SERVING_MODEL_PATH
 
     def __init__(self, pkl_path: Optional[str] = None):
         # Sets up our model loader, pointing it to the default pickle file unless overridden.

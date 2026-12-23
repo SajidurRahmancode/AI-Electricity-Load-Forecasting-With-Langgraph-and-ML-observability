@@ -22,7 +22,12 @@ from sklearn.compose import ColumnTransformer
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
 from ml.data.data_loader import load_training_dataframe
+from ml.data.data_quality_gates import assert_training_quality
 from ml.feature_engineering.feature_engineering import FORWARD_FORECAST_FEATURES, build_features
+from ml.training.backtest_walkforward import (
+    evaluate_promotion_gate,
+    run_walkforward_backtests,
+)
 from ml.utils.training_utils import (
     get_feature_columns,
     compute_metrics,
@@ -46,7 +51,8 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # Default dataset configuration
-DEFAULT_CSV = Path(__file__).parent.parent.parent / "data" / "tepco_real_multiyear.csv"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CSV = _REPO_ROOT / "shared" / "data" / "tepco_real_multiyear.csv"
 DEFAULT_PKL = "shared/data/electricity_model_lgbm.pkl"
 
 
@@ -205,8 +211,15 @@ def train(
     model_params: Optional[dict] = None,
     forward_features_only: bool = True,
     force_overwrite: bool = False,
+    run_backtest: bool = True,
 ) -> dict:
-    """Runs complete LightGBM training pipeline."""
+    """Runs complete LightGBM training pipeline.
+
+    ``run_backtest`` controls the rolling-origin walk-forward evaluation that
+    produces the promotion gate. It refits the model per fold, so it is the
+    slow part of training, but without it the artifact carries no gate and the
+    artifact pin that protects a promoted model cannot engage.
+    """
     
     log.info("=" * 70)
     log.info("🚀 LightGBM Training Pipeline")
@@ -224,6 +237,11 @@ def train(
         data_source["source_type"],
         data_source["source_path"],
     )
+
+    # Data quality gates — raise before spending time training on bad data.
+    log.info("── Running data quality gates …")
+    quality_gates = assert_training_quality(raw)
+    log.info("   Quality gates passed: rows=%s", quality_gates["stats"]["rows"])
 
     # Feature engineering
     log.info("── Engineering features …")
@@ -313,6 +331,38 @@ def train(
     log.info("── Train metrics: %s", json.dumps(train_metrics, indent=2))
     log.info("── Test  metrics: %s", json.dumps(test_metrics, indent=2))
 
+    # Rolling-origin backtest and promotion gate. The candidate must beat the
+    # naive baselines in both the monthly and seasonal runs; the result is
+    # stored on the artifact so _check_artifact_pin can enforce it later.
+    backtest_report = None
+    promotion_gate = None
+    if run_backtest:
+        log.info("── Running walk-forward backtests (refits per fold) …")
+        try:
+            backtest_report = run_walkforward_backtests(
+                df_with_time=df_with_time,
+                feature_names=all_features,
+                target_col=target,
+                make_pipeline=lambda: build_lgbm_pipeline(model_params, num_cols, cat_cols),
+            )
+            promotion_gate = evaluate_promotion_gate(backtest_report)
+            log.info(
+                "   Promotion gate: passed=%s failed_against=%s",
+                promotion_gate.get("passed"),
+                promotion_gate.get("failed_against"),
+            )
+        except Exception as exc:
+            # A failed backtest must not silently look like a passed gate.
+            log.error("   Backtest failed: %s", exc, exc_info=True)
+            promotion_gate = {
+                "passed": False,
+                "metric": "MAPE_%",
+                "failed_against": [f"backtest_error: {type(exc).__name__}"],
+                "checks": [],
+            }
+    else:
+        log.warning("── Backtest skipped; artifact will carry no promotion gate")
+
     # Feature importances
     regressor = pipe.named_steps["regressor"]
     transformed_names = num_cols + ["Season"]
@@ -350,9 +400,9 @@ def train(
         "region": "Tokyo",
         "csv_source": str(csv_path),
         "data_source": data_source,
-        "quality_gates": None,
-        "backtest_report": None,
-        "promotion_gate": None,
+        "quality_gates": quality_gates,
+        "backtest_report": backtest_report,
+        "promotion_gate": promotion_gate,
         "quantile_pack_path": quantile_pack_path,
         "season_order": SEASON_ORDER,
     }
@@ -386,6 +436,8 @@ def main():
                    help="Skip quantile model pack (P10/P50/P90) training")
     p.add_argument("--force-overwrite", action="store_true",
                    help="Overwrite existing promoted artifact even if new model is worse")
+    p.add_argument("--skip-backtest", action="store_true",
+                   help="Skip walk-forward backtests (faster, but no promotion gate)")
     args = p.parse_args()
 
     train_quantiles = not args.skip_quantiles
@@ -398,6 +450,7 @@ def main():
         train_quantiles=train_quantiles,
         forward_features_only=True,
         force_overwrite=args.force_overwrite,
+        run_backtest=not args.skip_backtest,
     )
 
     log.info("")

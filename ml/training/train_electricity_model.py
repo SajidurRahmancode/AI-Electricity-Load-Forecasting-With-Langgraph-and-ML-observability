@@ -248,50 +248,63 @@ def run_retrain_from_policy(
     csv_path: Optional[str] = None,
     out_path: Optional[str] = None,
     real_data_path: Optional[str] = None,
-    model_type: str = "GradientBoosting",
+    model_type: str = "LightGBM",
     forward_features_only: bool = True,
     train_quantiles: bool = True,
 ) -> dict:
     """Retrain one region's model in response to a drift-policy trigger.
 
-    Called by the drift retrain scheduler. Resolves the region's artifact path
-    from the registry so a regional retrain does not overwrite the shared
-    default artifact, and returns the artifact dict produced by ``train``.
+    Produces a *candidate* artifact alongside the artifact serving reads; it is
+    not promoted here. Defaults to LightGBM because that is what serving loads
+    (GradientBoosting was superseded), so a retrain no longer trains a
+    superseded algorithm into a filename no request reads.
     """
-    from ml.models.model_registry import regional_artifact_path
+    from ml.models.model_registry import SERVING_MODEL_PATH, candidate_artifact_path
 
     source_csv = str(csv_path or DEFAULT_CSV)
-    base_out = out_path or os.getenv("RETRAIN_OUT_PATH", DEFAULT_PKL)
-    target_out = regional_artifact_path(base_out, region)
+    target_out = out_path or os.getenv("RETRAIN_OUT_PATH") or candidate_artifact_path(
+        SERVING_MODEL_PATH, region
+    )
+    requested = (model_type or "LightGBM").strip().lower()
 
     log.info(
-        "Drift-triggered retrain: region=%s source=%s out=%s",
-        region, source_csv, target_out,
+        "Drift-triggered retrain: region=%s model=%s source=%s out=%s",
+        region, model_type, source_csv, target_out,
     )
 
-    artifact = train(
-        csv_path=source_csv,
-        out_path=target_out,
-        model_type=model_type,
-        real_data_path=real_data_path,
-        train_quantiles=train_quantiles,
-        forward_features_only=forward_features_only,
-    )
+    if requested in ("lightgbm", "lgbm"):
+        from ml.training.train_electricity_model_lgbm import train as train_lgbm
 
-    # Serving caches artifacts per path in-process, so drop the cache or the
-    # freshly trained model is not picked up until a restart.
-    try:
-        from ml.models.artifact_loader import ModelArtifactLoader
+        artifact = train_lgbm(
+            csv_path=source_csv,
+            out_path=target_out,
+            real_data_path=real_data_path,
+            train_quantiles=train_quantiles,
+            forward_features_only=forward_features_only,
+        )
+    elif requested in ("gradientboosting", "gb"):
+        artifact = train(
+            csv_path=source_csv,
+            out_path=target_out,
+            model_type="GradientBoosting",
+            real_data_path=real_data_path,
+            train_quantiles=train_quantiles,
+            forward_features_only=forward_features_only,
+        )
+    else:
+        raise ValueError(
+            f"Unsupported RETRAIN_MODEL_TYPE={model_type!r}; expected LightGBM or GradientBoosting"
+        )
 
-        ModelArtifactLoader.reset_cache()
-    except Exception as exc:  # pragma: no cover - cache clearing is best effort
-        log.warning("Could not reset the artifact cache after retraining: %s", exc)
+    artifact = dict(artifact)
+    artifact["candidate_path"] = target_out
+    artifact["promoted"] = False
 
-    log.warning(
-        "Retrained artifact written to %s. Serving reads "
-        "ElectricityModelService.PKL_PATH, so this artifact is only used once it "
-        "is promoted to that path or registered in MLflow.",
-        target_out,
+    gate = artifact.get("promotion_gate") or {}
+    log.info(
+        "Retrain candidate written to %s (promotion_gate passed=%s). "
+        "Serving reads %s and is unchanged until the candidate is promoted.",
+        target_out, gate.get("passed"), SERVING_MODEL_PATH,
     )
 
     return artifact

@@ -117,7 +117,8 @@ def _run_drift_retrain_check_job():
         # repo-root-anchored DEFAULT_CSV rather than a CWD-relative path.
         csv_path = os.getenv("RETRAIN_CSV_PATH") or None
         real_data_path = os.getenv("RETRAIN_REAL_DATA_PATH", "shared/data/real_training_data.csv") or None
-        model_type = os.getenv("RETRAIN_MODEL_TYPE", "GradientBoosting")
+        # Serving loads the LightGBM artifact; GradientBoosting was superseded.
+        model_type = os.getenv("RETRAIN_MODEL_TYPE", "LightGBM")
         forward_features = _is_truthy_env("RETRAIN_FORWARD_FEATURES", "true")
 
         for region_key in decision.get("regions_triggered", []):

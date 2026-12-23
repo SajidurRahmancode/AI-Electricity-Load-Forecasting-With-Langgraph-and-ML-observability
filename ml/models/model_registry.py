@@ -13,6 +13,27 @@ log = logging.getLogger(__name__)
 _TRACE = 5
 
 
+# Single source of truth for the artifact serving actually loads. Training and
+# serving previously hardcoded different filenames (_gb vs _lgbm), so a retrain
+# wrote an artifact no request ever read.
+SERVING_MODEL_PATH = os.getenv(
+    "ELECTRICITY_MODEL_PATH", "shared/data/electricity_model_lgbm.pkl"
+)
+
+
+def candidate_artifact_path(default_model_path: str, region: str | None = None) -> str:
+    """Path a retrain writes to, pending an explicit promotion step.
+
+    Retraining must not overwrite the artifact serving is reading: the
+    promotion gate decides whether a candidate is better, and that decision is
+    deliberately separate from producing it.
+    """
+    path = Path(default_model_path)
+    slug = normalize_region_slug(region)
+    suffix = "_candidate" if slug == "default" else f"_{slug}_candidate"
+    return str(path.with_name(f"{path.stem}{suffix}{path.suffix}"))
+
+
 def normalize_region_slug(region: str | None) -> str:
     """Normalize free-text region/location names into a safe slug."""
 
